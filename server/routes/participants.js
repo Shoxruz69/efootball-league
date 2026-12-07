@@ -190,6 +190,10 @@ router.post('/register', requireAuth, (req, res) => {
       return res.status(400).json({ success: false, message: 'Hozirda ro‘yxatdan o‘tish uchun faol liga mavjud emas.' });
     }
 
+    if (league.registration_open === 0 && !req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Hozircha ro‘yxatdan o‘tish admin tomonidan yopilgan.' });
+    }
+
     const { rules_accepted } = req.body;
     const rawNickname = req.body.nickname || req.body.player_name || '';
     const cleanNickname = String(rawNickname).trim();

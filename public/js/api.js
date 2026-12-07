@@ -254,10 +254,67 @@ const API = {
   checkAdminAuth() {
     return this.request('/api/admin/auth/check');
   },
-  adminTriggerDraw(force = false) {
+  adminGetOverview() {
+    return this.request('/api/admin/overview');
+  },
+  adminTriggerDraw(optionsOrForce = false) {
+    const payload = (typeof optionsOrForce === 'object' && optionsOrForce !== null)
+      ? optionsOrForce
+      : { force: Boolean(optionsOrForce) };
     return this.request('/api/admin/draw', {
       method: 'POST',
-      body: JSON.stringify({ force })
+      body: JSON.stringify(payload)
+    });
+  },
+  adminAppendRound(options = {}) {
+    return this.request('/api/admin/rounds/append', {
+      method: 'POST',
+      body: JSON.stringify(options)
+    });
+  },
+  adminUpdateRound(roundNumber, data) {
+    return this.request(`/api/admin/rounds/${roundNumber}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  },
+  adminDeleteRound(roundNumber) {
+    return this.request(`/api/admin/rounds/${roundNumber}`, {
+      method: 'DELETE'
+    });
+  },
+  adminKickParticipant(participantId, mode = 'normal') {
+    return this.request('/api/admin/participants/kick', {
+      method: 'POST',
+      body: JSON.stringify({ participant_id: participantId, mode })
+    });
+  },
+  adminAddParticipant(data) {
+    return this.request('/api/admin/participants/add', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+  adminUpdateParticipant(id, data) {
+    return this.request(`/api/admin/participants/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
+  },
+  adminPromoteWaitlist(id) {
+    return this.request(`/api/admin/waitlist/${id}/promote`, {
+      method: 'POST'
+    });
+  },
+  adminDeleteWaitlist(id) {
+    return this.request(`/api/admin/waitlist/${id}`, {
+      method: 'DELETE'
+    });
+  },
+  adminSaveLeagueSettings(data) {
+    return this.request('/api/admin/league/settings', {
+      method: 'PUT',
+      body: JSON.stringify(data)
     });
   },
   adminAdvanceRound() {

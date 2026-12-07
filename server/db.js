@@ -7,7 +7,7 @@ if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
 
-const dbPath = path.join(dataDir, 'efootball_league.db');
+const dbPath = process.env.DB_PATH ? path.resolve(process.env.DB_PATH) : path.join(dataDir, 'efootball_league.db');
 const db = new Database(dbPath);
 
 // Enable WAL mode for better concurrency and performance
@@ -27,6 +27,8 @@ function initSchema() {
       status TEXT NOT NULL DEFAULT 'registration', -- 'registration', 'active', 'completed'
       current_round INTEGER NOT NULL DEFAULT 1,
       total_rounds INTEGER NOT NULL DEFAULT 1,
+      registration_open INTEGER NOT NULL DEFAULT 1,
+      round_locks_json TEXT DEFAULT '{}',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -116,6 +118,19 @@ function initSchema() {
       completed_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `);
+
+  // Safe additive column migrations for existing databases
+  try {
+    const leagueCols = db.prepare("PRAGMA table_info(leagues)").all().map(c => c.name);
+    if (!leagueCols.includes('registration_open')) {
+      db.exec("ALTER TABLE leagues ADD COLUMN registration_open INTEGER NOT NULL DEFAULT 1");
+    }
+    if (!leagueCols.includes('round_locks_json')) {
+      db.exec("ALTER TABLE leagues ADD COLUMN round_locks_json TEXT DEFAULT '{}'");
+    }
+  } catch (err) {
+    console.warn('League migration warning:', err.message);
+  }
 
   // Create default active league if none exists
   const existingLeague = db.prepare('SELECT id FROM leagues LIMIT 1').get();

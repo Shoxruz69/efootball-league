@@ -1,5 +1,11 @@
 /**
  * Fixture Generator for Round-Robin League (Berger Tables / Circle Method)
+ * Supports:
+ * - Arbitrary rounds_count (1..30) across multiple legs/cycles
+ * - Optional random shuffle
+ * - Home/Away balancing and automatic reversal on subsequent cycles
+ * - Fair rotating BYE rest when participant count is odd
+ * - Appending a single round to an existing schedule
  */
 
 function shuffleArray(array) {
@@ -12,61 +18,172 @@ function shuffleArray(array) {
 }
 
 /**
- * Generates single round-robin fixtures for a list of participants.
- * Each participant plays every other participant once.
- * @param {Array<{id: number, player_name: string, club_name: string}>} participants
+ * Generates circle-method pairings for a specific 0-based round index
+ * given an even-length array (with null for BYE if odd player count).
+ */
+function buildRoundPairings(baseList, roundZeroIdx, balanceHomeAway = true) {
+  const numTeams = baseList.length;
+  const cycleRounds = numTeams - 1;
+  const half = numTeams / 2;
+  const cycleIndex = Math.floor(roundZeroIdx / cycleRounds);
+  const stepInCycle = roundZeroIdx % cycleRounds;
+
+  // Rotate elements [1..n-1] clockwise by stepInCycle keeping index 0 fixed
+  const fixed = baseList[0];
+  const rest = baseList.slice(1);
+  const rotatedRest = new Array(rest.length);
+  for (let i = 0; i < rest.length; i++) {
+    rotatedRest[(i + stepInCycle) % rest.length] = rest[i];
+  }
+  const current = [fixed, ...rotatedRest];
+
+  const pairings = [];
+  for (let i = 0; i < half; i++) {
+    let home = current[i];
+    let away = current[numTeams - 1 - i];
+
+    // Skip BYE slot (that player rests this round)
+    if (home === null || away === null) continue;
+
+    let flip = false;
+    if (balanceHomeAway) {
+      // Berger home/away alternation within cycle
+      if (i === 0) {
+        flip = (stepInCycle % 2 === 1);
+      } else {
+        flip = ((stepInCycle + i) % 2 === 1);
+      }
+      // Reverse home/away on odd cycles (2nd leg, 4th leg, etc.)
+      if (cycleIndex % 2 === 1) {
+        flip = !flip;
+      }
+    } else if (cycleIndex % 2 === 1) {
+      // Even without intra-cycle balancing, still flip home/away on subsequent legs
+      flip = true;
+    }
+
+    if (flip) {
+      [home, away] = [away, home];
+    }
+    pairings.push({ homeId: home, awayId: away });
+  }
+
+  return pairings;
+}
+
+/**
+ * Generates round-robin fixtures for a list of participants.
+ * Backward-compatible: generateRoundRobinFixtures(participants) generates 1 full cycle.
+ * Extended: generateRoundRobinFixtures(participants, { roundsCount, shuffle, balanceHomeAway, startRound })
+ *
+ * @param {Array<{id: number}>} participants
+ * @param {Object} [options]
  * @returns {Array<{round: number, homeId: number, awayId: number}>}
  */
-function generateRoundRobinFixtures(participants) {
+function generateRoundRobinFixtures(participants, options = {}) {
   if (!participants || participants.length < 2) {
     return [];
   }
 
-  // Shuffle participant order for randomized fair draw
-  let list = shuffleArray(participants.map(p => p.id));
+  const {
+    roundsCount = null,
+    shuffle = true,
+    balanceHomeAway = true,
+    startRound = 1
+  } = options;
 
-  // If odd number of participants, add a dummy/bye (-1)
-  const isOdd = list.length % 2 !== 0;
-  if (isOdd) {
-    list.push(null);
+  let baseList = participants.map(p => p.id);
+  if (shuffle) {
+    baseList = shuffleArray(baseList);
   }
 
-  const numTeams = list.length;
-  const numRounds = numTeams - 1;
-  const half = numTeams / 2;
+  // If odd number of participants, add a dummy BYE (null) so 1 player rests each round
+  if (baseList.length % 2 !== 0) {
+    baseList.push(null);
+  }
+
+  const cycleRounds = baseList.length - 1;
+  let totalRounds = cycleRounds;
+  if (roundsCount !== null && roundsCount !== undefined) {
+    const parsed = parseInt(roundsCount, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      totalRounds = Math.min(Math.max(parsed, 1), 30);
+    }
+  }
 
   const fixtures = [];
-
-  for (let round = 1; round <= numRounds; round++) {
-    for (let i = 0; i < half; i++) {
-      const home = list[i];
-      const away = list[numTeams - 1 - i];
-
-      // Skip bye matches
-      if (home !== null && away !== null) {
-        // Alternate home/away to ensure balance
-        if (round % 2 === 1) {
-          fixtures.push({ round, homeId: home, awayId: away });
-        } else {
-          fixtures.push({ round, homeId: away, awayId: home });
-        }
-      }
+  for (let rIdx = 0; rIdx < totalRounds; rIdx++) {
+    const roundNumber = startRound + rIdx;
+    const roundPairings = buildRoundPairings(baseList, rIdx, balanceHomeAway);
+    for (const pair of roundPairings) {
+      fixtures.push({
+        round: roundNumber,
+        homeId: pair.homeId,
+        awayId: pair.awayId
+      });
     }
-
-    // Rotate list keeping the first element fixed
-    const fixed = list[0];
-    const rest = list.slice(1);
-    const last = rest.pop();
-    rest.unshift(last);
-    list = [fixed, ...rest];
   }
 
   return fixtures;
 }
 
 /**
- * Calculate Standings Table from participants and completed matches
- * Follows tie-breakers:
+ * Generates fixtures for a single appended round (roundNumber),
+ * using Berger rotation at (roundNumber - 1) and balancing home/away against existing matches.
+ */
+function generateSingleRoundFixtures(participants, roundNumber, existingMatches = [], options = {}) {
+  if (!participants || participants.length < 2) {
+    return [];
+  }
+
+  const { shuffle = false, balanceHomeAway = true } = options;
+
+  let baseList = participants.map(p => p.id);
+  if (shuffle) {
+    baseList = shuffleArray(baseList);
+  }
+  if (baseList.length % 2 !== 0) {
+    baseList.push(null);
+  }
+
+  const roundZeroIdx = Math.max(0, (parseInt(roundNumber, 10) || 1) - 1);
+  const rawPairings = buildRoundPairings(baseList, roundZeroIdx, balanceHomeAway);
+
+  // Fine-tune home/away using historical home counts if existingMatches are supplied
+  if (balanceHomeAway && Array.isArray(existingMatches) && existingMatches.length > 0) {
+    const homeCount = new Map();
+    const pairHomeHistory = new Map();
+    for (const m of existingMatches) {
+      homeCount.set(m.home_participant_id, (homeCount.get(m.home_participant_id) || 0) + 1);
+      const key = `${Math.min(m.home_participant_id, m.away_participant_id)}_${Math.max(m.home_participant_id, m.away_participant_id)}`;
+      pairHomeHistory.set(key, m.home_participant_id);
+    }
+
+    return rawPairings.map(({ homeId, awayId }) => {
+      const key = `${Math.min(homeId, awayId)}_${Math.max(homeId, awayId)}`;
+      const lastHome = pairHomeHistory.get(key);
+      if (lastHome === homeId) {
+        return { round: roundNumber, homeId: awayId, awayId: homeId };
+      }
+      if (lastHome === undefined) {
+        const hCnt = homeCount.get(homeId) || 0;
+        const aCnt = homeCount.get(awayId) || 0;
+        if (hCnt > aCnt) {
+          return { round: roundNumber, homeId: awayId, awayId: homeId };
+        }
+      }
+      return { round: roundNumber, homeId, awayId };
+    });
+  }
+
+  return rawPairings.map(p => ({ round: roundNumber, homeId: p.homeId, awayId: p.awayId }));
+}
+
+/**
+ * Calculate Standings Table from active participants and completed matches.
+ * Note: Handles matches against removed/tech-loss participants cleanly so active
+ * opponents still receive their earned points and goals (e.g. 3-0 tech wins).
+ * Tie-breakers:
  * 1. Points (Win = 3, Draw = 1, Loss = 0)
  * 2. Goal Difference (TF)
  * 3. Goals Scored (UG)
@@ -103,38 +220,42 @@ function calculateStandings(participants, matches) {
     const home = stats[m.home_participant_id];
     const away = stats[m.away_participant_id];
 
-    if (!home || !away) return;
+    if (!home && !away) return;
 
-    home.played += 1;
-    away.played += 1;
+    if (home) {
+      home.played += 1;
+      home.goals_for += m.home_score;
+      home.goals_against += m.away_score;
+      if (m.home_score > m.away_score) {
+        home.won += 1;
+        home.points += 3;
+        home.form.push('W');
+      } else if (m.home_score < m.away_score) {
+        home.lost += 1;
+        home.form.push('L');
+      } else {
+        home.drawn += 1;
+        home.points += 1;
+        home.form.push('D');
+      }
+    }
 
-    home.goals_for += m.home_score;
-    home.goals_against += m.away_score;
-    away.goals_for += m.away_score;
-    away.goals_against += m.home_score;
-
-    if (m.home_score > m.away_score) {
-      home.won += 1;
-      home.points += 3;
-      home.form.push('W');
-
-      away.lost += 1;
-      away.form.push('L');
-    } else if (m.home_score < m.away_score) {
-      away.won += 1;
-      away.points += 3;
-      away.form.push('W');
-
-      home.lost += 1;
-      home.form.push('L');
-    } else {
-      home.drawn += 1;
-      home.points += 1;
-      home.form.push('D');
-
-      away.drawn += 1;
-      away.points += 1;
-      away.form.push('D');
+    if (away) {
+      away.played += 1;
+      away.goals_for += m.away_score;
+      away.goals_against += m.home_score;
+      if (m.away_score > m.home_score) {
+        away.won += 1;
+        away.points += 3;
+        away.form.push('W');
+      } else if (m.away_score < m.home_score) {
+        away.lost += 1;
+        away.form.push('L');
+      } else {
+        away.drawn += 1;
+        away.points += 1;
+        away.form.push('D');
+      }
     }
   });
 
@@ -146,16 +267,10 @@ function calculateStandings(participants, matches) {
 
   // Sort by Points -> Goal Diff -> Goals Scored -> Head to Head
   const sorted = Object.values(stats).sort((a, b) => {
-    // 1. Points
     if (b.points !== a.points) return b.points - a.points;
-
-    // 2. Goal Difference
     if (b.goal_diff !== a.goal_diff) return b.goal_diff - a.goal_diff;
-
-    // 3. Goals For (Goals Scored)
     if (b.goals_for !== a.goals_for) return b.goals_for - a.goals_for;
 
-    // 4. Head-to-Head
     const h2h = completedMatches.find(
       m => (m.home_participant_id === a.participant_id && m.away_participant_id === b.participant_id) ||
            (m.home_participant_id === b.participant_id && m.away_participant_id === a.participant_id)
@@ -168,10 +283,9 @@ function calculateStandings(participants, matches) {
       if (aScore !== bScore) return bScore - aScore;
     }
 
-    return a.player_name.localeCompare(b.player_name);
+    return (a.player_name || '').localeCompare(b.player_name || '');
   });
 
-  // Add ranking positions (1, 2, 3...)
   return sorted.map((item, index) => ({
     rank: index + 1,
     ...item
@@ -180,5 +294,6 @@ function calculateStandings(participants, matches) {
 
 module.exports = {
   generateRoundRobinFixtures,
+  generateSingleRoundFixtures,
   calculateStandings
 };

@@ -25,6 +25,7 @@ router.get('/current', (req, res) => {
       success: true,
       league: {
         ...league,
+        registration_open: league.registration_open !== 0,
         isCompleted,
         slots: {
           occupied: activeCount,

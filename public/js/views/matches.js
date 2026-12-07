@@ -146,6 +146,17 @@ const MatchesView = {
       const activeRound = parseInt(data.currentRound, 10) || numRounds[0] || 1;
       this.activeCurrentRound = activeRound;
       this.allMatches = matches;
+      this.roundsInfoMap = new Map();
+      if (Array.isArray(data.roundsInfo)) {
+        data.roundsInfo.forEach(ri => this.roundsInfoMap.set(parseInt(ri.round, 10), ri));
+      }
+
+      const isRoundLockedNum = (rNum) => {
+        if (this.roundsInfoMap.has(rNum)) {
+          return Boolean(this.roundsInfoMap.get(rNum).isLocked);
+        }
+        return rNum > activeRound;
+      };
 
       if (!this.currentRound || !numRounds.includes(curNum)) {
         this.currentRound = activeRound;
@@ -156,7 +167,7 @@ const MatchesView = {
         chipsBar.innerHTML = rounds.map(r => {
           const roundNum = parseInt(r, 10);
           const isSelected = roundNum === parseInt(this.currentRound, 10);
-          const isLocked = roundNum > activeRound;
+          const isLocked = isRoundLockedNum(roundNum);
           return `
             <button 
               class="pill ${isSelected ? 'on' : ''}" 
@@ -188,7 +199,7 @@ const MatchesView = {
         return;
       }
 
-      const isCurrentRoundLocked = parseInt(this.currentRound, 10) > activeRound;
+      const isCurrentRoundLocked = isRoundLockedNum(parseInt(this.currentRound, 10));
       const pendingInActiveRound = matches.filter(m => parseInt(m.round, 10) === activeRound && m.status !== 'finished');
 
       const myTgId = String(currentUser?.telegram_id || window.TelegramService?.getUser()?.id || '');
@@ -342,7 +353,8 @@ const MatchesView = {
       const safeScreenshotUrl = this.safeUrl(match.screenshot_url);
       const myName = isHome ? match.home_player_name : match.away_player_name;
       const activeRound = this.activeCurrentRound || 1;
-      const isRoundLocked = match.status !== 'finished' && parseInt(match.round, 10) > activeRound;
+      const rInfo = this.roundsInfoMap?.get(parseInt(match.round, 10));
+      const isRoundLocked = match.status !== 'finished' && (rInfo ? Boolean(rInfo.isLocked) : parseInt(match.round, 10) > activeRound);
 
       // Cryptographically and session-verified admin check
       let isAdmin = Boolean(window.App?.isAdmin);

@@ -7,8 +7,9 @@ const db = require('../db');
 const config = require('../config');
 const { broadcast, broadcastMatchEvent } = require('../services/websocket');
 const { createAdminSession, destroyAdminSession } = require('../middleware/auth');
-const { generateRoundRobinFixtures, calculateStandings } = require('../services/fixtureGenerator');
-const { checkAndAdvanceRound } = require('../services/roundManager');
+const { generateRoundRobinFixtures, generateSingleRoundFixtures, calculateStandings } = require('../services/fixtureGenerator');
+const { parseRoundLocks, isRoundLockedForLeague, checkAndAdvanceRound } = require('../services/roundManager');
+const { sendTelegramNotification } = require('../services/botNotifier');
 
 // 1. Web Admin Login Endpoint (Password Authentication)
 router.post('/login', (req, res) => {
@@ -82,7 +83,104 @@ router.use((req, res, next) => {
   next();
 });
 
-// 4. Get all participants with Telegram IDs (Admin-only)
+// 4. Consolidated Admin Overview (single fast fetch for Admin Panel)
+router.get('/overview', (req, res) => {
+  try {
+    let league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
+    if (!league) {
+      league = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
+    }
+    if (!league) {
+      return res.json({
+        success: true,
+        league: null,
+        active: [],
+        waitlist: [],
+        standings: [],
+        matches: [],
+        roundsInfo: [],
+        disputes: []
+      });
+    }
+
+    const active = db.prepare(`
+      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, avatar_url, registered_at
+      FROM participants
+      WHERE league_id = ? AND status = 'active'
+      ORDER BY registered_at ASC
+    `).all(league.id);
+
+    const waitlist = db.prepare(`
+      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, waitlist_order, registered_at
+      FROM participants
+      WHERE league_id = ? AND status = 'waitlist'
+      ORDER BY waitlist_order ASC
+    `).all(league.id);
+
+    const matches = db.prepare(`
+      SELECT 
+        m.*,
+        h.player_name as home_player_name, h.club_name as home_club_name,
+        a.player_name as away_player_name, a.club_name as away_club_name
+      FROM matches m
+      LEFT JOIN participants h ON m.home_participant_id = h.id
+      LEFT JOIN participants a ON m.away_participant_id = a.id
+      WHERE m.league_id = ?
+      ORDER BY m.round ASC, m.id ASC
+    `).all(league.id);
+
+    const standings = calculateStandings(active, matches);
+    const roundLocks = parseRoundLocks(league);
+    const roundSet = new Set(matches.map(m => m.round));
+    const maxRound = Math.max(league.total_rounds || 0, ...Array.from(roundSet), 0);
+    const roundsInfo = [];
+    for (let r = 1; r <= maxRound; r++) {
+      const rMatches = matches.filter(m => m.round === r);
+      const finishedCount = rMatches.filter(m => m.status === 'finished').length;
+      const disputedCount = rMatches.filter(m => m.status === 'disputed').length;
+      roundsInfo.push({
+        round: r,
+        isCurrent: r === (league.current_round || 1),
+        isLocked: isRoundLockedForLeague(league, r),
+        totalMatches: rMatches.length,
+        finishedMatches: finishedCount,
+        disputedMatches: disputedCount
+      });
+    }
+
+    const disputes = db.prepare(`
+      SELECT 
+        m.*,
+        h.player_name as home_name, h.club_name as home_club,
+        a.player_name as away_name, a.club_name as away_club
+      FROM matches m
+      JOIN participants h ON m.home_participant_id = h.id
+      JOIN participants a ON m.away_participant_id = a.id
+      WHERE m.league_id = ? AND m.status = 'disputed'
+      ORDER BY m.updated_at DESC
+    `).all(league.id);
+
+    res.json({
+      success: true,
+      league: {
+        ...league,
+        registration_open: league.registration_open !== 0,
+        roundLocks
+      },
+      active,
+      waitlist,
+      standings,
+      matches,
+      roundsInfo,
+      disputes
+    });
+  } catch (err) {
+    console.error('Admin overview xatoligi:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 4b. Get all participants with Telegram IDs (Admin-only)
 router.get('/participants', (req, res) => {
   try {
     const league = db.prepare("SELECT id FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
@@ -203,7 +301,7 @@ router.post('/resolve-dispute/:id', (req, res) => {
   }
 });
 
-// 6. Trigger draw / generate Berger schedule
+// 6. Trigger draw / generate Berger schedule with arbitrary rounds_count (1..30)
 router.post('/draw', (req, res) => {
   try {
     const league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
@@ -211,15 +309,35 @@ router.post('/draw', (req, res) => {
       return res.status(400).json({ success: false, message: 'Faol liga mavjud emas.' });
     }
 
+    const {
+      rounds_count,
+      shuffle = true,
+      balance_home_away = true,
+      force = false
+    } = req.body || {};
+
+    let roundsCount = null;
+    if (rounds_count !== undefined && rounds_count !== null && rounds_count !== '') {
+      const parsed = parseInt(rounds_count, 10);
+      if (!Number.isFinite(parsed) || parsed < 1 || parsed > 30) {
+        return res.status(400).json({
+          success: false,
+          message: 'Turlar soni 1 dan 30 gacha butun son bo‘lishi shart.'
+        });
+      }
+      roundsCount = parsed;
+    }
+
     const existingCount = db.prepare("SELECT COUNT(*) as count FROM matches WHERE league_id = ?").get(league.id).count;
-    if (existingCount > 0 && !req.body.force) {
+    if (existingCount > 0 && !force) {
       return res.status(400).json({
         success: false,
-        message: 'Taqvim allaqachon tuzilgan. Qaytadan qur‘a tashlash uchun "force" belgisini yuboring.'
+        needsForce: true,
+        message: 'Taqvim allaqachon tuzilgan. Qaytadan qur‘a tashlash uchun tasdiqlang.'
       });
     }
 
-    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(league.id);
+    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active' ORDER BY registered_at ASC").all(league.id);
     if (participants.length < 2) {
       return res.status(400).json({
         success: false,
@@ -227,12 +345,12 @@ router.post('/draw', (req, res) => {
       });
     }
 
-    if (existingCount > 0 && req.body.force) {
-      db.prepare('DELETE FROM matches WHERE league_id = ?').run(league.id);
-      db.prepare('DELETE FROM predictions WHERE match_id NOT IN (SELECT id FROM matches)').run();
-    }
-
-    const fixtures = generateRoundRobinFixtures(participants);
+    const fixtures = generateRoundRobinFixtures(participants, {
+      roundsCount,
+      shuffle: Boolean(shuffle),
+      balanceHomeAway: Boolean(balance_home_away),
+      startRound: 1
+    });
     const maxRound = Math.max(...fixtures.map(f => f.round), 1);
 
     const insertStmt = db.prepare(`
@@ -240,28 +358,632 @@ router.post('/draw', (req, res) => {
       VALUES (?, ?, ?, ?, 'scheduled')
     `);
 
-    const insertMany = db.transaction((fixtureList) => {
+    const applyDrawTx = db.transaction((fixtureList) => {
+      if (existingCount > 0 && force) {
+        db.prepare('DELETE FROM matches WHERE league_id = ?').run(league.id);
+        db.prepare('DELETE FROM predictions WHERE match_id NOT IN (SELECT id FROM matches)').run();
+      }
       for (const f of fixtureList) {
         insertStmt.run(league.id, f.round, f.homeId, f.awayId);
       }
+      db.prepare(`
+        UPDATE leagues 
+        SET status = 'active', current_round = 1, total_rounds = ?, round_locks_json = '{}', updated_at = CURRENT_TIMESTAMP 
+        WHERE id = ?
+      `).run(maxRound, league.id);
     });
 
-    insertMany(fixtures);
+    applyDrawTx(fixtures);
 
-    db.prepare(`
-      UPDATE leagues 
-      SET status = 'active', total_rounds = ?, updated_at = CURRENT_TIMESTAMP 
-      WHERE id = ?
-    `).run(maxRound, league.id);
-
-    broadcast({ type: 'schedule_generated', leagueId: league.id });
+    broadcast({ type: 'schedule_generated', leagueId: league.id, totalMatches: fixtures.length, totalRounds: maxRound });
+    broadcast({ type: 'standings_updated', leagueId: league.id });
 
     res.json({
       success: true,
-      message: `Qur‘a muvaffaqiyatli tashlandi! ${participants.length} ta jamoa uchun ${fixtures.length} ta o‘yin (${maxRound} tur) taqvimi tuzildi.`
+      totalMatches: fixtures.length,
+      totalRounds: maxRound,
+      matchesPerRound: Math.floor(participants.length / 2),
+      message: `Taqvim tuzildi! ${participants.length} ta o‘yinchi uchun ${maxRound} tur va ${fixtures.length} ta uchrashuv yaratildi.`
     });
   } catch (err) {
     console.error('Taqvim tuzishda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6b. Append +1 new round to existing schedule
+router.post('/rounds/append', (req, res) => {
+  try {
+    const league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
+    if (!league) {
+      return res.status(400).json({ success: false, message: 'Faol liga mavjud emas.' });
+    }
+
+    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active' ORDER BY registered_at ASC").all(league.id);
+    if (participants.length < 2) {
+      return res.status(400).json({ success: false, message: 'Tur qo‘shish uchun kamida 2 nafar faol o‘yinchi kerak.' });
+    }
+
+    const maxMatchRow = db.prepare("SELECT MAX(round) as maxRound FROM matches WHERE league_id = ?").get(league.id);
+    const currentMaxRound = Math.max(maxMatchRow?.maxRound || 0, league.total_rounds || 0);
+    const nextRound = (maxMatchRow?.maxRound || 0) === 0 ? 1 : currentMaxRound + 1;
+
+    if (nextRound > 50) {
+      return res.status(400).json({ success: false, message: 'Turlar soni maksimal chegaraga (50) yetdi.' });
+    }
+
+    const existingMatches = db.prepare("SELECT home_participant_id, away_participant_id, round FROM matches WHERE league_id = ?").all(league.id);
+    const newFixtures = generateSingleRoundFixtures(participants, nextRound, existingMatches, {
+      shuffle: Boolean(req.body?.shuffle),
+      balanceHomeAway: req.body?.balance_home_away !== false
+    });
+
+    const insertStmt = db.prepare(`
+      INSERT INTO matches (league_id, round, home_participant_id, away_participant_id, status)
+      VALUES (?, ?, ?, ?, 'scheduled')
+    `);
+
+    const appendTx = db.transaction((list) => {
+      for (const f of list) {
+        insertStmt.run(league.id, f.round, f.homeId, f.awayId);
+      }
+      db.prepare(`
+        UPDATE leagues
+        SET status = 'active', total_rounds = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(nextRound, league.id);
+    });
+
+    appendTx(newFixtures);
+
+    broadcast({ type: 'schedule_generated', leagueId: league.id, appendedRound: nextRound });
+
+    res.json({
+      success: true,
+      round: nextRound,
+      addedMatches: newFixtures.length,
+      totalRounds: nextRound,
+      message: `${nextRound}-tur qo‘shildi (${newFixtures.length} ta uchrashuv).`
+    });
+  } catch (err) {
+    console.error('Tur qo‘shishda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6c. Lock/unlock a round or set it as current active round
+router.patch('/rounds/:roundNumber', (req, res) => {
+  try {
+    const roundNumber = parseInt(req.params.roundNumber, 10);
+    if (!Number.isFinite(roundNumber) || roundNumber < 1) {
+      return res.status(400).json({ success: false, message: 'Noto‘g‘ri tur raqami.' });
+    }
+
+    const league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
+    if (!league) {
+      return res.status(404).json({ success: false, message: 'Faol liga topilmadi.' });
+    }
+
+    const maxMatchRow = db.prepare("SELECT MAX(round) as maxRound FROM matches WHERE league_id = ?").get(league.id);
+    const maxRound = Math.max(maxMatchRow?.maxRound || 0, league.total_rounds || 1);
+    if (roundNumber > maxRound) {
+      return res.status(404).json({ success: false, message: `${roundNumber}-tur topilmadi.` });
+    }
+
+    const { locked, set_current } = req.body || {};
+    const locks = parseRoundLocks(league);
+    let newCurrentRound = league.current_round || 1;
+    const actions = [];
+
+    if (set_current === true) {
+      newCurrentRound = roundNumber;
+      if (typeof locked !== 'boolean') {
+        locks[String(roundNumber)] = false;
+      }
+      actions.push(`${roundNumber}-tur faol qilindi`);
+    }
+
+    if (typeof locked === 'boolean') {
+      locks[String(roundNumber)] = locked;
+      actions.push(locked ? `${roundNumber}-tur yopildi (qulflandi)` : `${roundNumber}-tur ochildi`);
+    }
+
+    db.prepare(`
+      UPDATE leagues
+      SET current_round = ?, round_locks_json = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(newCurrentRound, JSON.stringify(locks), league.id);
+
+    broadcast({
+      type: 'round_updated',
+      leagueId: league.id,
+      round: roundNumber,
+      currentRound: newCurrentRound,
+      roundLocks: locks
+    });
+
+    res.json({
+      success: true,
+      round: roundNumber,
+      currentRound: newCurrentRound,
+      roundLocks: locks,
+      message: actions.length ? actions.join(', ') + '.' : `${roundNumber}-tur yangilandi.`
+    });
+  } catch (err) {
+    console.error('Turni yangilashda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6d. Delete a round, its matches, and renumber remaining rounds
+router.delete('/rounds/:roundNumber', (req, res) => {
+  try {
+    const roundNumber = parseInt(req.params.roundNumber, 10);
+    if (!Number.isFinite(roundNumber) || roundNumber < 1) {
+      return res.status(400).json({ success: false, message: 'Noto‘g‘ri tur raqami.' });
+    }
+
+    const league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
+    if (!league) {
+      return res.status(404).json({ success: false, message: 'Faol liga topilmadi.' });
+    }
+
+    const roundMatchesCount = db.prepare("SELECT COUNT(*) as count FROM matches WHERE league_id = ? AND round = ?").get(league.id, roundNumber).count;
+    if (roundMatchesCount === 0 && roundNumber > (league.total_rounds || 0)) {
+      return res.status(404).json({ success: false, message: `${roundNumber}-tur topilmadi.` });
+    }
+
+    const oldLocks = parseRoundLocks(league);
+    const newLocks = {};
+    for (const [k, v] of Object.entries(oldLocks)) {
+      const num = parseInt(k, 10);
+      if (!Number.isFinite(num) || num === roundNumber) continue;
+      newLocks[String(num > roundNumber ? num - 1 : num)] = v;
+    }
+
+    let newTotalRounds = 1;
+    let newCurrentRound = league.current_round || 1;
+
+    const deleteTx = db.transaction(() => {
+      db.prepare('DELETE FROM matches WHERE league_id = ? AND round = ?').run(league.id, roundNumber);
+      db.prepare('DELETE FROM predictions WHERE match_id NOT IN (SELECT id FROM matches)').run();
+      db.prepare('UPDATE matches SET round = round - 1 WHERE league_id = ? AND round > ?').run(league.id, roundNumber);
+
+      const maxRow = db.prepare('SELECT MAX(round) as maxRound FROM matches WHERE league_id = ?').get(league.id);
+      newTotalRounds = maxRow?.maxRound || 0;
+
+      if (roundNumber < newCurrentRound) {
+        newCurrentRound = Math.max(1, newCurrentRound - 1);
+      }
+      if (newTotalRounds > 0) {
+        newCurrentRound = Math.min(Math.max(1, newCurrentRound), newTotalRounds);
+      } else {
+        newCurrentRound = 1;
+      }
+
+      db.prepare(`
+        UPDATE leagues
+        SET current_round = ?, total_rounds = ?, round_locks_json = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(newCurrentRound, Math.max(newTotalRounds, 1), JSON.stringify(newLocks), league.id);
+    });
+
+    deleteTx();
+
+    broadcast({ type: 'schedule_generated', leagueId: league.id });
+    broadcast({ type: 'standings_updated', leagueId: league.id });
+
+    res.json({
+      success: true,
+      deletedRound: roundNumber,
+      totalRounds: newTotalRounds,
+      currentRound: newCurrentRound,
+      message: `${roundNumber}-tur o‘chirildi va qolgan turlar qayta raqamlandi.`
+    });
+  } catch (err) {
+    console.error('Turni o‘chirishda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6e. Kick participant: mode = 'normal' (auto-replace from waitlist & reassign unplayed matches) | 'tech_loss' (0-3 tech loss on unplayed matches)
+router.post('/participants/kick', (req, res) => {
+  try {
+    const { participant_id, mode = 'normal' } = req.body || {};
+    const participantId = parseInt(participant_id, 10);
+    if (!Number.isFinite(participantId)) {
+      return res.status(400).json({ success: false, message: 'Ishtirokchi ID noto‘g‘ri.' });
+    }
+    if (!['normal', 'tech_loss'].includes(mode)) {
+      return res.status(400).json({ success: false, message: 'Chiqarish rejimi noto‘g‘ri (normal yoki tech_loss).' });
+    }
+
+    const participant = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId);
+    if (!participant || participant.status === 'removed') {
+      return res.status(404).json({ success: false, message: 'Ishtirokchi topilmadi.' });
+    }
+
+    const leagueId = participant.league_id;
+    const wasActive = participant.status === 'active';
+    let promoted = null;
+    let reassignedCount = 0;
+    let techLossMatches = [];
+
+    const kickTx = db.transaction(() => {
+      db.prepare("UPDATE participants SET status = 'removed', waitlist_order = 0 WHERE id = ?").run(participantId);
+
+      if (mode === 'tech_loss') {
+        const unplayed = db.prepare(`
+          SELECT * FROM matches
+          WHERE league_id = ?
+            AND (home_participant_id = ? OR away_participant_id = ?)
+            AND status != 'finished'
+        `).all(leagueId, participantId, participantId);
+
+        const updateMatchStmt = db.prepare(`
+          UPDATE matches
+          SET home_score = ?,
+              away_score = ?,
+              status = 'finished',
+              home_confirmed = 1,
+              away_confirmed = 1,
+              dispute_reason = ?,
+              updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `);
+
+        for (const m of unplayed) {
+          const kickedIsHome = m.home_participant_id === participantId;
+          const hScore = kickedIsHome ? 0 : 3;
+          const aScore = kickedIsHome ? 3 : 0;
+          updateMatchStmt.run(hScore, aScore, `Texnik mag‘lubiyat (${participant.player_name} chiqarildi)`, m.id);
+          techLossMatches.push({ id: m.id, home_score: hScore, away_score: aScore });
+        }
+      } else if (wasActive) {
+        // Normal mode: promote #1 from waitlist and reassign unplayed matches
+        const nextInLine = db.prepare(`
+          SELECT * FROM participants
+          WHERE league_id = ? AND status = 'waitlist'
+          ORDER BY waitlist_order ASC
+          LIMIT 1
+        `).get(leagueId);
+
+        if (nextInLine) {
+          db.prepare("UPDATE participants SET status = 'active', waitlist_order = 0 WHERE id = ?").run(nextInLine.id);
+          promoted = nextInLine;
+
+          // Reorder remaining waitlist
+          const remaining = db.prepare(`
+            SELECT id FROM participants
+            WHERE league_id = ? AND status = 'waitlist'
+            ORDER BY waitlist_order ASC
+          `).all(leagueId);
+          const updOrder = db.prepare('UPDATE participants SET waitlist_order = ? WHERE id = ?');
+          remaining.forEach((w, idx) => updOrder.run(idx + 1, w.id));
+
+          // Reassign all unplayed matches of kicked player to promoted player
+          const rHome = db.prepare(`
+            UPDATE matches
+            SET home_participant_id = ?,
+                home_score = NULL, away_score = NULL,
+                status = 'scheduled', home_confirmed = 0, away_confirmed = 0,
+                dispute_reason = NULL, screenshot_url = NULL, updated_at = CURRENT_TIMESTAMP
+            WHERE league_id = ? AND home_participant_id = ? AND status != 'finished'
+          `).run(nextInLine.id, leagueId, participantId);
+
+          const rAway = db.prepare(`
+            UPDATE matches
+            SET away_participant_id = ?,
+                home_score = NULL, away_score = NULL,
+                status = 'scheduled', home_confirmed = 0, away_confirmed = 0,
+                dispute_reason = NULL, screenshot_url = NULL, updated_at = CURRENT_TIMESTAMP
+            WHERE league_id = ? AND away_participant_id = ? AND status != 'finished'
+          `).run(nextInLine.id, leagueId, participantId);
+
+          reassignedCount = (rHome.changes || 0) + (rAway.changes || 0);
+        }
+      }
+    });
+
+    kickTx();
+
+    // Settle predictions and check auto-advance for tech_loss matches
+    if (mode === 'tech_loss' && techLossMatches.length > 0) {
+      try {
+        const { settlePredictions } = require('./results');
+        if (typeof settlePredictions === 'function') {
+          for (const tm of techLossMatches) {
+            settlePredictions(tm.id, tm.home_score, tm.away_score);
+          }
+        }
+      } catch (e) {}
+      checkAndAdvanceRound(leagueId);
+    }
+
+    // Notify promoted player via Telegram bot if real numeric telegram_id
+    if (promoted && /^\d+$/.test(String(promoted.telegram_id))) {
+      sendTelegramNotification(
+        promoted.telegram_id,
+        `🎉 <b>Xushxabar!</b>\n\neFootball ligasida joy bo‘shadi va siz kutish ro‘yxatidan asosiy tarkibga qabul qilindingiz!\n` +
+        `O‘yinchi: <b>${promoted.player_name}</b>${reassignedCount > 0 ? `\nSizga ${reassignedCount} ta o‘ynalmagan uchrashuv biriktirildi.` : ''}`,
+        { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
+      ).catch(() => {});
+    }
+
+    broadcast({ type: 'participants_updated', leagueId });
+    broadcast({ type: 'standings_updated', leagueId });
+    broadcast({ type: 'match_event', leagueId, reason: mode === 'tech_loss' ? 'tech_loss_kick' : 'participant_kicked' });
+
+    let msg = `${participant.player_name} turnirdan chiqarildi.`;
+    if (mode === 'tech_loss') {
+      msg = `${participant.player_name} chiqarildi. ${techLossMatches.length} ta o‘ynalmagan o‘yinda raqiblariga 3–0 texnik g‘alaba yozildi.`;
+    } else if (promoted) {
+      msg = `${participant.player_name} chiqarildi. Zaxiradan ${promoted.player_name} asosiy tarkibga o‘tkazildi (${reassignedCount} ta o‘yin biriktirildi).`;
+    }
+
+    res.json({
+      success: true,
+      mode,
+      techLossMatchesCount: techLossMatches.length,
+      reassignedMatchesCount: reassignedCount,
+      promotedParticipant: promoted ? { id: promoted.id, player_name: promoted.player_name } : null,
+      message: msg
+    });
+  } catch (err) {
+    console.error('Ishtirokchini chiqarishda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6f. Add participant manually by Admin
+router.post('/participants/add', (req, res) => {
+  try {
+    const league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
+    if (!league) {
+      return res.status(400).json({ success: false, message: 'Faol liga mavjud emas.' });
+    }
+
+    const cleanName = String(req.body?.player_name || '').trim();
+    const cleanUsername = String(req.body?.username || '').trim().replace(/^@+/, '');
+
+    if (cleanName.length < 2 || cleanName.length > 32) {
+      return res.status(400).json({ success: false, message: 'Nickname 2 dan 32 tagacha belgidan iborat bo‘lishi kerak.' });
+    }
+
+    const dup = db.prepare(`
+      SELECT id FROM participants
+      WHERE league_id = ? AND status != 'removed' AND LOWER(TRIM(player_name)) = LOWER(?)
+    `).get(league.id, cleanName);
+    if (dup) {
+      return res.status(400).json({ success: false, message: 'Bu nickname allaqachon band.' });
+    }
+
+    const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'active'").get(league.id).count;
+    let status = 'active';
+    let waitlistOrder = 0;
+
+    if (activeCount >= league.participant_limit) {
+      const waitCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'waitlist'").get(league.id).count;
+      status = 'waitlist';
+      waitlistOrder = waitCount + 1;
+    }
+
+    const syntheticTgId = `manual_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+    const info = db.prepare(`
+      INSERT INTO participants (
+        league_id, telegram_id, username, first_name, player_name,
+        club_name, club_badge_color, avatar_url, status, waitlist_order
+      ) VALUES (?, ?, ?, ?, ?, '', '#19c9ff', NULL, ?, ?)
+    `).run(league.id, syntheticTgId, cleanUsername || null, cleanName, cleanName, status, waitlistOrder);
+
+    const created = db.prepare('SELECT * FROM participants WHERE id = ?').get(info.lastInsertRowid);
+
+    broadcast({ type: 'participants_updated', leagueId: league.id });
+    broadcast({ type: 'standings_updated', leagueId: league.id });
+
+    res.json({
+      success: true,
+      participant: created,
+      message: status === 'waitlist'
+        ? `${cleanName} kutish ro‘yxatiga (#${waitlistOrder}) qo‘shildi.`
+        : `${cleanName} asosiy tarkibga muvaffaqiyatli qo‘shildi!`
+    });
+  } catch (err) {
+    console.error('Admin o‘yinchi qo‘shishda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6g. Edit participant nickname / username
+router.patch('/participants/:id', (req, res) => {
+  try {
+    const participantId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(participantId)) {
+      return res.status(400).json({ success: false, message: 'Noto‘g‘ri ishtirokchi ID.' });
+    }
+
+    const participant = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId);
+    if (!participant) {
+      return res.status(404).json({ success: false, message: 'Ishtirokchi topilmadi.' });
+    }
+
+    const newName = req.body?.player_name !== undefined ? String(req.body.player_name).trim() : participant.player_name;
+    const newUsername = req.body?.username !== undefined
+      ? (String(req.body.username).trim().replace(/^@+/, '') || null)
+      : participant.username;
+
+    if (!newName || newName.length < 2 || newName.length > 32) {
+      return res.status(400).json({ success: false, message: 'Nickname 2 dan 32 tagacha belgidan iborat bo‘lishi kerak.' });
+    }
+
+    const dup = db.prepare(`
+      SELECT id FROM participants
+      WHERE league_id = ? AND id != ? AND status != 'removed' AND LOWER(TRIM(player_name)) = LOWER(?)
+    `).get(participant.league_id, participantId, newName);
+    if (dup) {
+      return res.status(400).json({ success: false, message: 'Bu nickname boshqa ishtirokchi tomonidan band qilingan.' });
+    }
+
+    db.prepare('UPDATE participants SET player_name = ?, username = ? WHERE id = ?').run(newName, newUsername, participantId);
+    const updated = db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId);
+
+    broadcast({ type: 'participants_updated', leagueId: participant.league_id });
+    broadcast({ type: 'standings_updated', leagueId: participant.league_id });
+
+    res.json({
+      success: true,
+      participant: updated,
+      message: `${newName} ma‘lumotlari yangilandi.`
+    });
+  } catch (err) {
+    console.error('Ishtirokchini tahrirlashda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6h. Promote specific player from waitlist to active roster
+router.post('/waitlist/:id/promote', (req, res) => {
+  try {
+    const participantId = parseInt(req.params.id, 10);
+    const player = db.prepare("SELECT * FROM participants WHERE id = ? AND status = 'waitlist'").get(participantId);
+    if (!player) {
+      return res.status(404).json({ success: false, message: 'Kutish ro‘yxatidagi ishtirokchi topilmadi.' });
+    }
+
+    const promoteTx = db.transaction(() => {
+      db.prepare("UPDATE participants SET status = 'active', waitlist_order = 0 WHERE id = ?").run(participantId);
+      const remaining = db.prepare(`
+        SELECT id FROM participants
+        WHERE league_id = ? AND status = 'waitlist'
+        ORDER BY waitlist_order ASC
+      `).all(player.league_id);
+      const upd = db.prepare('UPDATE participants SET waitlist_order = ? WHERE id = ?');
+      remaining.forEach((w, idx) => upd.run(idx + 1, w.id));
+    });
+    promoteTx();
+
+    if (/^\d+$/.test(String(player.telegram_id))) {
+      sendTelegramNotification(
+        player.telegram_id,
+        `🎉 <b>Tabriklaymiz!</b>\n\nAdmin sizni kutish ro‘yxatidan asosiy tarkibga qabul qildi: <b>${player.player_name}</b>`,
+        { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
+      ).catch(() => {});
+    }
+
+    broadcast({ type: 'participants_updated', leagueId: player.league_id });
+    broadcast({ type: 'standings_updated', leagueId: player.league_id });
+
+    res.json({
+      success: true,
+      message: `${player.player_name} asosiy tarkibga qabul qilindi!`
+    });
+  } catch (err) {
+    console.error('Kutish ro‘yxatidan qabul qilishda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6i. Delete player from waitlist
+router.delete('/waitlist/:id', (req, res) => {
+  try {
+    const participantId = parseInt(req.params.id, 10);
+    const player = db.prepare("SELECT * FROM participants WHERE id = ? AND status = 'waitlist'").get(participantId);
+    if (!player) {
+      return res.status(404).json({ success: false, message: 'Kutish ro‘yxatidagi ishtirokchi topilmadi.' });
+    }
+
+    const delTx = db.transaction(() => {
+      db.prepare("UPDATE participants SET status = 'removed', waitlist_order = 0 WHERE id = ?").run(participantId);
+      const remaining = db.prepare(`
+        SELECT id FROM participants
+        WHERE league_id = ? AND status = 'waitlist'
+        ORDER BY waitlist_order ASC
+      `).all(player.league_id);
+      const upd = db.prepare('UPDATE participants SET waitlist_order = ? WHERE id = ?');
+      remaining.forEach((w, idx) => upd.run(idx + 1, w.id));
+    });
+    delTx();
+
+    broadcast({ type: 'participants_updated', leagueId: player.league_id });
+
+    res.json({
+      success: true,
+      message: `${player.player_name} kutish ro‘yxatidan o‘chirildi.`
+    });
+  } catch (err) {
+    console.error('Kutish ro‘yxatidan o‘chirishda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6j. Update league settings (name, season, participant_limit, registration_open, rules)
+router.put('/league/settings', (req, res) => {
+  try {
+    let league = null;
+    if (req.body?.id) {
+      league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(parseInt(req.body.id, 10));
+    } else {
+      league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
+      if (!league) {
+        league = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
+      }
+    }
+
+    if (!league) {
+      return res.status(404).json({ success: false, message: 'Liga topilmadi.' });
+    }
+
+    const { name, season, participant_limit, registration_open, rules, status } = req.body || {};
+
+    const nextName = name !== undefined ? String(name).trim() : league.name;
+    const nextSeason = season !== undefined ? String(season).trim() : league.season;
+    if (!nextName || !nextSeason) {
+      return res.status(400).json({ success: false, message: 'Liga nomi va mavsum nomi bo‘sh bo‘lishi mumkin emas.' });
+    }
+
+    let nextLimit = league.participant_limit;
+    if (participant_limit !== undefined && participant_limit !== null && participant_limit !== '') {
+      const parsedLimit = parseInt(participant_limit, 10);
+      if (!Number.isFinite(parsedLimit) || parsedLimit < 2 || parsedLimit > 64) {
+        return res.status(400).json({ success: false, message: 'Ishtirokchilar limiti 2 dan 64 gacha bo‘lishi kerak.' });
+      }
+      nextLimit = parsedLimit;
+    }
+
+    const nextRegOpen = registration_open !== undefined
+      ? (registration_open ? 1 : 0)
+      : (league.registration_open !== undefined ? league.registration_open : 1);
+
+    const nextRules = rules !== undefined ? String(rules) : league.rules;
+    const allowedStatuses = ['registration', 'active', 'completed'];
+    const nextStatus = (status && allowedStatuses.includes(status)) ? status : league.status;
+
+    db.prepare(`
+      UPDATE leagues
+      SET name = ?,
+          season = ?,
+          participant_limit = ?,
+          registration_open = ?,
+          rules = ?,
+          status = ?,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(nextName, nextSeason, nextLimit, nextRegOpen, nextRules, nextStatus, league.id);
+
+    const updated = db.prepare('SELECT * FROM leagues WHERE id = ?').get(league.id);
+    broadcast({ type: 'league_updated', leagueId: league.id });
+
+    res.json({
+      success: true,
+      league: {
+        ...updated,
+        registration_open: updated.registration_open !== 0,
+        roundLocks: parseRoundLocks(updated)
+      },
+      message: 'Liga sozlamalari muvaffaqiyatli saqlandi!'
+    });
+  } catch (err) {
+    console.error('Liga sozlamalarini saqlashda xatolik:', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -490,13 +1212,18 @@ router.put('/matches/:id', async (req, res) => {
       return res.status(404).json({ success: false, message: 'Uchrashuv topilmadi.' });
     }
 
-    const h = home_score !== undefined && home_score !== null && home_score !== '' ? parseInt(home_score, 10) : match.home_score;
-    const a = away_score !== undefined && away_score !== null && away_score !== '' ? parseInt(away_score, 10) : match.away_score;
+    let h = home_score !== undefined && home_score !== null && home_score !== '' ? parseInt(home_score, 10) : match.home_score;
+    let a = away_score !== undefined && away_score !== null && away_score !== '' ? parseInt(away_score, 10) : match.away_score;
 
     // Status: default to 'submitted' if scores exist so both players are requested to confirm
     let s = status;
     if (!s) {
       s = (h !== null && a !== null) ? 'submitted' : match.status;
+    }
+
+    if (s === 'scheduled') {
+      h = null;
+      a = null;
     }
 
     const scUrl = screenshot_url !== undefined ? screenshot_url : match.screenshot_url;
@@ -511,16 +1238,14 @@ router.put('/matches/:id', async (req, res) => {
     const isSubmitterAway = String(match.away_tg) === submitterTg;
 
     // Confirmation flags:
-    // If 'finished': explicitly finalized, so both are 1.
-    // If 'submitted':
-    //   - If the submitter is Home player: Home is confirmed (1), Away is pending (0).
-    //   - If the submitter is Away player: Away is confirmed (1), Home is pending (0).
-    //   - If 3rd party admin: both are 0 until confirmed.
     let homeConfirmed = 0;
     let awayConfirmed = 0;
     if (s === 'finished') {
       homeConfirmed = 1;
       awayConfirmed = 1;
+    } else if (s === 'scheduled') {
+      homeConfirmed = 0;
+      awayConfirmed = 0;
     } else if (s === 'submitted') {
       if (isSubmitterHome) {
         homeConfirmed = 1;
@@ -536,6 +1261,8 @@ router.put('/matches/:id', async (req, res) => {
       homeConfirmed = match.home_confirmed;
       awayConfirmed = match.away_confirmed;
     }
+
+    const wasFinished = match.status === 'finished';
 
     db.prepare(`
       UPDATE matches
@@ -562,7 +1289,7 @@ router.put('/matches/:id', async (req, res) => {
       }
     }
 
-    // Only if finished, settle prediction points and check auto-advance round
+    // If finished or was previously finished, settle predictions & update standings
     if (s === 'finished' && h !== null && a !== null) {
       try {
         const { settlePredictions } = require('./results');
@@ -572,6 +1299,8 @@ router.put('/matches/:id', async (req, res) => {
       } catch (e) {}
 
       checkAndAdvanceRound(match.league_id);
+      broadcast({ type: 'standings_updated', leagueId: match.league_id });
+    } else if (wasFinished) {
       broadcast({ type: 'standings_updated', leagueId: match.league_id });
     }
 
@@ -651,8 +1380,8 @@ router.post('/import-backup', express.json({ limit: '10mb' }), (req, res) => {
       db.prepare('DELETE FROM leagues').run();
 
       const insLeague = db.prepare(`
-        INSERT INTO leagues (id, name, season, participant_limit, unique_clubs, rules, status, current_round, total_rounds, created_at, updated_at)
-        VALUES (@id, @name, @season, @participant_limit, @unique_clubs, @rules, @status, @current_round, @total_rounds, @created_at, @updated_at)
+        INSERT INTO leagues (id, name, season, participant_limit, unique_clubs, rules, status, current_round, total_rounds, registration_open, round_locks_json, created_at, updated_at)
+        VALUES (@id, @name, @season, @participant_limit, @unique_clubs, @rules, @status, @current_round, @total_rounds, @registration_open, @round_locks_json, @created_at, @updated_at)
       `);
       for (const l of snap.leagues) {
         insLeague.run({
@@ -665,6 +1394,8 @@ router.post('/import-backup', express.json({ limit: '10mb' }), (req, res) => {
           status: l.status ?? 'registration',
           current_round: l.current_round ?? 1,
           total_rounds: l.total_rounds ?? 1,
+          registration_open: l.registration_open !== undefined ? (l.registration_open ? 1 : 0) : 1,
+          round_locks_json: l.round_locks_json ? (typeof l.round_locks_json === 'string' ? l.round_locks_json : JSON.stringify(l.round_locks_json)) : '{}',
           created_at: l.created_at ?? new Date().toISOString(),
           updated_at: l.updated_at ?? new Date().toISOString()
         });

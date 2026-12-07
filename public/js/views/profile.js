@@ -90,6 +90,19 @@ const ProfileView = {
         current_rank: '—'
       };
 
+      const adminEntryCardHtml = data.isAdmin ? `
+        <!-- Admin Panel Navigation Card (Visible ONLY to verified admins) -->
+        <div class="white-card admin-entry-card" id="profileAdminCard">
+          <div>
+            <small style="color: var(--cyan); font-weight: 700; letter-spacing: 0.8px;">ADMIN BOSHQARUVI</small>
+            <b style="font-size: 15px; color: var(--text); display: block; margin-top: 2px;">Liga boshqaruv paneli</b>
+          </div>
+          <button class="pill on" id="openAdminPanelBtn" style="padding: 8px 16px; font-size: 13px; min-height: 38px;" onclick="App.navigateTo('admin')" type="button">
+            Admin Panel
+          </button>
+        </div>
+      ` : '';
+
       if (!p) {
         area.innerHTML = `
           <div class="state-box">
@@ -103,6 +116,7 @@ const ProfileView = {
               Ro'yxatdan o'tish
             </button>
           </div>
+          ${adminEntryCardHtml}
         `;
         return;
       }
@@ -216,18 +230,7 @@ const ProfileView = {
           </div>
         </div>
 
-        ${data.isAdmin ? `
-          <!-- Admin Panel Navigation Card -->
-          <div class="white-card" style="margin-top: 14px; background: linear-gradient(135deg, rgba(30, 123, 255, 0.12) 0%, rgba(25, 201, 255, 0.08) 100%); border: 1.5px solid rgba(25, 201, 255, 0.3); justify-content: space-between; align-items: center; padding: 14px 16px;">
-            <div>
-              <small style="color: var(--cyan); font-weight: 700; letter-spacing: 0.8px;">ADMIN BOSHQARUVI</small>
-              <b style="font-size: 15px; color: var(--text); display: block; margin-top: 2px;">Liga boshqaruv paneli</b>
-            </div>
-            <button class="pill on" style="padding: 8px 16px; font-size: 13px; min-height: 38px;" onclick="App.navigateTo('admin')" type="button">
-              Ochish
-            </button>
-          </div>
-        ` : ''}
+        ${adminEntryCardHtml}
       `;
 
       // Trigger count-up animation for numerical fields

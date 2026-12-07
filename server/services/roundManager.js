@@ -1,18 +1,61 @@
 const db = require('../db');
 const { broadcast } = require('./websocket');
 
+function parseRoundLocks(league) {
+  if (!league || !league.round_locks_json) return {};
+  try {
+    const parsed = JSON.parse(league.round_locks_json);
+    return (parsed && typeof parsed === 'object') ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
 /**
- * Checks if a match belongs to a future round that is currently locked.
- * A future round (round > current_round) is strictly locked until ALL matches
- * in the current round are completed (status === 'finished').
+ * Determine whether a specific round is locked for a given league.
+ * Explicit admin override in round_locks_json takes precedence over default (round > current_round).
+ */
+function isRoundLockedForLeague(league, roundNum) {
+  if (!league) return false;
+  const locks = parseRoundLocks(league);
+  const key = String(roundNum);
+  if (Object.prototype.hasOwnProperty.call(locks, key)) {
+    return Boolean(locks[key]);
+  }
+  return roundNum > (league.current_round || 1) && league.status !== 'completed';
+}
+
+/**
+ * Checks if a match belongs to a round that is currently locked.
+ * Respects explicit admin locks/unlocks in round_locks_json first;
+ * otherwise locks future rounds (round > current_round) until current_round completes.
  *
- * @param {number} leagueId 
- * @param {number} matchRound 
+ * @param {number} leagueId
+ * @param {number} matchRound
  * @returns {{ locked: boolean, currentRound?: number, pendingMatches?: Array }}
  */
 function checkRoundLocked(leagueId, matchRound) {
-  const league = db.prepare("SELECT * FROM leagues WHERE id = ?").get(leagueId);
+  const league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(leagueId);
   if (!league) return { locked: false };
+
+  const locks = parseRoundLocks(league);
+  const key = String(matchRound);
+
+  // Explicit admin unlock or lock override
+  if (Object.prototype.hasOwnProperty.call(locks, key)) {
+    if (locks[key] === false) {
+      return { locked: false, currentRound: league.current_round };
+    }
+    if (locks[key] === true) {
+      return {
+        locked: true,
+        adminLocked: true,
+        currentRound: league.current_round,
+        matchRound,
+        pendingMatches: []
+      };
+    }
+  }
 
   if (matchRound > league.current_round) {
     const pending = db.prepare(`
@@ -51,13 +94,23 @@ function checkRoundLocked(leagueId, matchRound) {
  * If all are finished, automatically advances the league to the next round,
  * updates the standings, and broadcasts WebSocket events to all connected clients.
  *
- * @param {number} leagueId 
+ * @param {number} leagueId
  * @returns {{ advanced: boolean, newRound?: number, allRoundsCompleted?: boolean, currentRound?: number }}
  */
 function checkAndAdvanceRound(leagueId) {
-  const league = db.prepare("SELECT * FROM leagues WHERE id = ?").get(leagueId);
+  const league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(leagueId);
   if (!league || league.status === 'completed') {
     return { advanced: false };
+  }
+
+  const totalInCurrent = db.prepare(`
+    SELECT COUNT(*) as count
+    FROM matches
+    WHERE league_id = ? AND round = ?
+  `).get(league.id, league.current_round).count;
+
+  if (totalInCurrent === 0) {
+    return { advanced: false, currentRound: league.current_round };
   }
 
   const unfinishedCount = db.prepare(`
@@ -67,9 +120,15 @@ function checkAndAdvanceRound(leagueId) {
   `).get(league.id, league.current_round).count;
 
   if (unfinishedCount === 0) {
-    // All matches in current_round are confirmed & finished
     if (league.current_round < league.total_rounds) {
       const nextRound = league.current_round + 1;
+      const locks = parseRoundLocks(league);
+      if (locks[String(nextRound)] === true) {
+        // Respect explicit admin lock on the next round
+        broadcast({ type: 'standings_updated', leagueId: league.id });
+        return { advanced: false, currentRound: league.current_round };
+      }
+
       db.prepare(`
         UPDATE leagues 
         SET current_round = ?, updated_at = CURRENT_TIMESTAMP 
@@ -99,6 +158,8 @@ function checkAndAdvanceRound(leagueId) {
 }
 
 module.exports = {
+  parseRoundLocks,
+  isRoundLockedForLeague,
   checkRoundLocked,
   checkAndAdvanceRound
 };

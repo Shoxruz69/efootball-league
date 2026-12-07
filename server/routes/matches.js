@@ -4,6 +4,7 @@ const db = require('../db');
 const { generateRoundRobinFixtures, calculateStandings } = require('../services/fixtureGenerator');
 const { broadcast } = require('../services/websocket');
 const { notifyMatchReminder } = require('../services/botNotifier');
+const { parseRoundLocks, isRoundLockedForLeague } = require('../services/roundManager');
 
 // Get all matches for current league
 router.get('/', (req, res) => {
@@ -56,13 +57,14 @@ router.get('/', (req, res) => {
     // Get list of distinct rounds
     const rounds = db.prepare(`SELECT DISTINCT round FROM matches WHERE league_id = ? ORDER BY round ASC`).all(league.id).map(r => r.round);
 
-    // Round lock metadata: a round is locked if round > current_round and league is active
+    // Round lock metadata respecting explicit admin locks/unlocks
     const curRound = league.current_round || 1;
+    const roundLocks = parseRoundLocks(league);
     const roundsInfo = rounds.map(r => ({
       round: r,
       isCurrent: r === curRound,
       isCompleted: r < curRound,
-      isLocked: r > curRound && league.status !== 'completed'
+      isLocked: isRoundLockedForLeague(league, r)
     }));
 
     res.json({
@@ -70,6 +72,7 @@ router.get('/', (req, res) => {
       leagueId: league.id,
       currentRound: curRound,
       totalRounds: league.total_rounds || 1,
+      roundLocks,
       rounds,
       roundsInfo,
       matches: matches.map(m => {
@@ -81,7 +84,7 @@ router.get('/', (req, res) => {
         return {
           ...safeMatch,
           ...(req.isAdmin ? { home_telegram_id, away_telegram_id } : {}),
-          isLocked: m.round > curRound && league.status !== 'completed',
+          isLocked: isRoundLockedForLeague(league, m.round),
           stats,
           live_state: liveState
         };

@@ -118,6 +118,25 @@ const App = {
     `;
   },
 
+  setAdminChrome(isAdminView) {
+    const appContainer = document.getElementById('appContainer');
+    const bottomNav = document.getElementById('bottomNav');
+    const topHeader = document.querySelector('.top-header');
+
+    if (isAdminView) {
+      if (appContainer) appContainer.classList.add('admin-mode');
+      if (bottomNav) bottomNav.style.display = 'none';
+      if (topHeader) topHeader.style.display = 'none';
+    } else {
+      if (window.AdminView && typeof AdminView.unmount === 'function') {
+        AdminView.unmount();
+      }
+      if (appContainer) appContainer.classList.remove('admin-mode');
+      if (bottomNav) bottomNav.style.display = '';
+      if (topHeader) topHeader.style.display = '';
+    }
+  },
+
   navigateTo(viewName) {
     if (!['standings', 'matches', 'profile', 'admin'].includes(viewName)) {
       viewName = 'standings';
@@ -127,7 +146,10 @@ const App = {
       sessionStorage.setItem('efootball_active_view', viewName);
     } catch (e) {}
 
-    // Update bottom nav active state (.on)
+    // Toggle main 3-tab bottom nav vs dedicated Admin Panel chrome
+    this.setAdminChrome(viewName === 'admin');
+
+    // Update bottom nav active state (.on) for standard 3 tabs
     document.querySelectorAll('#bottomNav .pill').forEach(tab => {
       tab.classList.toggle('on', tab.getAttribute('data-view') === viewName);
     });
@@ -304,12 +326,16 @@ const App = {
   },
 
   handleWebSocketMessage(msg) {
-    if (msg.type === 'standings_updated') {
+    const t = msg?.type;
+    if (t === 'standings_updated' || t === 'participants_updated' || t === 'league_updated' || t === 'season_completed' || t === 'new_season_started') {
       if (this.currentView === 'standings') StandingsView.loadData();
       if (this.currentView === 'profile') ProfileView.loadProfile();
-    } else if (msg.type === 'schedule_generated' || msg.type === 'match_reset' || msg.type === 'match_event') {
+      if (this.currentView === 'matches') MatchesView.loadMatches();
+      if (this.currentView === 'admin' && window.AdminView?.loadAdminData) AdminView.loadAdminData(true);
+    } else if (t === 'schedule_generated' || t === 'match_reset' || t === 'match_event' || t === 'round_updated' || t === 'round_advanced') {
       if (this.currentView === 'matches') MatchesView.loadMatches();
       if (this.currentView === 'standings') StandingsView.loadData();
+      if (this.currentView === 'admin' && window.AdminView?.loadAdminData) AdminView.loadAdminData(true);
     }
   },
 
