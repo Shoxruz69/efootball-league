@@ -1,20 +1,31 @@
 /**
- * Telegram WebApp SDK Wrapper & Simulation Layer
+ * Telegram WebApp SDK Wrapper & Local-Only Simulation Layer
  */
 const tgApp = window.Telegram?.WebApp || null;
 
 const TelegramService = {
-  isAvailable: Boolean(tgApp && tgApp.initData),
+  isLocalDev() {
+    const host = window.location?.hostname || '';
+    return host === 'localhost' || host === '127.0.0.1';
+  },
+
+  isTelegram() {
+    return Boolean(tgApp && typeof tgApp.initData === 'string' && tgApp.initData.length > 0);
+  },
+
+  get isAvailable() {
+    return this.isTelegram();
+  },
 
   init() {
     if (tgApp) {
       tgApp.ready();
       tgApp.expand();
-      
-      // Set header color to match eFootball 2026 light theme
+
+      // Match solid dark theme (#000000) in Telegram header & background
       try {
-        tgApp.setHeaderColor('#f2f4f8');
-        tgApp.setBackgroundColor('#f2f4f8');
+        tgApp.setHeaderColor('#000000');
+        tgApp.setBackgroundColor('#000000');
       } catch (e) {}
     }
   },
@@ -24,27 +35,31 @@ const TelegramService = {
       return tgApp.initDataUnsafe.user;
     }
 
-    // Read stored simulation user for browser testing
-    const saved = localStorage.getItem('efootball_sim_user');
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
+    // Simulation fallback is strictly restricted to localhost / 127.0.0.1
+    if (this.isLocalDev()) {
+      const saved = localStorage.getItem('efootball_sim_user');
+      if (saved) {
+        try { return JSON.parse(saved); } catch (e) {}
+      }
+
+      return {
+        id: 10001,
+        first_name: 'Shox',
+        username: 'shox_pro',
+        photo_url: ''
+      };
     }
 
-    // Default simulation user
-    return {
-      id: 10001,
-      first_name: 'Shox',
-      username: 'shox_pro',
-      photo_url: ''
-    };
+    return null;
   },
 
   setSimulationUser(user) {
+    if (!this.isLocalDev()) return;
     localStorage.setItem('efootball_sim_user', JSON.stringify(user));
   },
 
   getInitData() {
-    return tgApp?.initData || '';
+    return (tgApp && typeof tgApp.initData === 'string') ? tgApp.initData : '';
   },
 
   haptic(type = 'medium') {
@@ -78,7 +93,7 @@ const TelegramService = {
     if (tgApp && tgApp.openTelegramLink) {
       tgApp.openTelegramLink(url);
     } else {
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   }
 };

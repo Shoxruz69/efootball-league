@@ -3,20 +3,24 @@
  */
 const API = {
   baseUrl: '',
+  REQUEST_TIMEOUT_MS: 28000,
+  COLD_START_NOTICE_MS: 4000,
+  _slowRequestsCount: 0,
 
   getHeaders() {
     const headers = {};
     const initData = window.TelegramService?.getInitData();
     if (initData) {
       headers['x-telegram-init-data'] = initData;
+    } else if (window.TelegramService?.isLocalDev?.()) {
+      // Simulation header is NEVER sent in production (strictly localhost/127.0.0.1 only)
+      const user = window.TelegramService?.getUser();
+      if (user) {
+        headers['x-telegram-user'] = JSON.stringify(user);
+      }
     }
 
-    const user = window.TelegramService?.getUser();
-    if (user) {
-      headers['x-telegram-user'] = JSON.stringify(user);
-    }
-
-    const adminToken = localStorage.getItem('efootball_admin_token') || localStorage.getItem('efootball_admin_secret');
+    const adminToken = localStorage.getItem('efootball_admin_token');
     if (adminToken) {
       headers['x-admin-token'] = adminToken;
     }
@@ -35,9 +39,28 @@ const API = {
       headers['Content-Type'] = 'application/json';
     }
 
-    // 8-second request timeout controller
+    // 28-second timeout for Render Free Tier cold starts
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), this.REQUEST_TIMEOUT_MS);
+
+    // Show waking message if loading takes longer than 4 seconds
+    let markedSlow = false;
+    const coldStartTimer = setTimeout(() => {
+      markedSlow = true;
+      this._slowRequestsCount += 1;
+      try { window.UI?.showColdStartBanner(); } catch (e) {}
+    }, this.COLD_START_NOTICE_MS);
+
+    const clearSlowState = () => {
+      clearTimeout(coldStartTimer);
+      if (markedSlow) {
+        markedSlow = false;
+        this._slowRequestsCount = Math.max(0, this._slowRequestsCount - 1);
+        if (this._slowRequestsCount === 0) {
+          try { window.UI?.hideColdStartBanner(); } catch (e) {}
+        }
+      }
+    };
 
     try {
       const response = await fetch(url, {
@@ -46,6 +69,7 @@ const API = {
         signal: controller.signal
       });
       clearTimeout(timeoutId);
+      clearSlowState();
 
       const contentType = response.headers.get('content-type') || '';
       let data = null;
@@ -55,7 +79,7 @@ const API = {
       } else {
         const rawText = await response.text();
         if (response.status === 502 || rawText.includes('no tunnel') || rawText.includes('Bad Gateway')) {
-          throw new Error('Ommaviy tunnel vaqtincha javob bermayapti (Bad Gateway 502). Server qayta tiklanmoqda...');
+          throw new Error('Server vaqtincha javob bermayapti (502). Qayta tiklanmoqda...');
         }
         try {
           data = JSON.parse(rawText);
@@ -65,29 +89,36 @@ const API = {
       }
 
       if (!response.ok) {
-        throw new Error(data.message || data.error || `Server xatosi: HTTP ${response.status}`);
+        const apiErr = new Error(data.message || data.error || `Server xatosi: HTTP ${response.status}`);
+        apiErr.status = response.status;
+        throw apiErr;
       }
 
       return data;
     } catch (err) {
       clearTimeout(timeoutId);
+      clearSlowState();
 
       // Auto-retry once on network or abort timeout errors
       if (retries > 0 && (err.name === 'AbortError' || err.message.includes('fetch') || err.message.includes('Failed to fetch'))) {
         console.warn(`[API Retry] ${endpoint} qayta urinilmoqda...`);
-        await new Promise(r => setTimeout(r, 1200));
+        await new Promise(r => setTimeout(r, 1500));
         return this.request(endpoint, options, retries - 1);
       }
 
       let errorMsg = err.message;
       if (err.name === 'AbortError') {
-        errorMsg = 'Server javob berish vaqti tugadi (Timeout). Internet aloqasini tekshiring.';
+        errorMsg = 'Server javob berish vaqti tugadi (Timeout). Birozdan so‘ng qayta urinib ko‘ring.';
       } else if (errorMsg.includes('Failed to fetch')) {
-        errorMsg = 'Serverga ulanib bo‘lmadi. Internet yoki tunnel aloqasini tekshiring.';
+        errorMsg = 'Serverga ulanib bo‘lmadi. Internet aloqasini tekshiring.';
       }
 
-      console.error(`API Xatosi (${endpoint}):`, errorMsg);
-      throw new Error(errorMsg);
+      const wrappedErr = new Error(errorMsg);
+      if (err.status) wrappedErr.status = err.status;
+      if (err.status !== 401) {
+        console.error(`API Xatosi (${endpoint}):`, errorMsg);
+      }
+      throw wrappedErr;
     }
   },
 
@@ -243,6 +274,9 @@ const API = {
   },
   adminGetDisputes() {
     return this.request('/api/admin/disputes');
+  },
+  adminGetParticipants() {
+    return this.request('/api/admin/participants');
   },
   adminResolveDispute(matchId, action, homeScore, awayScore) {
     return this.request(`/api/admin/resolve-dispute/${matchId}`, {

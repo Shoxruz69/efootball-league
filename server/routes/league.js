@@ -81,6 +81,12 @@ router.get('/seasons-history/:id', (req, res) => {
     try { matches = JSON.parse(archive.matches_json || '[]'); } catch (e) {}
     try { if (archive.awards_json) awards = JSON.parse(archive.awards_json); } catch (e) {}
 
+    // Strip Telegram IDs from public archive responses unless admin
+    if (!req.isAdmin) {
+      standings = standings.map(({ telegram_id, ...rest }) => rest);
+      matches = matches.map(({ home_tg, away_tg, home_telegram_id, away_telegram_id, ...rest }) => rest);
+    }
+
     res.json({
       success: true,
       archive: {

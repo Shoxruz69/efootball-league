@@ -17,8 +17,43 @@ const MatchesView = {
   allRounds: [],
   selectedFile: null,
   selectedFileUrl: null,
+  adminSelectedFile: null,
+  adminSelectedFileUrl: null,
   uploadState: 'idle', // 'idle' | 'uploading' | 'success' | 'error'
   lastConfirmedMatchId: null,
+
+  revokeObjectUrls(which = 'all') {
+    if ((which === 'all' || which === 'player') && this.selectedFileUrl) {
+      try { URL.revokeObjectURL(this.selectedFileUrl); } catch (e) {}
+      this.selectedFileUrl = null;
+    }
+    if ((which === 'all' || which === 'admin') && this.adminSelectedFileUrl) {
+      try { URL.revokeObjectURL(this.adminSelectedFileUrl); } catch (e) {}
+      this.adminSelectedFileUrl = null;
+    }
+  },
+
+  safeUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+      return trimmed;
+    }
+    return '';
+  },
+
+  openCurrentScreenshot() {
+    const url = this.safeUrl(this.currentMatch?.screenshot_url);
+    if (!url) return;
+    const title = this.currentMatch
+      ? `${this.currentMatch.home_player_name || 'Mezbon'} vs ${this.currentMatch.away_player_name || 'Mehmon'}`
+      : "O'yin skrinshoti";
+    if (window.ProfileView && typeof ProfileView.openScreenshotModal === 'function') {
+      ProfileView.openScreenshotModal(url, title);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  },
 
   async render(container) {
     container.innerHTML = `
@@ -43,7 +78,7 @@ const MatchesView = {
         <div class="matches-list" id="matchesList">
           <div style="padding: 32px 16px; text-align: center;">
             <div class="spinner"></div>
-            <div style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
+            <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
               O'yinlar yuklanmoqda...
             </div>
           </div>
@@ -172,8 +207,8 @@ const MatchesView = {
         ` : '';
 
         const cardsHtml = roundMatches.map((m, idx) => {
-          const isHome = String(m.home_telegram_id) === myTgId || (myParticipantId && m.home_participant_id === myParticipantId);
-          const isAway = String(m.away_telegram_id) === myTgId || (myParticipantId && m.away_participant_id === myParticipantId);
+          const isHome = Boolean((myParticipantId && m.home_participant_id === myParticipantId) || (myTgId && m.home_telegram_id && String(m.home_telegram_id) === myTgId));
+          const isAway = Boolean((myParticipantId && m.away_participant_id === myParticipantId) || (myTgId && m.away_telegram_id && String(m.away_telegram_id) === myTgId));
           const isMyMatch = Boolean(isHome || isAway);
           const isConfirmed = m.status === 'finished';
           const isSubmitted = m.status === 'submitted';
@@ -287,8 +322,8 @@ const MatchesView = {
 
   async openMatchModal(matchId) {
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.revokeObjectUrls('all');
     this.selectedFile = null;
-    this.selectedFileUrl = null;
     this.uploadState = 'idle';
     this.adminSelectedFile = null;
 
@@ -301,9 +336,10 @@ const MatchesView = {
       const currentUser = window.App?.currentUser;
       const myTgId = String(currentUser?.telegram_id || window.TelegramService?.getUser()?.id || '');
       const myParticipantId = currentUser?.id;
-      const isHome = String(match.home_telegram_id) === myTgId || (myParticipantId && match.home_participant_id === myParticipantId);
-      const isAway = String(match.away_telegram_id) === myTgId || (myParticipantId && match.away_participant_id === myParticipantId);
+      const isHome = Boolean((myParticipantId && match.home_participant_id === myParticipantId) || (myTgId && match.home_telegram_id && String(match.home_telegram_id) === myTgId));
+      const isAway = Boolean((myParticipantId && match.away_participant_id === myParticipantId) || (myTgId && match.away_telegram_id && String(match.away_telegram_id) === myTgId));
       const isParticipant = Boolean(isHome || isAway);
+      const safeScreenshotUrl = this.safeUrl(match.screenshot_url);
       const myName = isHome ? match.home_player_name : match.away_player_name;
       const activeRound = this.activeCurrentRound || 1;
       const isRoundLocked = match.status !== 'finished' && parseInt(match.round, 10) > activeRound;
@@ -364,8 +400,8 @@ const MatchesView = {
                   max="99" 
                   value="${homeScoreVal}" 
                   required 
-                  style="background: #0d0d12; border: 1px solid rgba(255,255,255,0.15); color: #ffffff; border-radius: 8px; padding: 8px; font-size: 16px; font-weight: 700; text-align: center;"
-                  oninput="MatchesView.updateAdminScorePreview('${this.escape(match.home_player_name)}', '${this.escape(match.away_player_name)}')"
+                  style="text-align: center; font-size: 16px; font-weight: 700;"
+                  oninput="MatchesView.updateAdminScorePreview()"
                 />
               </div>
 
@@ -381,8 +417,8 @@ const MatchesView = {
                   max="99" 
                   value="${awayScoreVal}" 
                   required 
-                  style="background: #0d0d12; border: 1px solid rgba(255,255,255,0.15); color: #ffffff; border-radius: 8px; padding: 8px; font-size: 16px; font-weight: 700; text-align: center;"
-                  oninput="MatchesView.updateAdminScorePreview('${this.escape(match.home_player_name)}', '${this.escape(match.away_player_name)}')"
+                  style="text-align: center; font-size: 16px; font-weight: 700;"
+                  oninput="MatchesView.updateAdminScorePreview()"
                 />
               </div>
             </div>
@@ -404,15 +440,15 @@ const MatchesView = {
                 ${hasScreenshot ? '<span style="color: var(--cyan); font-size: 11px;">Mavjud rasm saqlangan</span>' : '<span style="color: var(--muted); font-size: 11px;">Rasm yo‘q</span>'}
               </label>
 
-              ${hasScreenshot ? `
+              ${safeScreenshotUrl ? `
                 <div id="adminExistingScreenshotBox" style="margin-bottom: 8px;">
                   <img 
-                    src="${this.escape(match.screenshot_url)}" 
+                    src="${this.escape(safeScreenshotUrl)}" 
                     id="adminCurrentImg"
                     class="screenshot-preview-thumb" 
                     alt="Skrinshot" 
                     style="max-height: 140px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); cursor: pointer; display: block;" 
-                    onclick="ProfileView?.openScreenshotModal ? ProfileView.openScreenshotModal('${this.escape(match.screenshot_url)}') : window.open('${this.escape(match.screenshot_url)}', '_blank')"
+                    onclick="MatchesView.openCurrentScreenshot()"
                   />
                 </div>
               ` : ''}
@@ -481,10 +517,10 @@ const MatchesView = {
           <p style="font-size: 14px; color: var(--muted);">
             ${this.escape(match.home_player_name)} vs ${this.escape(match.away_player_name)}
           </p>
-          ${match.screenshot_url ? `
+          ${safeScreenshotUrl ? `
             <div style="text-align: left; margin: 12px 0;">
               <label class="form-label" style="color: #ffffff;">Yuklangan skrinshot:</label>
-              <img src="${match.screenshot_url}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="ProfileView?.openScreenshotModal ? ProfileView.openScreenshotModal('${this.escape(match.screenshot_url)}') : window.open('${this.escape(match.screenshot_url)}', '_blank')" />
+              <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
             </div>
           ` : ''}
           <button class="pill on" onclick="MatchesView.closeModal()" type="button" style="width: 100%; margin-top: 10px;">
@@ -565,10 +601,10 @@ const MatchesView = {
               Siz natijani tasdiqladingiz. Raqibingiz (<b>${this.escape(opponentName)}</b>) tasdiqlashi kutilmoqda.<br>
               <span style="font-size: 12px; color: #ff9800;">Ikkala tomon tasdiqlagach natija rasman turnir jadvaliga qo‘shiladi.</span>
             </p>
-            ${match.screenshot_url ? `
+            ${safeScreenshotUrl ? `
               <div style="text-align: left; margin: 12px 0;">
                 <label class="form-label" style="color: #ffffff;">Yuklangan skrinshot:</label>
-                <img src="${match.screenshot_url}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="ProfileView?.openScreenshotModal ? ProfileView.openScreenshotModal('${this.escape(match.screenshot_url)}') : window.open('${this.escape(match.screenshot_url)}', '_blank')" />
+                <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
               </div>
             ` : ''}
             <button class="pill on" onclick="MatchesView.closeModal()" type="button" style="width: 100%;">
@@ -594,10 +630,10 @@ const MatchesView = {
                 ${this.escape(match.home_player_name)} vs ${this.escape(match.away_player_name)}
               </div>
             </div>
-            ${match.screenshot_url ? `
+            ${safeScreenshotUrl ? `
               <div style="text-align: left; margin: 12px 0;">
                 <label class="form-label" style="color: #ffffff;">Biriktirilgan skrinshot:</label>
-                <img src="${match.screenshot_url}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="ProfileView?.openScreenshotModal ? ProfileView.openScreenshotModal('${this.escape(match.screenshot_url)}') : window.open('${this.escape(match.screenshot_url)}', '_blank')" />
+                <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
               </div>
             ` : ''}
             <div style="display: flex; gap: 10px; margin-top: 16px;">
@@ -634,10 +670,10 @@ const MatchesView = {
               <b>Sabab:</b> ${this.escape(match.dispute_reason)}
             </div>
           ` : ''}
-          ${match.screenshot_url ? `
+          ${safeScreenshotUrl ? `
             <div style="text-align: left; margin: 12px 0;">
               <label class="form-label" style="color: #ffffff;">Yuklangan skrinshot:</label>
-              <img src="${match.screenshot_url}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="ProfileView?.openScreenshotModal ? ProfileView.openScreenshotModal('${this.escape(match.screenshot_url)}') : window.open('${this.escape(match.screenshot_url)}', '_blank')" />
+              <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
             </div>
           ` : ''}
           <button class="pill on" onclick="MatchesView.closeModal()" type="button" style="width: 100%;">
@@ -703,8 +739,8 @@ const MatchesView = {
                   max="99" 
                   value="0" 
                   required 
-                  style="background: #0d0d12; border: 1px solid rgba(255,255,255,0.15); color: #ffffff; border-radius: 8px; padding: 8px; font-size: 16px; font-weight: 700; text-align: center;"
-                  oninput="MatchesView.updateLivePreview(${isHome}, '${this.escape(match.home_player_name)}', '${this.escape(match.away_player_name)}')"
+                  style="text-align: center; font-size: 16px; font-weight: 700;"
+                  oninput="MatchesView.updateLivePreview(${isHome})"
                 />
               </div>
 
@@ -718,8 +754,8 @@ const MatchesView = {
                   max="99" 
                   value="0" 
                   required 
-                  style="background: #0d0d12; border: 1px solid rgba(255,255,255,0.15); color: #ffffff; border-radius: 8px; padding: 8px; font-size: 16px; font-weight: 700; text-align: center;"
-                  oninput="MatchesView.updateLivePreview(${isHome}, '${this.escape(match.home_player_name)}', '${this.escape(match.away_player_name)}')"
+                  style="text-align: center; font-size: 16px; font-weight: 700;"
+                  oninput="MatchesView.updateLivePreview(${isHome})"
                 />
               </div>
             </div>
@@ -733,7 +769,7 @@ const MatchesView = {
                 0 - 0
               </div>
               <div style="font-size: 12px; color: var(--muted);" id="liveTeamsPreview">
-                ${this.escape(match.home_player_name)} (0) — (${match.away_player_name}) (0)
+                ${this.escape(match.home_player_name)} (0) — (0) ${this.escape(match.away_player_name)}
               </div>
             </div>
 
@@ -747,7 +783,7 @@ const MatchesView = {
 
       const modalHtml = `
         <div class="modal-overlay" id="matchDetailModal" onclick="if(event.target===this) MatchesView.closeModal()">
-          <div class="modal-dialog dark-modal-dialog" style="max-width: 440px; width: 92%; padding: 20px 16px; background: #16161c; border: 1px solid rgba(255, 255, 255, 0.12); color: #ffffff; border-radius: 18px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.8);">
+          <div class="modal-dialog" style="max-width: 440px; width: 92%; padding: 20px 16px;">
             ${modalContent}
           </div>
         </div>
@@ -757,18 +793,21 @@ const MatchesView = {
       document.body.insertAdjacentHTML('beforeend', modalHtml);
 
     } catch (err) {
-      alert("Uchrashuv ma'lumotlarini yuklab bo'lmadi: " + (err.message || 'Xatolik'));
+      UI.toast("Uchrashuv ma'lumotlarini yuklab bo'lmadi: " + (err.message || 'Xatolik'), 'error');
     }
   },
 
   onAdminFileSelect(event) {
     const file = event.target.files[0];
     if (file) {
+      this.revokeObjectUrls('admin');
       this.adminSelectedFile = file;
+      const objectUrl = URL.createObjectURL(file);
+      this.adminSelectedFileUrl = objectUrl;
       const previewImg = document.getElementById('adminFilePreviewImg');
       const dropContent = document.getElementById('adminDropContent');
       if (previewImg) {
-        previewImg.src = URL.createObjectURL(file);
+        previewImg.src = objectUrl;
         previewImg.style.display = 'block';
       }
       if (dropContent) {
@@ -777,9 +816,11 @@ const MatchesView = {
     }
   },
 
-  updateAdminScorePreview(homeName, awayName) {
+  updateAdminScorePreview() {
     const h = parseInt(document.getElementById('adminHomeScore')?.value || '0', 10);
     const a = parseInt(document.getElementById('adminAwayScore')?.value || '0', 10);
+    const homeName = this.currentMatch?.home_player_name || 'Mezbon';
+    const awayName = this.currentMatch?.away_player_name || 'Mehmon';
     const scoreEl = document.getElementById('adminScorePreview');
     const teamsEl = document.getElementById('adminTeamsPreview');
     if (scoreEl) scoreEl.textContent = `${h} - ${a}`;
@@ -802,7 +843,7 @@ const MatchesView = {
     }
 
     if (isNaN(homeScore) || isNaN(awayScore) || homeScore < 0 || awayScore < 0) {
-      alert("Hisob to'g'ri sonlarda kiritilishi shart.");
+      UI.toast("Hisob to'g'ri sonlarda kiritilishi shart.", 'warning');
       return;
     }
 
@@ -842,9 +883,9 @@ const MatchesView = {
       }
 
       if (status === 'submitted') {
-        alert("Uchrashuv natijasi saqlandi! Ikkala o‘yinchiga Telegram bot orqali tasdiqlash so‘rovi yuborildi. Ikkalasi tasdiqlagach, natija rasman turnir jadvaliga qo‘shiladi.");
+        UI.toast("Uchrashuv natijasi saqlandi! Tasdiqlash so‘rovi yuborildi.", 'success', 4500);
       } else {
-        alert("Uchrashuv ma'lumotlari admin tomonidan muvaffaqiyatli saqlandi va turnir jadvali yangilandi!");
+        UI.toast("Uchrashuv ma'lumotlari saqlandi va turnir jadvali yangilandi!", 'success');
       }
 
     } catch (err) {
@@ -853,19 +894,22 @@ const MatchesView = {
         saveBtn.disabled = false;
         saveBtn.textContent = 'Natijani saqlash';
       }
-      alert(err.message || "Uchrashuvni saqlashda xatolik yuz berdi");
+      UI.toast(err.message || "Uchrashuvni saqlashda xatolik yuz berdi", 'error');
     }
   },
 
   onFileSelect(event) {
     const file = event.target.files[0];
     if (file) {
+      this.revokeObjectUrls('player');
       this.selectedFile = file;
+      const objectUrl = URL.createObjectURL(file);
+      this.selectedFileUrl = objectUrl;
       const previewImg = document.getElementById('filePreviewImg');
       const dropContent = document.getElementById('dropzoneContent');
 
       if (previewImg) {
-        previewImg.src = URL.createObjectURL(file);
+        previewImg.src = objectUrl;
         previewImg.style.display = 'block';
       }
       if (dropContent) {
@@ -874,9 +918,11 @@ const MatchesView = {
     }
   },
 
-  updateLivePreview(isHome, homeName, awayName) {
+  updateLivePreview(isHome) {
     const myG = parseInt(document.getElementById('myGoalsInput')?.value || '0', 10);
     const oppG = parseInt(document.getElementById('oppGoalsInput')?.value || '0', 10);
+    const homeName = this.currentMatch?.home_player_name || 'Mezbon';
+    const awayName = this.currentMatch?.away_player_name || 'Mehmon';
 
     const homeG = isHome ? myG : oppG;
     const awayG = isHome ? oppG : myG;
@@ -899,12 +945,12 @@ const MatchesView = {
     const dropContent = document.getElementById('dropzoneContent');
 
     if (!fileInput || !fileInput.files[0]) {
-      alert("Iltimos, o'yin skrinshotini tanlang (Majburiy).");
+      UI.toast("Iltimos, o'yin skrinshotini tanlang (Majburiy).", 'warning');
       return;
     }
 
     if (isNaN(myGoals) || isNaN(oppGoals) || myGoals < 0 || oppGoals < 0) {
-      alert("Gollar sonini to'g'ri kiriting.");
+      UI.toast("Gollar sonini to'g'ri kiriting.", 'warning');
       return;
     }
 
@@ -936,7 +982,7 @@ const MatchesView = {
 
       this.closeModal();
       await this.loadMatches();
-      alert("Natija muvaffaqiyatli kiritildi! Raqib tasdiqlashi uchun yuborildi.");
+      UI.toast("Natija muvaffaqiyatli kiritildi! Raqib tasdiqlashi uchun yuborildi.", 'success', 4200);
 
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
@@ -945,7 +991,7 @@ const MatchesView = {
         submitBtn.textContent = 'Natijani yuborish';
       }
       if (loadingArea) loadingArea.style.display = 'none';
-      alert(err.message || "Natijani yuborishda xatolik yuz berdi");
+      UI.toast(err.message || "Natijani yuborishda xatolik yuz berdi", 'error');
     }
   },
 
@@ -965,7 +1011,7 @@ const MatchesView = {
       await this.loadMatches();
 
       if (window.App) App.refreshStandings();
-      alert(res.message || "Uchrashuv natijasi rasman tasdiqlandi!");
+      UI.toast(res.message || "Uchrashuv natijasi rasman tasdiqlandi!", 'success', 4200);
 
       // Clear pulse after 700ms
       setTimeout(() => {
@@ -978,12 +1024,20 @@ const MatchesView = {
         btn.disabled = false;
         btn.textContent = 'Hisobni tasdiqlash';
       }
-      alert(err.message || "Tasdiqlashda xatolik");
+      UI.toast(err.message || "Tasdiqlashda xatolik", 'error');
     }
   },
 
   async disputeResult(matchId) {
-    const reason = prompt("E'tiroz sababini kiriting (masalan: hisob noto'g'ri):", "");
+    const reason = await UI.prompt(
+      "E'tiroz sababini kiriting (masalan: hisob noto'g'ri):",
+      '',
+      {
+        title: "E'tiroz bildirish",
+        placeholder: "Sababni yozing...",
+        confirmText: 'Yuborish'
+      }
+    );
     if (reason === null) return;
 
     try {
@@ -991,13 +1045,16 @@ const MatchesView = {
       try { window.TelegramService?.haptic('warning'); } catch (e) {}
       this.closeModal();
       await this.loadMatches();
-      alert(res.message || "E'tiroz qabul qilindi va adminga yuborildi.");
+      UI.toast(res.message || "E'tiroz qabul qilindi va adminga yuborildi.", 'warning', 4200);
     } catch (err) {
-      alert(err.message || "Xatolik yuz berdi");
+      UI.toast(err.message || "Xatolik yuz berdi", 'error');
     }
   },
 
   closeModal() {
+    this.revokeObjectUrls('all');
+    this.selectedFile = null;
+    this.adminSelectedFile = null;
     const modal = document.getElementById('matchDetailModal');
     if (modal) {
       modal.classList.add('closing');
@@ -1007,7 +1064,7 @@ const MatchesView = {
 
   escape(str) {
     if (!str) return '';
-    return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
+    return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
   }
 };
 

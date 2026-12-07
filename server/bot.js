@@ -547,7 +547,7 @@ function initBot() {
     }
   });
 
-  // Connect and launch bot
+  // Connect and launch bot with 409 Conflict retry for Render zero-downtime deploy overlap
   bot.telegram.getMe().then((me) => {
     bot.botInfo = me;
     console.log(`🤖 Telegram Bot muvaffaqiyatli ishga tushdi: @${me.username} (${me.first_name})`);
@@ -555,13 +555,24 @@ function initBot() {
     console.error('Telegram getMe xatoligi:', err.message);
   });
 
-  bot.launch().catch((err) => {
-    console.error('Telegram bot ishga tushirishda xatolik:', err.message);
-  });
+  const launchWithRetry = async (attempt = 1) => {
+    try {
+      await bot.launch({ dropPendingUpdates: false });
+    } catch (err) {
+      const msg = err?.message || String(err);
+      console.error(`Telegram bot ishga tushirishda xatolik (urinish #${attempt}):`, msg);
+      if (msg.includes('409') && attempt < 8) {
+        const delayMs = Math.min(5000 * attempt, 20000);
+        console.warn(`⏳ [Telegram Bot] 409 Conflict aniqlandi (oldingi container o'chmoqda). ${delayMs / 1000}s dan so'ng qayta ulaniladi...`);
+        setTimeout(() => launchWithRetry(attempt + 1), delayMs);
+      }
+    }
+  };
+  launchWithRetry();
 
   // Enable graceful stop
-  process.once('SIGINT', () => bot && bot.stop('SIGINT'));
-  process.once('SIGTERM', () => bot && bot.stop('SIGTERM'));
+  process.once('SIGINT', () => { try { bot && bot.stop('SIGINT'); } catch (e) {} });
+  process.once('SIGTERM', () => { try { bot && bot.stop('SIGTERM'); } catch (e) {} });
 
   return bot;
 }

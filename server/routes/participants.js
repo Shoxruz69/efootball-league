@@ -3,9 +3,10 @@ const router = express.Router();
 const db = require('../db');
 const { broadcast } = require('../services/websocket');
 const { sendTelegramNotification } = require('../services/botNotifier');
+const { requireAuth } = require('../middleware/auth');
 const config = require('../config');
 
-// Get all participants of current league
+// Get all participants of current league (Public: never exposes telegram_id)
 router.get('/', (req, res) => {
   try {
     const league = db.prepare("SELECT id FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
@@ -14,14 +15,14 @@ router.get('/', (req, res) => {
     }
 
     const active = db.prepare(`
-      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, avatar_url, registered_at
+      SELECT id, username, first_name, player_name, club_name, club_badge_color, avatar_url, registered_at
       FROM participants
       WHERE league_id = ? AND status = 'active'
       ORDER BY registered_at ASC
     `).all(league.id);
 
     const waitlist = db.prepare(`
-      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, waitlist_order, registered_at
+      SELECT id, username, first_name, player_name, club_name, club_badge_color, waitlist_order, registered_at
       FROM participants
       WHERE league_id = ? AND status = 'waitlist'
       ORDER BY waitlist_order ASC
@@ -42,12 +43,12 @@ router.get('/', (req, res) => {
   }
 });
 
-// Check current user status and computed profile stats
-router.get('/me', (req, res) => {
+// Check current user status and computed profile stats (Requires verified Telegram initData or Admin session)
+router.get('/me', requireAuth, (req, res) => {
   try {
     const telegramId = String(req.telegramUser?.id || '');
     if (!telegramId) {
-      return res.json({ success: true, participant: null, stats: null });
+      return res.status(401).json({ success: false, message: 'Autentifikatsiya talab qilinadi.' });
     }
 
     let league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
@@ -182,7 +183,7 @@ router.get('/me', (req, res) => {
 });
 
 // Register new participant (only terms agreement and nickname)
-router.post('/register', (req, res) => {
+router.post('/register', requireAuth, (req, res) => {
   try {
     const league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
     if (!league) {
@@ -193,11 +194,11 @@ router.post('/register', (req, res) => {
     const rawNickname = req.body.nickname || req.body.player_name || '';
     const cleanNickname = String(rawNickname).trim();
 
-    const telegramUser = req.telegramUser || {};
-    const telegramId = String(telegramUser.id || req.body.telegram_id || '');
+    const telegramUser = req.telegramUser;
+    const telegramId = String(telegramUser?.id || '');
 
-    if (!telegramId) {
-      return res.status(400).json({ success: false, message: 'Telegram foydalanuvchi ma\'lumotlari topilmadi.' });
+    if (!telegramId || req.isAdminSession) {
+      return res.status(401).json({ success: false, message: 'Telegram foydalanuvchi ma\'lumotlari tasdiqlanmadi.' });
     }
 
     if (!rules_accepted) {
@@ -320,7 +321,7 @@ router.post('/register', (req, res) => {
 
 
 // Admin remove participant or user leaves
-router.post('/remove', (req, res) => {
+router.post('/remove', requireAuth, (req, res) => {
   try {
     const { participant_id } = req.body;
     const telegramId = String(req.telegramUser?.id || '');

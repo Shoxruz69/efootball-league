@@ -11,6 +11,8 @@
  * - Uchrashuv hisobini tahrirlash
  */
 const AdminView = {
+  _activeParticipants: [],
+
   async render(container) {
     container.innerHTML = `
       <section class="view-section">
@@ -30,7 +32,7 @@ const AdminView = {
         <div id="adminContent">
           <div style="padding: 32px 16px; text-align: center;">
             <div class="spinner"></div>
-            <div style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
+            <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
               Admin ruxsati tekshirilmoqda...
             </div>
           </div>
@@ -70,7 +72,7 @@ const AdminView = {
       // 2. Fetch authenticated admin data
       const [leagueRes, participantsRes, disputesRes] = await Promise.all([
         API.getLeague().catch(() => ({ league: null })),
-        API.getParticipants().catch(() => ({ active: [], waitlist: [] })),
+        API.adminGetParticipants().catch(() => ({ active: [], waitlist: [] })),
         API.adminGetDisputes().catch(() => ({ disputes: [] }))
       ]);
 
@@ -78,13 +80,14 @@ const AdminView = {
       const active = participantsRes.active || [];
       const waitlist = participantsRes.waitlist || [];
       const disputes = disputesRes.disputes || [];
+      this._activeParticipants = active;
 
       content.innerHTML = `
         <!-- Admin Status Card -->
-        <div class="white-card" style="justify-content: space-between; padding: 12px 16px; margin-bottom: 14px; background: rgba(16, 185, 129, 0.05); border: 1px solid rgba(16, 185, 129, 0.2);">
+        <div class="white-card" style="justify-content: space-between; padding: 12px 16px; margin-bottom: 14px; background: rgba(45, 224, 138, 0.08); border: 1px solid rgba(45, 224, 138, 0.25);">
           <div>
             <small style="color: var(--win); font-weight: 700;">ADMIN HOLATI</small>
-            <b style="font-size: 14px; color: var(--row); display: flex; align-items: center; gap: 6px;">
+            <b style="font-size: 14px; color: var(--text); display: flex; align-items: center; gap: 6px;">
               <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--win);"></span>
               Tasdiqlangan Admin
             </b>
@@ -111,15 +114,15 @@ const AdminView = {
               <button class="pill" onclick="AdminView.advanceRound()" type="button" style="font-size: 13px;">
                 Navbatdagi turga o'tish
               </button>
-              <button class="pill" onclick="AdminView.completeSeason()" type="button" style="font-size: 13px; color: var(--win); border-color: rgba(16, 185, 129, 0.3);">
+              <button class="pill" onclick="AdminView.completeSeason()" type="button" style="font-size: 13px; color: var(--win); border-color: rgba(45, 224, 138, 0.32);">
                 Mavsumni yakunlash
               </button>
             </div>
             <button class="pill on" onclick="AdminView.startNewSeason()" type="button" style="font-size: 13px; background: linear-gradient(90deg, #10b981, #19c9ff); color: #fff;">
               Yangi mavsum boshlash
             </button>
-            <button class="pill" onclick="AdminView.triggerDraw(true)" type="button" style="font-size: 12px; color: var(--loss); border-color: rgba(255, 77, 109, 0.3); margin-top: 2px;">
-              Taqvimni qaytadan boshlash (Force)
+            <button class="pill" onclick="AdminView.triggerDraw(true)" type="button" style="font-size: 12px; color: var(--loss); border-color: rgba(255, 77, 109, 0.35); margin-top: 2px;">
+              Taqvimni qaytadan boshlash (Majburiy)
             </button>
           </div>
         </div>
@@ -137,22 +140,22 @@ const AdminView = {
           ` : `
             <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 10px;">
               ${disputes.map(d => `
-                <div style="background: #f2f4f8; border-radius: 12px; padding: 12px;">
-                  <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="font-weight: 700; font-size: 14px;">${d.round}-Tur: ${this.escape(d.home_name)} vs ${this.escape(d.away_name)}</span>
+                <div style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 12px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                    <span style="font-weight: 700; font-size: 14px; color: var(--text);">${d.round}-Tur: ${this.escape(d.home_name)} vs ${this.escape(d.away_name)}</span>
                     <span class="status-pill status-submitted">Tekshiruvda</span>
                   </div>
                   <div style="font-size: 12.5px; color: var(--text-secondary); margin-top: 4px;">
-                    Kiritilgan hisob: <b>${d.home_score} - ${d.away_score}</b>
+                    Kiritilgan hisob: <b style="color: var(--text);">${d.home_score} - ${d.away_score}</b>
                   </div>
-                  <div style="font-size: 12px; color: #ff9800; margin-top: 3px;">
+                  <div style="font-size: 12px; color: var(--warning); margin-top: 3px;">
                     E'tiroz sababi: <i>${this.escape(d.dispute_reason || "Sabab ko'rsatilmagan")}</i>
                   </div>
                   <div style="display: flex; gap: 8px; margin-top: 10px;">
                     <button class="pill on" style="flex: 1; padding: 8px 12px; font-size: 13px; min-height: 38px;" onclick="AdminView.resolveDispute(${d.id}, 'finish', ${d.home_score}, ${d.away_score})" type="button">
                       Hisobni tasdiqlash
                     </button>
-                    <button class="pill" style="padding: 8px 12px; font-size: 13px; min-height: 38px; color: var(--loss); border-color: rgba(255, 77, 109, 0.3);" onclick="AdminView.resolveDispute(${d.id}, 'reset')" type="button">
+                    <button class="pill" style="padding: 8px 12px; font-size: 13px; min-height: 38px; color: var(--loss); border-color: rgba(255, 77, 109, 0.35);" onclick="AdminView.resolveDispute(${d.id}, 'reset')" type="button">
                       Qayta o'ynash
                     </button>
                   </div>
@@ -170,12 +173,12 @@ const AdminView = {
           </div>
           <div style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px;">
             ${active.map(p => `
-              <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eef2f8;">
+              <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border);">
                 <div>
-                  <span style="font-weight: 600; font-size: 14px;">${this.escape(p.player_name)}</span>
-                  <span style="font-size: 12px; color: var(--text-secondary); margin-left: 6px;">@${this.escape(p.username || p.telegram_id)}</span>
+                  <span style="font-weight: 600; font-size: 14px; color: var(--text);">${this.escape(p.player_name)}</span>
+                  <span style="font-size: 12px; color: var(--text-secondary); margin-left: 6px;">@${this.escape(p.username || p.telegram_id || '')}</span>
                 </div>
-                <button class="pill" style="padding: 4px 10px; font-size: 12px; min-height: 28px; color: var(--loss); border-color: rgba(255, 77, 109, 0.3);" onclick="AdminView.removeParticipant(${p.id}, '${this.escape(p.player_name)}')" type="button">
+                <button class="pill" style="padding: 4px 10px; font-size: 12px; min-height: 30px; color: var(--loss); border-color: rgba(255, 77, 109, 0.35);" onclick="AdminView.removeParticipant(${p.id})" type="button">
                   Chiqarish
                 </button>
               </div>
@@ -191,10 +194,10 @@ const AdminView = {
             ` : `
               <div style="margin-top: 6px; display: flex; flex-direction: column; gap: 6px;">
                 ${waitlist.map(w => `
-                  <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #eef2f8; font-size: 13px;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px;">
                     <div>
-                      <span style="font-weight: 700; color: var(--blue);">#${w.waitlist_order}</span>
-                      <span style="font-weight: 600; margin-left: 6px;">${this.escape(w.player_name)}</span>
+                      <span style="font-weight: 700; color: var(--cyan);">#${w.waitlist_order}</span>
+                      <span style="font-weight: 600; margin-left: 6px; color: var(--text);">${this.escape(w.player_name)}</span>
                     </div>
                     <span style="font-size: 11.5px; color: var(--cyan); font-weight: 600;">Navbatda</span>
                   </div>
@@ -235,14 +238,18 @@ const AdminView = {
   },
 
   async triggerDraw(force = false) {
-    if (force && !confirm("DIQQAT! Taqvimni qaytadan yangilasangiz, mavjud o'yinlar va natijalar o'chiriladi. Davom etasizmi?")) {
-      return;
+    if (force) {
+      const ok = await UI.confirm(
+        "DIQQAT! Taqvimni qaytadan yangilasangiz, mavjud o'yinlar va natijalar o'chiriladi. Davom etasizmi?",
+        { title: 'Taqvimni qaytadan tuzish', confirmText: 'Ha, yangilash', danger: true }
+      );
+      if (!ok) return;
     }
 
     try {
       const res = await API.adminTriggerDraw(force);
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      alert(res.message || "Taqvim muvaffaqiyatli tuzildi!");
+      UI.toast(res.message || "Taqvim muvaffaqiyatli tuzildi!", 'success');
       this.loadAdminData();
       if (window.App) {
         App.refreshStandings();
@@ -250,7 +257,7 @@ const AdminView = {
       }
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
-      alert(err.message || "Xatolik yuz berdi");
+      UI.toast(err.message || "Xatolik yuz berdi", 'error');
     }
   },
 
@@ -259,101 +266,129 @@ const AdminView = {
     let awayScore = a;
 
     if (action === 'finish') {
-      const newH = prompt("Tasdiqlanadigan Mezbon hisobini kiriting:", h !== undefined ? h : "0");
+      const newH = await UI.prompt(
+        "Tasdiqlanadigan Mezbon hisobini kiriting:",
+        h !== undefined && h !== null ? h : '0',
+        { title: 'Mezbon hisobi', inputType: 'number', min: 0, max: 99 }
+      );
       if (newH === null) return;
-      const newA = prompt("Tasdiqlanadigan Mehmon hisobini kiriting:", a !== undefined ? a : "0");
+      const newA = await UI.prompt(
+        "Tasdiqlanadigan Mehmon hisobini kiriting:",
+        a !== undefined && a !== null ? a : '0',
+        { title: 'Mehmon hisobi', inputType: 'number', min: 0, max: 99 }
+      );
       if (newA === null) return;
       homeScore = parseInt(newH, 10);
       awayScore = parseInt(newA, 10);
-    } else {
-      if (!confirm("Uchrashuv natijasi bekor qilinib, qayta o'ynash uchun tiklanadi. Tasdiqlaysizmi?")) {
+      if (isNaN(homeScore) || isNaN(awayScore) || homeScore < 0 || awayScore < 0) {
+        UI.toast("Hisob to'g'ri raqamlarda kiritilishi shart.", 'warning');
         return;
       }
+    } else {
+      const ok = await UI.confirm(
+        "Uchrashuv natijasi bekor qilinib, qayta o'ynash uchun tiklanadi. Tasdiqlaysizmi?",
+        { title: "Qayta o'ynash", confirmText: 'Tiklash', danger: true }
+      );
+      if (!ok) return;
     }
 
     try {
       const res = await API.adminResolveDispute(matchId, action, homeScore, awayScore);
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      alert(res.message || "Nizo hal qilindi!");
+      UI.toast(res.message || "Nizo hal qilindi!", 'success');
       this.loadAdminData();
       if (window.App) {
         App.refreshStandings();
         App.refreshMatches();
       }
     } catch (err) {
-      alert(err.message || "Xatolik yuz berdi");
+      UI.toast(err.message || "Xatolik yuz berdi", 'error');
     }
   },
 
   async removeParticipant(id, name) {
-    if (!confirm(`${name} ni turnirdan chiqarmoqchimisiz? Agar kutish ro'yxatida odam bo'lsa, u avtomatik ravishda qabul qilinadi.`)) {
-      return;
-    }
+    const found = (this._activeParticipants || []).find(p => p.id === id);
+    const displayName = name || found?.player_name || "O'yinchi";
+    const ok = await UI.confirm(
+      `${displayName} ni turnirdan chiqarmoqchimisiz? Agar kutish ro'yxatida odam bo'lsa, u avtomatik ravishda qabul qilinadi.`,
+      { title: 'Ishtirokchini chiqarish', confirmText: 'Chiqarish', danger: true }
+    );
+    if (!ok) return;
 
     try {
       const res = await API.leaveLeague(id);
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      alert(res.message || "Ishtirokchi chiqarildi.");
+      UI.toast(res.message || "Ishtirokchi chiqarildi.", 'success');
       this.loadAdminData();
       if (window.App) App.refreshStandings();
     } catch (err) {
-      alert(err.message || "Xatolik yuz berdi");
+      UI.toast(err.message || "Xatolik yuz berdi", 'error');
     }
   },
 
   async advanceRound() {
-    if (!confirm("Haqiqatan ham navbatdagi turga o'tmoqchimisiz?")) return;
+    const ok = await UI.confirm("Haqiqatan ham navbatdagi turga o'tmoqchimisiz?", {
+      title: 'Navbatdagi tur',
+      confirmText: "O'tish"
+    });
+    if (!ok) return;
 
     try {
       const res = await API.adminAdvanceRound();
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      alert(res.message || "Navbatdagi turga o'tildi!");
+      UI.toast(res.message || "Navbatdagi turga o'tildi!", 'success');
       this.loadAdminData();
       if (window.App) App.refreshMatches();
     } catch (err) {
-      alert(err.message || "Xatolik yuz berdi");
+      UI.toast(err.message || "Xatolik yuz berdi", 'error');
     }
   },
 
   async completeSeason() {
-    if (!confirm("Mavsumni rasman yakunlamoqchimisiz?")) return;
+    const ok = await UI.confirm("Mavsumni rasman yakunlamoqchimisiz? Natijalar arxivga saqlanadi.", {
+      title: 'Mavsumni yakunlash',
+      confirmText: 'Yakunlash'
+    });
+    if (!ok) return;
 
     try {
       const res = await API.adminCompleteSeason();
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      alert(res.message || "Mavsum yakunlandi va arxivga saqlandi!");
+      UI.toast(res.message || "Mavsum yakunlandi va arxivga saqlandi!", 'success');
       this.loadAdminData();
       if (window.App) {
         App.refreshStandings();
         App.refreshMatches();
       }
     } catch (err) {
-      alert(err.message || "Xatolik yuz berdi");
+      UI.toast(err.message || "Xatolik yuz berdi", 'error');
     }
   },
 
   async startNewSeason() {
-    if (!confirm("Yangi mavsum boshlashni tasdiqlaysizmi? Barcha ishtirokchilar yangi mavsumga o‘tkaziladi, statistikalar 0 dan boshlanadi va yangi taqvim tuziladi.")) {
-      return;
-    }
+    const ok = await UI.confirm(
+      "Yangi mavsum boshlashni tasdiqlaysizmi? Barcha ishtirokchilar yangi mavsumga o‘tkaziladi, statistikalar 0 dan boshlanadi va yangi taqvim tuziladi.",
+      { title: 'Yangi mavsum', confirmText: 'Boshlash' }
+    );
+    if (!ok) return;
 
     try {
       const res = await API.adminStartNewSeason();
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      alert(res.message || "Yangi mavsum muvaffaqiyatli boshlandi!");
+      UI.toast(res.message || "Yangi mavsum muvaffaqiyatli boshlandi!", 'success');
       this.loadAdminData();
       if (window.App) {
         App.refreshStandings();
         App.refreshMatches();
       }
     } catch (err) {
-      alert(err.message || "Xatolik yuz berdi");
+      UI.toast(err.message || "Xatolik yuz berdi", 'error');
     }
   },
 
   escape(str) {
     if (!str) return '';
-    return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
+    return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
   }
 };
 

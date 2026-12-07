@@ -33,7 +33,7 @@ const ProfileView = {
         <div id="profileCardsArea">
           <div style="padding: 32px 16px; text-align: center;">
             <div class="spinner"></div>
-            <div style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
+            <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
               Profil yuklanmoqda...
             </div>
           </div>
@@ -47,6 +47,28 @@ const ProfileView = {
   async loadProfile() {
     const area = document.getElementById('profileCardsArea');
     if (!area) return;
+
+    const hasAuthCreds = Boolean(
+      window.TelegramService?.getInitData() ||
+      localStorage.getItem('efootball_admin_token')
+    );
+
+    if (!hasAuthCreds) {
+      area.innerHTML = `
+        <div class="state-box">
+          <svg class="i" viewBox="0 0 24 24">
+            <circle cx="12" cy="8" r="4"/>
+            <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
+          </svg>
+          <h3>Telegram orqali kiring</h3>
+          <p>Shaxsiy profil va statistikani ko'rish uchun ilovani Telegram bot ichidan oching yoki ro'yxatdan o'ting.</p>
+          <button class="pill on" onclick="App.showRegisterModal()" type="button">
+            Ro'yxatdan o'tish
+          </button>
+        </div>
+      `;
+      return;
+    }
 
     try {
       const data = await API.getMyProfile();
@@ -196,10 +218,10 @@ const ProfileView = {
 
         ${data.isAdmin ? `
           <!-- Admin Panel Navigation Card -->
-          <div class="white-card" style="margin-top: 14px; background: linear-gradient(135deg, rgba(30, 80, 255, 0.08) 0%, rgba(0, 225, 255, 0.05) 100%); border: 1.5px solid rgba(30, 80, 255, 0.25); justify-content: space-between; align-items: center; padding: 14px 16px;">
+          <div class="white-card" style="margin-top: 14px; background: linear-gradient(135deg, rgba(30, 123, 255, 0.12) 0%, rgba(25, 201, 255, 0.08) 100%); border: 1.5px solid rgba(25, 201, 255, 0.3); justify-content: space-between; align-items: center; padding: 14px 16px;">
             <div>
-              <small style="color: var(--blue); font-weight: 700; letter-spacing: 0.8px;">ADMIN BOSHQARUVI</small>
-              <b style="font-size: 15px; color: var(--row); display: block; margin-top: 2px;">Liga boshqaruv paneli</b>
+              <small style="color: var(--cyan); font-weight: 700; letter-spacing: 0.8px;">ADMIN BOSHQARUVI</small>
+              <b style="font-size: 15px; color: var(--text); display: block; margin-top: 2px;">Liga boshqaruv paneli</b>
             </div>
             <button class="pill on" style="padding: 8px 16px; font-size: 13px; min-height: 38px;" onclick="App.navigateTo('admin')" type="button">
               Ochish
@@ -366,8 +388,10 @@ const ProfileView = {
               <div style="margin-top: 4px; display: flex; align-items: center; justify-content: space-between;">
                 <button 
                   class="round-screenshot-link" 
-                  type="button" 
-                  onclick="event.stopPropagation(); ProfileView.openScreenshotModal('${this.escape(m.screenshot_url)}', '${this.escape(m.home_player_name)} vs ${this.escape(m.away_player_name)}')"
+                  type="button"
+                  data-url="${this.escape(m.screenshot_url)}"
+                  data-title="${this.escape((m.home_player_name || 'Mezbon') + ' vs ' + (m.away_player_name || 'Mehmon'))}"
+                  onclick="event.stopPropagation(); ProfileView.openScreenshotFromBtn(this)"
                 >
                   <svg class="i" viewBox="0 0 24 24" style="width: 14px; height: 14px;">
                     <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
@@ -452,17 +476,18 @@ const ProfileView = {
       const standings = rawStandings.filter(s => s && s.player_name && String(s.player_name).trim().length > 0);
 
       const currentUser = window.App?.currentUser;
-      const myTgId = String(currentUser?.telegram_id || window.TelegramService?.getUser()?.id || '');
+      const myParticipantId = currentUser?.id;
       const myName = currentUser?.player_name;
 
-      // Find current user's performance in this archived season
-      const myArchivedStat = standings.find(s => 
-        (myTgId && String(s.telegram_id) === myTgId) || 
+      // Find current user's performance in this archived season (without exposing telegram_id)
+      const isMeStanding = (s) => Boolean(
+        (myParticipantId && (s.participant_id === myParticipantId || s.id === myParticipantId)) ||
         (myName && s.player_name && s.player_name.toLowerCase() === myName.toLowerCase())
       );
+      const myArchivedStat = standings.find(isMeStanding);
 
       const tableRows = standings.map((s, idx) => {
-        const isMe = (myTgId && String(s.telegram_id) === myTgId) || (myName && s.player_name && s.player_name.toLowerCase() === myName.toLowerCase());
+        const isMe = isMeStanding(s);
         const rowBg = isMe ? 'background: rgba(25, 201, 255, 0.16);' : (idx % 2 === 1 ? 'background: rgba(255, 255, 255, 0.02);' : '');
         const rankColor = idx === 0 ? 'color: #ffbb00; font-weight: 700;' : (idx === 1 ? 'color: #c0c0c0; font-weight: 700;' : (idx === 2 ? 'color: #cd7f32; font-weight: 700;' : 'color: var(--muted);'));
 
@@ -484,7 +509,7 @@ const ProfileView = {
 
       const modalHtml = `
         <div class="modal-overlay" id="seasonArchiveModal" onclick="if(event.target===this) ProfileView.closeModal('seasonArchiveModal')">
-          <div class="modal-dialog dark-modal-dialog" style="max-width: 440px; width: 92%; padding: 20px 16px; background: #16161c; border: 1px solid rgba(255, 255, 255, 0.12); color: #ffffff; border-radius: 18px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.8);">
+          <div class="modal-dialog" style="max-width: 440px; width: 92%; padding: 20px 16px;">
             <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px;">
               <div>
                 <span style="font-size: 11px; color: var(--cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Arxiv Mavsum</span>
@@ -553,8 +578,15 @@ const ProfileView = {
       document.body.insertAdjacentHTML('beforeend', modalHtml);
 
     } catch (err) {
-      alert("Mavsum arxivini yuklab bo'lmadi: " + (err.message || 'Xatolik'));
+      UI.toast("Mavsum arxivini yuklab bo'lmadi: " + (err.message || 'Xatolik'), 'error');
     }
+  },
+
+  openScreenshotFromBtn(btn) {
+    if (!btn) return;
+    const url = btn.getAttribute('data-url') || '';
+    const title = btn.getAttribute('data-title') || "O'yin skrinshoti";
+    this.openScreenshotModal(url, title);
   },
 
   openScreenshotModal(imageUrl, title = 'O\'yin skrinshoti') {
@@ -562,7 +594,7 @@ const ProfileView = {
 
     const modalHtml = `
       <div class="modal-overlay" id="screenshotPreviewModal" onclick="if(event.target===this) ProfileView.closeModal('screenshotPreviewModal')">
-        <div class="modal-dialog dark-modal-dialog" style="max-width: 440px; width: 92%; padding: 18px 16px; background: #16161c; border: 1px solid rgba(255, 255, 255, 0.12); color: #ffffff; border-radius: 18px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.8);">
+        <div class="modal-dialog" style="max-width: 440px; width: 92%; padding: 18px 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; text-align: left;">
             <div>
               <span style="font-size: 11px; color: var(--cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">O'yin skrinshoti</span>

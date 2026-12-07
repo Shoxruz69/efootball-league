@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+const { requireAuth } = require('../middleware/auth');
 
 // Get list of upcoming/current matches available for prediction
 router.get('/matches', (req, res) => {
@@ -33,11 +34,11 @@ router.get('/matches', (req, res) => {
 });
 
 // Submit a score prediction
-router.post('/predict', (req, res) => {
+router.post('/predict', requireAuth, (req, res) => {
   try {
     const { match_id, predicted_home, predicted_away, predictor_name } = req.body;
     const telegramUser = req.telegramUser || {};
-    const telegramId = String(telegramUser.id || req.body.telegram_id || '');
+    const telegramId = String(telegramUser.id || '');
 
     if (!telegramId) {
       return res.status(400).json({ success: false, message: 'Foydalanuvchi aniqlanmadi.' });
@@ -100,12 +101,15 @@ router.get('/leaderboard', (req, res) => {
 
     res.json({
       success: true,
-      leaderboard: leaderboard.map((l, index) => ({
-        rank: index + 1,
-        ...l,
-        total_points: l.total_points || 0,
-        exact_scores: l.exact_scores || 0
-      }))
+      leaderboard: leaderboard.map((l, index) => {
+        const { telegram_id, ...safeEntry } = l;
+        return {
+          rank: index + 1,
+          ...safeEntry,
+          total_points: l.total_points || 0,
+          exact_scores: l.exact_scores || 0
+        };
+      })
     });
   } catch (err) {
     console.error('Taxmin reytingini olishda xatolik:', err);

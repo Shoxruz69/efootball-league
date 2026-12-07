@@ -41,7 +41,7 @@ const RegisterModal = {
           </div>
 
           <!-- Error Alert Box -->
-          <div id="regErrorAlert" style="display:none; background: #fde8ed; color: var(--loss); padding: 10px 14px; border-radius: 10px; font-weight: 600; font-size: 13px; margin-bottom: 14px; text-align: left;"></div>
+          <div id="regErrorAlert" class="reg-error-alert" role="alert"></div>
 
           <!-- Form -->
           <form id="regForm" onsubmit="RegisterModal.submit(event)">
@@ -88,11 +88,11 @@ const RegisterModal = {
 
     document.body.insertAdjacentHTML('beforeend', modalHtml);
 
-    // Asynchronously update rules from server if available
+    // Asynchronously update rules from server if available (escaped against XSS before newline conversion)
     API.getLeague().then(res => {
       if (res?.league?.rules) {
         const box = document.getElementById('regRulesBox');
-        if (box) box.innerHTML = res.league.rules.replace(/\n/g, '<br>');
+        if (box) box.innerHTML = this.escape(res.league.rules).replace(/\n/g, '<br>');
       }
     }).catch(() => {});
   },
@@ -155,7 +155,7 @@ const RegisterModal = {
         App.navigateTo('standings');
       }
 
-      alert(res.message || "Muvaffaqiyatli ro'yxatdan o'tdingiz!");
+      UI.toast(res.message || "Muvaffaqiyatli ro'yxatdan o'tdingiz!", 'success', 4200);
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       submitBtn.disabled = false;
@@ -170,13 +170,13 @@ const RegisterModal = {
       alertBox.textContent = msg;
       alertBox.style.display = 'block';
     } else {
-      alert(msg);
+      UI.toast(msg, 'error');
     }
   },
 
   escape(str) {
     if (!str) return '';
-    return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
+    return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
   }
 };
 

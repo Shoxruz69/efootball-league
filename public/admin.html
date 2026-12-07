@@ -864,7 +864,7 @@
         try {
           const [leagueRes, partRes, dispRes, matchRes] = await Promise.all([
             this.api('/api/league/current').catch(() => ({ league: null })),
-            this.api('/api/participants').catch(() => ({ active: [], waitlist: [] })),
+            this.api('/api/admin/participants').catch(() => ({ active: [], waitlist: [] })),
             this.api('/api/admin/disputes').catch(() => ({ disputes: [] })),
             this.api('/api/matches').catch(() => ({ matches: [] }))
           ]);

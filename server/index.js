@@ -37,6 +37,7 @@ process.on('unhandledRejection', (reason, promise) => {
 });
 
 const app = express();
+app.disable('x-powered-by');
 const server = http.createServer(app);
 
 // Initialize WebSockets for real-time live match score updates
@@ -48,10 +49,53 @@ if (!fs.existsSync(uploadsPath)) {
   fs.mkdirSync(uploadsPath, { recursive: true });
 }
 
-// Middleware
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+// Build strict CORS allowlist (own domain + configured origins + localhost)
+const allowedOrigins = new Set();
+const addOriginSafely = (rawUrl) => {
+  if (!rawUrl || typeof rawUrl !== 'string') return;
+  try {
+    allowedOrigins.add(new URL(rawUrl.trim()).origin);
+  } catch (e) {}
+};
+addOriginSafely(config.miniAppUrl);
+addOriginSafely(process.env.RENDER_EXTERNAL_URL);
+if (process.env.ALLOWED_ORIGINS) {
+  process.env.ALLOWED_ORIGINS.split(',').forEach(addOriginSafely);
+}
+
+const localhostOriginRe = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i;
+
+const corsOptionsDelegate = (req, callback) => {
+  const origin = req.headers.origin;
+  if (!origin) {
+    return callback(null, { origin: false });
+  }
+
+  const host = req.headers.host;
+  const isSameHost = Boolean(
+    host && (origin === `https://${host}` || origin === `http://${host}`)
+  );
+  const isAllowed =
+    allowedOrigins.has(origin) ||
+    localhostOriginRe.test(origin) ||
+    isSameHost;
+
+  callback(null, {
+    origin: isAllowed,
+    credentials: true
+  });
+};
+
+// Middleware (strict CORS + tight 1mb JSON limit for normal routes; admin restore routes define their own higher limit)
+app.use(cors(corsOptionsDelegate));
+const defaultJsonParser = express.json({ limit: '1mb' });
+app.use((req, res, next) => {
+  if (req.path === '/api/admin/restore-upload' || req.path === '/api/admin/import-backup') {
+    return next();
+  }
+  return defaultJsonParser(req, res, next);
+});
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // Serve static frontend Mini App (no-cache for HTML/CSS/JS so Telegram WebView updates immediately)
 app.use(express.static(path.join(__dirname, '..', 'public'), {

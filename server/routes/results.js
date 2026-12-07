@@ -9,6 +9,7 @@ const { analyzeMatchScreenshot } = require('../services/ocrService');
 const { broadcast, broadcastMatchEvent } = require('../services/websocket');
 const { notifyOpponentOfResult, notifyResultConfirmed } = require('../services/botNotifier');
 const { checkRoundLocked, checkAndAdvanceRound } = require('../services/roundManager');
+const { requireAuth } = require('../middleware/auth');
 
 // Setup multer for screenshot uploads
 const uploadDir = config.uploadDir;
@@ -58,7 +59,7 @@ function settlePredictions(matchId, homeScore, awayScore) {
 }
 
 // 1. Upload screenshot (Manual entry - NO AI/OCR)
-router.post('/upload-screenshot/:id', upload.single('screenshot'), (req, res) => {
+router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), (req, res) => {
   try {
     const matchId = parseInt(req.params.id, 10);
     if (!req.file) {
@@ -116,7 +117,7 @@ router.post('/upload-screenshot/:id', upload.single('screenshot'), (req, res) =>
 });
 
 // 2. Submit match result manually (requires screenshot)
-router.post('/submit/:id', async (req, res) => {
+router.post('/submit/:id', requireAuth, async (req, res) => {
   try {
     const matchId = parseInt(req.params.id, 10);
     const { home_score, away_score, screenshot_url } = req.body;
@@ -245,7 +246,7 @@ router.post('/submit/:id', async (req, res) => {
 });
 
 // 3. Opponent confirms match result
-router.post('/confirm/:id', async (req, res) => {
+router.post('/confirm/:id', requireAuth, async (req, res) => {
   try {
     const matchId = parseInt(req.params.id, 10);
     const telegramId = String(req.telegramUser?.id || '');
@@ -304,7 +305,7 @@ router.post('/confirm/:id', async (req, res) => {
       // Settle prediction points if table exists
       try {
         settlePredictions(matchId, match.home_score, match.away_score);
-      } catch (e) {}
+      } catch (e) { }
 
       // Notify BOTH players that result is officially confirmed
       const { notifyResultConfirmed } = require('../services/botNotifier');
@@ -376,7 +377,7 @@ router.post('/confirm/:id', async (req, res) => {
 });
 
 // 4. Opponent disputes result
-router.post('/dispute/:id', (req, res) => {
+router.post('/dispute/:id', requireAuth, (req, res) => {
   try {
     const matchId = parseInt(req.params.id, 10);
     const { reason } = req.body;

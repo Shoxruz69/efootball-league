@@ -2,9 +2,10 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { broadcastMatchEvent } = require('../services/websocket');
+const { requireAuth } = require('../middleware/auth');
 
 // Start Live Mode for a match
-router.post('/start/:matchId', (req, res) => {
+router.post('/start/:matchId', requireAuth, (req, res) => {
   try {
     const matchId = parseInt(req.params.matchId, 10);
     const telegramId = String(req.telegramUser?.id || '');
@@ -57,7 +58,7 @@ router.post('/start/:matchId', (req, res) => {
 });
 
 // Propose a live goal event
-router.post('/goal/:matchId', (req, res) => {
+router.post('/goal/:matchId', requireAuth, (req, res) => {
   try {
     const matchId = parseInt(req.params.matchId, 10);
     const { team, minute, scorer } = req.body; // team: 'home' | 'away'
@@ -122,7 +123,7 @@ router.post('/goal/:matchId', (req, res) => {
 });
 
 // Confirm or reject a proposed live goal
-router.post('/confirm-goal/:matchId', (req, res) => {
+router.post('/confirm-goal/:matchId', requireAuth, (req, res) => {
   try {
     const matchId = parseInt(req.params.matchId, 10);
     const { eventId, approved } = req.body;
@@ -138,6 +139,10 @@ router.post('/confirm-goal/:matchId', (req, res) => {
 
     if (!match) {
       return res.status(404).json({ success: false, message: 'Uchrashuv topilmadi.' });
+    }
+
+    if (match.home_tg !== telegramId && match.away_tg !== telegramId && !req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmadi.' });
     }
 
     let liveState = match.live_state_json ? JSON.parse(match.live_state_json) : null;

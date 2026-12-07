@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { calculateStandings } = require('../services/fixtureGenerator');
+const { requireAuth } = require('../middleware/auth');
 
 // Season Awards (Mavsum mukofotlari)
 router.get('/awards', (req, res) => {
@@ -206,7 +207,7 @@ router.get('/motw', (req, res) => {
 });
 
 // Vote for Match of the Week
-router.post('/motw/vote', (req, res) => {
+router.post('/motw/vote', requireAuth, (req, res) => {
   try {
     const { match_id } = req.body;
     const telegramId = String(req.telegramUser?.id || '');

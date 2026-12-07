@@ -1,15 +1,12 @@
 /**
- * Turnir Jadvali (League Table View)
- * eFootball 2026 Mobile UI
+ * Turnir Jadvali (Standings View)
+ * eFootball 2026 Dark Mode Mobile UI — 100% O'zbekcha
  * Features:
- * - 58px high dark rows (#1c1c22, alternating #222229, 1st place #4a4a54)
- * - Set A: Rank, Nickname, MP, W, D, L, Pts
- * - Set B: Rank, Nickname, MP, F, A, GD, Pts
- * - "Switch Info" black pill button with cyan text
- * - Color rules: W is GREEN (#2de08a), L is RED (#ff4d6d), D is gray (#8b8b96)
- * - In case of 0 values, dimmer version (opacity .45)
- * - SIZ tag with cyan left border for current user
- * - Sorting: Pts desc, then GD desc, then F desc, then name
+ * - Set A (Asosiy jadval): #, O'yinchi, O', G', D, M, O
+ * - Set B (Gollar statistikasi): #, O'yinchi, O', UG, O'G, +/-, O
+ * - Color rules: G' green (#2de08a), M red (#ff4d6d), D gray (#8b8b96)
+ * - 0 values dimmed (opacity 0.45)
+ * - SIZ tag with cyan left border for current user (matched by participant_id)
  * - FLIP row animation on updates
  */
 const StandingsView = {
@@ -26,7 +23,7 @@ const StandingsView = {
             <svg class="i" viewBox="0 0 24 24">
               <path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 20h8"/>
             </svg>
-            <h1>League Table</h1>
+            <h1>Turnir jadvali</h1>
           </div>
           <p class="view-subtitle" id="leagueSubtitle">Ochko: g'alaba 3 • durang 1</p>
         </div>
@@ -39,17 +36,17 @@ const StandingsView = {
           <div id="tableBodyRows">
             <div style="padding: 32px 16px; text-align: center;">
               <div class="spinner"></div>
-              <div style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
+              <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
                 Jadval yuklanmoqda...
               </div>
             </div>
           </div>
         </div>
 
-        <!-- Switch Info Button -->
+        <!-- Toggle Table Columns Button -->
         <div class="center-btn-row">
           <button class="pill" id="switchInfoBtn" onclick="StandingsView.toggleInfo()" type="button">
-            Switch Info
+            ${this.showSetB ? 'Asosiy jadval' : 'Gollar statistikasi'}
           </button>
         </div>
       </section>
@@ -61,25 +58,24 @@ const StandingsView = {
   renderHeaderHtml() {
     if (this.showSetB) {
       return `
-        <span>Rank</span>
+        <span>#</span>
         <span></span>
-        <span>MP</span>
-        <span>F</span>
-        <span>A</span>
-        <span>GD</span>
-        <span>Pts</span>
-      `;
-    } else {
-      return `
-        <span>Rank</span>
-        <span></span>
-        <span>MP</span>
-        <span>W</span>
-        <span>D</span>
-        <span>L</span>
-        <span>Pts</span>
+        <span>O'</span>
+        <span>UG</span>
+        <span>O'G</span>
+        <span>+/-</span>
+        <span>O</span>
       `;
     }
+    return `
+      <span>#</span>
+      <span></span>
+      <span>O'</span>
+      <span>G'</span>
+      <span>D</span>
+      <span>M</span>
+      <span>O</span>
+    `;
   },
 
   toggleInfo() {
@@ -90,6 +86,11 @@ const StandingsView = {
     if (header) {
       header.className = `table-header-row ${this.showSetB ? 'cols-b' : 'cols-a'} fade-col-transition`;
       header.innerHTML = this.renderHeaderHtml();
+    }
+
+    const switchBtn = document.getElementById('switchInfoBtn');
+    if (switchBtn) {
+      switchBtn.textContent = this.showSetB ? 'Asosiy jadval' : 'Gollar statistikasi';
     }
 
     this.renderRows(this.currentStandings, false);
@@ -104,7 +105,7 @@ const StandingsView = {
       const rawStandings = data.standings || [];
       const league = data.league || {};
 
-      // Update subtitle if league name/season exists
+      // Update subtitle if league name exists
       const sub = document.getElementById('leagueSubtitle');
       if (sub && league.name) {
         sub.textContent = `${league.name} • Ochko: g'alaba 3 • durang 1`;
@@ -119,7 +120,7 @@ const StandingsView = {
       // Record positions before updating for FLIP animation
       this.recordRowPositions();
 
-      // Sort according to Premier League rules: Pts desc, then GD desc, then F desc, then name
+      // Sort: Pts desc, then GD desc, then GF desc, then name
       const sorted = [...rawStandings].sort((a, b) => {
         const ptsDiff = (b.points || 0) - (a.points || 0);
         if (ptsDiff !== 0) return ptsDiff;
@@ -130,7 +131,6 @@ const StandingsView = {
         return (a.player_name || '').localeCompare(b.player_name || '');
       });
 
-      // Assign calculated rank numbers
       sorted.forEach((row, idx) => {
         row.rank = idx + 1;
       });
@@ -181,16 +181,14 @@ const StandingsView = {
     }
 
     const currentUser = window.App?.currentUser;
-    const myTgId = String(currentUser?.telegram_id || window.TelegramService?.getUser()?.id || '');
     const myParticipantId = currentUser?.id;
     const colClass = this.showSetB ? 'cols-b' : 'cols-a';
 
     bodyContainer.innerHTML = standings.map((p, index) => {
-      const isMe = String(p.telegram_id) === myTgId || (myParticipantId && p.participant_id === myParticipantId);
+      const isMe = Boolean(myParticipantId && (p.participant_id === myParticipantId || p.id === myParticipantId));
       const isFirst = index === 0;
-      const rowId = `row_${p.participant_id || p.telegram_id || index}`;
+      const rowId = `row_${p.participant_id || p.id || index}`;
 
-      // Check if points or W/D/L changed since last load to briefly flash
       const prevScore = this.previousScores.get(rowId);
       const scoreKey = `${p.points}_${p.won}_${p.drawn}_${p.lost}`;
       const hasChanged = prevScore && prevScore !== scoreKey;
@@ -199,7 +197,7 @@ const StandingsView = {
       let statCells = '';
 
       if (this.showSetB) {
-        // Set B: MP, F, A, GD
+        // Set B: O', UG, O'G, +/-
         const gd = p.goal_diff !== undefined ? p.goal_diff : ((p.goals_for || 0) - (p.goals_against || 0));
         let gdClass = 'col-num-gd zero dimmed-zero';
         let gdText = '0';
@@ -218,7 +216,7 @@ const StandingsView = {
           <span class="${gdClass}">${gdText}</span>
         `;
       } else {
-        // Set A: MP, W, D, L
+        // Set A: O', G', D, M
         statCells = `
           <span class="col-num-mp ${p.played === 0 ? 'dimmed-zero' : ''}">${p.played || 0}</span>
           <span class="col-num-w ${p.won === 0 ? 'dimmed-zero' : ''}">${p.won || 0}</span>
@@ -244,7 +242,6 @@ const StandingsView = {
       `;
     }).join('');
 
-    // Apply FLIP animation if positions changed
     if (animateFlip && this.previousPositions.size > 0) {
       this.applyFlipAnimation();
     }
@@ -285,7 +282,7 @@ const StandingsView = {
 
   escape(str) {
     if (!str) return '';
-    return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
+    return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
   }
 };
 

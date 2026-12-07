@@ -1,18 +1,40 @@
 /**
  * Main Application Controller
  * Strictly 3 views: standings (Jadval), matches (Natija kiritish), profile (Profil)
- * eFootball 2026 Mobile UI
+ * eFootball 2026 Dark Mode Mobile UI
  */
 const App = {
   currentView: 'standings',
   currentUser: null,
+  isAdmin: false,
+  initialized: false,
   ws: null,
+  wsRetryDelay: 3000,
+  wsMaxDelay: 30000,
+  wsReconnectTimer: null,
+  wsManualClose: false,
+  _visibilityBound: false,
 
   async init() {
+    this.initialized = true;
+
     try {
       window.TelegramService?.init();
     } catch (e) {
       console.warn('[App] Telegram init warning:', e);
+    }
+
+    // Remove legacy insecure URL-secret storage if any existed previously
+    try {
+      localStorage.removeItem('efootball_admin_secret');
+    } catch (e) {}
+
+    // Production guard: outside Telegram WebApp on non-localhost domains, show dedicated gate screen
+    const inTelegram = Boolean(window.TelegramService?.isTelegram?.());
+    const isLocalDev = Boolean(window.TelegramService?.isLocalDev?.());
+    if (!inTelegram && !isLocalDev) {
+      this.renderTelegramOnlyGate();
+      return;
     }
 
     // 0. Restore cached user session immediately (no flickering)
@@ -33,17 +55,11 @@ const App = {
       });
     });
 
-    // Check URL parameters and saved session view
+    // Check URL parameters and saved session view (NO ?secret= / ?key= persistence!)
     const urlParams = new URLSearchParams(window.location.search);
     const targetView = urlParams.get('view');
     const targetMatchId = urlParams.get('match_id');
-    const secretParam = urlParams.get('secret') || urlParams.get('key');
     const savedView = sessionStorage.getItem('efootball_active_view');
-
-    // Save admin secret if provided in URL
-    if (secretParam) {
-      localStorage.setItem('efootball_admin_secret', secretParam);
-    }
 
     // 1. Render initial view immediately (Persists active view across refreshes)
     const initialView = (targetView && ['standings', 'matches', 'profile', 'admin'].includes(targetView))
@@ -53,7 +69,8 @@ const App = {
         : 'standings';
     this.navigateTo(initialView);
 
-    // 2. Connect WebSocket and check user registration in background
+    // 2. Bind visibility control and connect WebSocket in background
+    this.bindVisibilityHandler();
     try {
       this.connectWebSocket();
     } catch (e) {}
@@ -70,6 +87,35 @@ const App = {
         }
       }, 400);
     }
+  },
+
+  renderTelegramOnlyGate() {
+    const nav = document.getElementById('bottomNav');
+    if (nav) nav.style.display = 'none';
+
+    const headerUserTag = document.getElementById('headerUserTag');
+    if (headerUserTag) headerUserTag.innerHTML = '';
+
+    const content = document.getElementById('mainContent');
+    if (!content) return;
+
+    content.innerHTML = `
+      <section class="view-section telegram-gate-wrap">
+        <div class="state-box telegram-gate-card">
+          <div class="modal-icon-wrap" style="margin-bottom: 16px;">
+            <svg class="i" viewBox="0 0 24 24">
+              <path d="M22 2L11 13"/>
+              <path d="M22 2l-7 20-4-9-9-4 20-7z"/>
+            </svg>
+          </div>
+          <h3>Ilovani faqat Telegram bot ichidan oching</h3>
+          <p>
+            Xavfsizlik sababli eFootball League Mini App faqat rasmiy Telegram bot orqali ishlaydi.
+            Turnir jadvali, natijalar va shaxsiy profilingizga kirish uchun Telegram ilovasidagi bot menyusidan foydalaning.
+          </p>
+        </div>
+      </section>
+    `;
   },
 
   navigateTo(viewName) {
@@ -108,7 +154,7 @@ const App = {
       content.innerHTML = `
         <div class="state-box">
           <h3 style="color: var(--loss);">Ekranni yuklashda xatolik</h3>
-          <p>${err.message || "Noma'lum xatolik"}</p>
+          <p>${this.escape(err.message || "Noma'lum xatolik")}</p>
           <button class="pill on" onclick="App.navigateTo('${viewName}')" type="button">
             Qayta urinish
           </button>
@@ -130,7 +176,7 @@ const App = {
       `;
     } else {
       headerUserTag.innerHTML = `
-        <button class="pill" style="padding: 4px 10px; font-size: 11.5px; min-height: 28px;" onclick="App.showRegisterModal()" type="button">
+        <button class="pill header-reg-btn" onclick="App.showRegisterModal()" type="button">
           Ro'yxatdan o'tish
         </button>
       `;
@@ -138,6 +184,19 @@ const App = {
   },
 
   async checkUserRegistration() {
+    // Only request /api/participants/me when Telegram initData or Admin session token is available
+    const hasAuthCreds = Boolean(
+      window.TelegramService?.getInitData() ||
+      localStorage.getItem('efootball_admin_token')
+    );
+
+    if (!hasAuthCreds) {
+      this.currentUser = null;
+      this.isAdmin = false;
+      this.renderHeaderUser();
+      return null;
+    }
+
     try {
       const res = await API.getMyProfile();
       this.currentUser = res.participant || null;
@@ -147,29 +206,99 @@ const App = {
         localStorage.setItem('efootball_is_admin', this.isAdmin ? '1' : '0');
       } catch (e) {}
       this.renderHeaderUser();
+
+      // Re-highlight current user row in Standings once participant_id is resolved
+      if (this.currentView === 'standings' && window.StandingsView && StandingsView.currentStandings?.length) {
+        StandingsView.renderRows(StandingsView.currentStandings, false);
+      }
       return this.currentUser;
     } catch (e) {
-      console.warn('Registration check failed:', e);
+      if (e.status === 401) {
+        this.currentUser = null;
+        this.isAdmin = false;
+        try {
+          localStorage.removeItem('efootball_current_user');
+          localStorage.setItem('efootball_is_admin', '0');
+        } catch (err) {}
+        this.renderHeaderUser();
+      } else {
+        console.warn('Registration check failed:', e);
+      }
       return this.currentUser;
     }
   },
 
+  bindVisibilityHandler() {
+    if (this._visibilityBound) return;
+    this._visibilityBound = true;
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        // Pause reconnect timers and close socket cleanly while backgrounded
+        if (this.wsReconnectTimer) {
+          clearTimeout(this.wsReconnectTimer);
+          this.wsReconnectTimer = null;
+        }
+        if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+          this.wsManualClose = true;
+          try { this.ws.close(); } catch (e) {}
+        }
+      } else if (document.visibilityState === 'visible') {
+        this.wsManualClose = false;
+        this.wsRetryDelay = 3000;
+        if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
+          this.connectWebSocket();
+        }
+      }
+    });
+  },
+
   connectWebSocket() {
+    if (document.visibilityState === 'hidden') return;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+    if (this.wsReconnectTimer) {
+      clearTimeout(this.wsReconnectTimer);
+      this.wsReconnectTimer = null;
+    }
+
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${protocol}//${window.location.host}/ws`;
 
     try {
-      this.ws = new WebSocket(wsUrl);
+      const socket = new WebSocket(wsUrl);
+      this.ws = socket;
 
-      this.ws.onmessage = (event) => {
+      socket.onopen = () => {
+        this.wsRetryDelay = 3000;
+      };
+
+      socket.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
           this.handleWebSocketMessage(msg);
         } catch (e) {}
       };
 
-      this.ws.onclose = () => {
-        setTimeout(() => this.connectWebSocket(), 6000);
+      socket.onerror = () => {
+        try { socket.close(); } catch (e) {}
+      };
+
+      socket.onclose = () => {
+        if (this.ws === socket) {
+          this.ws = null;
+        }
+        if (this.wsManualClose || document.visibilityState === 'hidden') {
+          return;
+        }
+
+        const delay = this.wsRetryDelay;
+        this.wsRetryDelay = Math.min(this.wsRetryDelay * 2, this.wsMaxDelay);
+        this.wsReconnectTimer = setTimeout(() => {
+          this.wsReconnectTimer = null;
+          this.connectWebSocket();
+        }, delay);
       };
     } catch (e) {}
   },
@@ -202,7 +331,7 @@ const App = {
 
   escape(str) {
     if (!str) return '';
-    return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
+    return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
   }
 };
 

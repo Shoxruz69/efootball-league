@@ -77,8 +77,10 @@ router.get('/', (req, res) => {
         let liveState = null;
         try { if (m.stats_json) stats = JSON.parse(m.stats_json); } catch (e) {}
         try { if (m.live_state_json) liveState = JSON.parse(m.live_state_json); } catch (e) {}
+        const { home_telegram_id, away_telegram_id, ...safeMatch } = m;
         return {
-          ...m,
+          ...safeMatch,
+          ...(req.isAdmin ? { home_telegram_id, away_telegram_id } : {}),
           isLocked: m.round > curRound && league.status !== 'completed',
           stats,
           live_state: liveState
@@ -132,8 +134,10 @@ router.get('/round/:round', (req, res) => {
       matches: matches.map(m => {
         let stats = null;
         try { if (m.stats_json) stats = JSON.parse(m.stats_json); } catch (e) {}
+        const { home_telegram_id, away_telegram_id, ...safeMatch } = m;
         return {
-          ...m,
+          ...safeMatch,
+          ...(req.isAdmin ? { home_telegram_id, away_telegram_id } : {}),
           stats
         };
       })
@@ -171,10 +175,12 @@ router.get('/:id', (req, res) => {
       return res.status(404).json({ success: false, message: 'Uchrashuv topilmadi.' });
     }
 
+    const { home_telegram_id, away_telegram_id, ...safeMatch } = match;
     res.json({
       success: true,
       match: {
-        ...match,
+        ...safeMatch,
+        ...(req.isAdmin ? { home_telegram_id, away_telegram_id } : {}),
         stats: match.stats_json ? JSON.parse(match.stats_json) : null,
         live_state: match.live_state_json ? JSON.parse(match.live_state_json) : null
       }
@@ -310,7 +316,7 @@ router.get('/table/standings', (req, res) => {
     const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(league.id);
     const matches = db.prepare("SELECT * FROM matches WHERE league_id = ?").all(league.id);
 
-    const standings = calculateStandings(participants, matches);
+    const standings = calculateStandings(participants, matches).map(({ telegram_id, ...safeRow }) => safeRow);
 
     res.json({
       success: true,

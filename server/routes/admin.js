@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const db = require('../db');
 const config = require('../config');
 const { broadcast, broadcastMatchEvent } = require('../services/websocket');
@@ -31,8 +33,12 @@ router.post('/login', (req, res) => {
     // Create secure server-side session token
     const token = createAdminSession();
 
-    // Set secure HttpOnly cookie
-    res.setHeader('Set-Cookie', `admin_session=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=86400`);
+    // Set secure HttpOnly cookie (add Secure flag on HTTPS)
+    const isHttps = req.secure || req.headers['x-forwarded-proto'] === 'https';
+    res.setHeader(
+      'Set-Cookie',
+      `admin_session=${token}; HttpOnly; Path=/; SameSite=Strict; Max-Age=86400${isHttps ? '; Secure' : ''}`
+    );
 
     res.json({
       success: true,
@@ -76,7 +82,44 @@ router.use((req, res, next) => {
   next();
 });
 
-// 4. Get all disputed matches
+// 4. Get all participants with Telegram IDs (Admin-only)
+router.get('/participants', (req, res) => {
+  try {
+    const league = db.prepare("SELECT id FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
+    if (!league) {
+      return res.json({ success: true, active: [], waitlist: [], slots: { total: 0, waitlist: 0 } });
+    }
+
+    const active = db.prepare(`
+      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, avatar_url, registered_at
+      FROM participants
+      WHERE league_id = ? AND status = 'active'
+      ORDER BY registered_at ASC
+    `).all(league.id);
+
+    const waitlist = db.prepare(`
+      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, waitlist_order, registered_at
+      FROM participants
+      WHERE league_id = ? AND status = 'waitlist'
+      ORDER BY waitlist_order ASC
+    `).all(league.id);
+
+    res.json({
+      success: true,
+      active,
+      waitlist,
+      slots: {
+        total: active.length,
+        waitlist: waitlist.length
+      }
+    });
+  } catch (err) {
+    console.error('Admin ishtirokchilarni olishda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 5. Get all disputed matches
 router.get('/disputes', (req, res) => {
   try {
     const disputes = db.prepare(`
@@ -567,6 +610,187 @@ router.put('/matches/:id', async (req, res) => {
     });
   } catch (err) {
     console.error('Uchrashuvni tahrirlashda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 11. Export full database backup snapshot (Admin-only)
+router.get('/export-backup', (req, res) => {
+  try {
+    const snapshot = {
+      exportedAt: new Date().toISOString(),
+      leagues: db.prepare('SELECT * FROM leagues ORDER BY id ASC').all(),
+      participants: db.prepare('SELECT * FROM participants ORDER BY id ASC').all(),
+      matches: db.prepare('SELECT * FROM matches ORDER BY id ASC').all(),
+      predictions: db.prepare('SELECT * FROM predictions ORDER BY id ASC').all(),
+      motw_votes: db.prepare('SELECT * FROM motw_votes ORDER BY id ASC').all(),
+      season_archives: db.prepare('SELECT * FROM season_archives ORDER BY id ASC').all(),
+      system_settings: db.prepare('SELECT * FROM system_settings').all()
+    };
+    res.json({ success: true, snapshot });
+  } catch (err) {
+    console.error('Backup export xatoligi:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 12. Import database backup snapshot atomically (Admin-only)
+router.post('/import-backup', express.json({ limit: '10mb' }), (req, res) => {
+  try {
+    const snapshot = req.body?.snapshot || req.body;
+    if (!snapshot || !Array.isArray(snapshot.leagues) || !Array.isArray(snapshot.participants)) {
+      return res.status(400).json({ success: false, message: 'Noto‘g‘ri backup formati.' });
+    }
+
+    const restoreTx = db.transaction((snap) => {
+      db.prepare('DELETE FROM predictions').run();
+      db.prepare('DELETE FROM motw_votes').run();
+      db.prepare('DELETE FROM matches').run();
+      db.prepare('DELETE FROM participants').run();
+      db.prepare('DELETE FROM season_archives').run();
+      db.prepare('DELETE FROM leagues').run();
+
+      const insLeague = db.prepare(`
+        INSERT INTO leagues (id, name, season, participant_limit, unique_clubs, rules, status, current_round, total_rounds, created_at, updated_at)
+        VALUES (@id, @name, @season, @participant_limit, @unique_clubs, @rules, @status, @current_round, @total_rounds, @created_at, @updated_at)
+      `);
+      for (const l of snap.leagues) {
+        insLeague.run({
+          id: l.id,
+          name: l.name,
+          season: l.season,
+          participant_limit: l.participant_limit ?? 12,
+          unique_clubs: l.unique_clubs ?? 0,
+          rules: l.rules ?? null,
+          status: l.status ?? 'registration',
+          current_round: l.current_round ?? 1,
+          total_rounds: l.total_rounds ?? 1,
+          created_at: l.created_at ?? new Date().toISOString(),
+          updated_at: l.updated_at ?? new Date().toISOString()
+        });
+      }
+
+      const insParticipant = db.prepare(`
+        INSERT INTO participants (id, league_id, telegram_id, username, first_name, player_name, club_name, club_badge_color, avatar_url, status, waitlist_order, registered_at)
+        VALUES (@id, @league_id, @telegram_id, @username, @first_name, @player_name, @club_name, @club_badge_color, @avatar_url, @status, @waitlist_order, @registered_at)
+      `);
+      for (const p of snap.participants) {
+        insParticipant.run({
+          id: p.id,
+          league_id: p.league_id,
+          telegram_id: String(p.telegram_id),
+          username: p.username ?? null,
+          first_name: p.first_name ?? null,
+          player_name: p.player_name,
+          club_name: p.club_name ?? '',
+          club_badge_color: p.club_badge_color ?? '#7c528a',
+          avatar_url: p.avatar_url ?? null,
+          status: p.status ?? 'active',
+          waitlist_order: p.waitlist_order ?? 0,
+          registered_at: p.registered_at ?? new Date().toISOString()
+        });
+      }
+
+      const insMatch = db.prepare(`
+        INSERT INTO matches (id, league_id, round, home_participant_id, away_participant_id, home_score, away_score, status, scheduled_date, uploader_participant_id, screenshot_url, stats_json, ai_summary, home_confirmed, away_confirmed, dispute_reason, live_state_json, created_at, updated_at)
+        VALUES (@id, @league_id, @round, @home_participant_id, @away_participant_id, @home_score, @away_score, @status, @scheduled_date, @uploader_participant_id, @screenshot_url, @stats_json, @ai_summary, @home_confirmed, @away_confirmed, @dispute_reason, @live_state_json, @created_at, @updated_at)
+      `);
+      for (const m of (snap.matches || [])) {
+        insMatch.run({
+          id: m.id,
+          league_id: m.league_id,
+          round: m.round,
+          home_participant_id: m.home_participant_id,
+          away_participant_id: m.away_participant_id,
+          home_score: m.home_score ?? null,
+          away_score: m.away_score ?? null,
+          status: m.status ?? 'scheduled',
+          scheduled_date: m.scheduled_date ?? null,
+          uploader_participant_id: m.uploader_participant_id ?? null,
+          screenshot_url: m.screenshot_url ?? null,
+          stats_json: m.stats_json ? (typeof m.stats_json === 'string' ? m.stats_json : JSON.stringify(m.stats_json)) : null,
+          ai_summary: m.ai_summary ?? null,
+          home_confirmed: m.home_confirmed ?? 0,
+          away_confirmed: m.away_confirmed ?? 0,
+          dispute_reason: m.dispute_reason ?? null,
+          live_state_json: m.live_state_json ? (typeof m.live_state_json === 'string' ? m.live_state_json : JSON.stringify(m.live_state_json)) : null,
+          created_at: m.created_at ?? new Date().toISOString(),
+          updated_at: m.updated_at ?? new Date().toISOString()
+        });
+      }
+
+      if (Array.isArray(snap.season_archives)) {
+        const insArch = db.prepare(`
+          INSERT INTO season_archives (id, league_id, league_name, season, total_rounds, winner_name, winner_club, standings_json, matches_json, awards_json, completed_at)
+          VALUES (@id, @league_id, @league_name, @season, @total_rounds, @winner_name, @winner_club, @standings_json, @matches_json, @awards_json, @completed_at)
+        `);
+        for (const a of snap.season_archives) {
+          insArch.run({
+            id: a.id,
+            league_id: a.league_id,
+            league_name: a.league_name,
+            season: a.season,
+            total_rounds: a.total_rounds ?? 1,
+            winner_name: a.winner_name ?? null,
+            winner_club: a.winner_club ?? null,
+            standings_json: typeof a.standings_json === 'string' ? a.standings_json : JSON.stringify(a.standings || []),
+            matches_json: typeof a.matches_json === 'string' ? a.matches_json : JSON.stringify(a.matches || []),
+            awards_json: a.awards_json ? (typeof a.awards_json === 'string' ? a.awards_json : JSON.stringify(a.awards_json)) : (a.awards ? JSON.stringify(a.awards) : null),
+            completed_at: a.completed_at ?? new Date().toISOString()
+          });
+        }
+      }
+    });
+
+    db.pragma('foreign_keys = OFF');
+    try {
+      restoreTx(snapshot);
+    } finally {
+      db.pragma('foreign_keys = ON');
+    }
+
+    broadcast({ type: 'standings_updated' });
+    res.json({
+      success: true,
+      message: 'Backup muvaffaqiyatli tiklandi.',
+      restored: {
+        leagues: snapshot.leagues.length,
+        participants: snapshot.participants.length,
+        matches: (snapshot.matches || []).length,
+        archives: (snapshot.season_archives || []).length
+      }
+    });
+  } catch (err) {
+    console.error('Backup import xatoligi:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 13. Restore an uploaded screenshot file safely (Admin-only, strict filename validation)
+router.post('/restore-upload', express.json({ limit: '15mb' }), (req, res) => {
+  try {
+    const { filename, dataBase64 } = req.body || {};
+    if (!filename || typeof filename !== 'string' || !/^match_\d+_\d+\.(jpg|jpeg|png|webp)$/i.test(filename)) {
+      return res.status(400).json({ success: false, message: 'Noto‘g‘ri fayl nomi.' });
+    }
+    if (!dataBase64 || typeof dataBase64 !== 'string') {
+      return res.status(400).json({ success: false, message: 'Fayl ma‘lumoti kiritilmadi.' });
+    }
+
+    const buf = Buffer.from(dataBase64, 'base64');
+    if (buf.length === 0 || buf.length > 10 * 1024 * 1024) {
+      return res.status(400).json({ success: false, message: 'Fayl hajmi ruxsat etilgan chegaradan tashqarida.' });
+    }
+
+    if (!fs.existsSync(config.uploadDir)) {
+      fs.mkdirSync(config.uploadDir, { recursive: true });
+    }
+
+    const safeTarget = path.join(config.uploadDir, path.basename(filename));
+    fs.writeFileSync(safeTarget, buf);
+    res.json({ success: true, url: `/uploads/${path.basename(filename)}`, bytes: buf.length });
+  } catch (err) {
+    console.error('Upload restore xatoligi:', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
