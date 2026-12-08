@@ -132,6 +132,7 @@ app.use('/api/results', require('./routes/results'));
 app.use('/api/live', require('./routes/live'));
 app.use('/api/taxmin', require('./routes/taxmin'));
 app.use('/api/stats', require('./routes/stats'));
+app.use('/api/payments', require('./routes/payments'));
 app.use('/api/admin', require('./routes/admin'));
 
 // Route Aliases

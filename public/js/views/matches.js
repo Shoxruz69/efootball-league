@@ -130,9 +130,9 @@ const MatchesView = {
                   <line x1="3" y1="10" x2="21" y2="10"/>
                 </svg>
                 <h3>Hali taqvim tuzilmagan</h3>
-                <p>Turnirda qatnashish va o‘yinlaringizni ko‘rish uchun ro‘yxatdan o‘ting.</p>
-                <button class="pill on" onclick="App.showRegisterModal()" type="button">
-                  Ro'yxatdan o'tish
+                <p>Turnirda qatnashish va o‘yinlaringizni ko‘rish uchun turnirga qo‘shiling.</p>
+                <button class="pill on" onclick="App.openPaymentGate(1, true)" type="button">
+                  Turnirga qo'shilish
                 </button>
               </div>
             `;

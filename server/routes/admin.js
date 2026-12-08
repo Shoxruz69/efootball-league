@@ -10,6 +10,7 @@ const { createAdminSession, destroyAdminSession } = require('../middleware/auth'
 const { generateRoundRobinFixtures, generateSingleRoundFixtures, calculateStandings } = require('../services/fixtureGenerator');
 const { parseRoundLocks, isRoundLockedForLeague, checkAndAdvanceRound } = require('../services/roundManager');
 const { sendTelegramNotification } = require('../services/botNotifier');
+const { getPaymentConfig, approvePaymentRequest, rejectPaymentRequest } = require('../services/paymentService');
 
 // 1. Web Admin Login Endpoint (Password Authentication)
 router.post('/login', (req, res) => {
@@ -99,7 +100,9 @@ router.get('/overview', (req, res) => {
         standings: [],
         matches: [],
         roundsInfo: [],
-        disputes: []
+        disputes: [],
+        payments: [],
+        pendingPaymentsCount: 0
       });
     }
 
@@ -160,10 +163,25 @@ router.get('/overview', (req, res) => {
       ORDER BY m.updated_at DESC
     `).all(league.id);
 
+    const payments = db.prepare(`
+      SELECT * FROM payment_requests
+      WHERE league_id = ?
+      ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'rejected' THEN 1 ELSE 2 END, id DESC
+      LIMIT 100
+    `).all(league.id);
+    const pendingPaymentsCount = payments.filter(p => p.status === 'pending').length;
+    const paymentCfg = getPaymentConfig(league);
+
     res.json({
       success: true,
       league: {
         ...league,
+        entry_fee_uzs: paymentCfg.entry_fee_uzs,
+        entry_fee_kgs: paymentCfg.entry_fee_kgs,
+        uzs_card_number: paymentCfg.uzs_card_number,
+        uzs_card_owner: paymentCfg.uzs_card_owner,
+        kgs_card_number: paymentCfg.kgs_card_number,
+        kgs_card_owner: paymentCfg.kgs_card_owner,
         registration_open: league.registration_open !== 0,
         roundLocks
       },
@@ -172,7 +190,9 @@ router.get('/overview', (req, res) => {
       standings,
       matches,
       roundsInfo,
-      disputes
+      disputes,
+      payments,
+      pendingPaymentsCount
     });
   } catch (err) {
     console.error('Admin overview xatoligi:', err);
@@ -916,7 +936,7 @@ router.delete('/waitlist/:id', (req, res) => {
   }
 });
 
-// 6j. Update league settings (name, season, participant_limit, registration_open, rules)
+// 6j. Update league settings (name, season, participant_limit, registration_open, rules, payment fees/cards)
 router.put('/league/settings', (req, res) => {
   try {
     let league = null;
@@ -933,7 +953,20 @@ router.put('/league/settings', (req, res) => {
       return res.status(404).json({ success: false, message: 'Liga topilmadi.' });
     }
 
-    const { name, season, participant_limit, registration_open, rules, status } = req.body || {};
+    const {
+      name,
+      season,
+      participant_limit,
+      registration_open,
+      rules,
+      status,
+      entry_fee_uzs,
+      entry_fee_kgs,
+      uzs_card_number,
+      uzs_card_owner,
+      kgs_card_number,
+      kgs_card_owner
+    } = req.body || {};
 
     const nextName = name !== undefined ? String(name).trim() : league.name;
     const nextSeason = season !== undefined ? String(season).trim() : league.season;
@@ -949,6 +982,31 @@ router.put('/league/settings', (req, res) => {
       }
       nextLimit = parsedLimit;
     }
+
+    const currentPayCfg = getPaymentConfig(league);
+
+    let nextFeeUzs = league.entry_fee_uzs || currentPayCfg.entry_fee_uzs;
+    if (entry_fee_uzs !== undefined && entry_fee_uzs !== null && entry_fee_uzs !== '') {
+      const parsed = parseInt(entry_fee_uzs, 10);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10000000) {
+        return res.status(400).json({ success: false, message: "UZS kirish to'lovi 0 dan 10 000 000 so'mgacha bo'lishi kerak." });
+      }
+      nextFeeUzs = parsed;
+    }
+
+    let nextFeeKgs = league.entry_fee_kgs || currentPayCfg.entry_fee_kgs;
+    if (entry_fee_kgs !== undefined && entry_fee_kgs !== null && entry_fee_kgs !== '') {
+      const parsed = parseInt(entry_fee_kgs, 10);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1000000) {
+        return res.status(400).json({ success: false, message: "KGS kirish to'lovi 0 dan 1 000 000 somgacha bo'lishi kerak." });
+      }
+      nextFeeKgs = parsed;
+    }
+
+    const nextUzsCard = uzs_card_number !== undefined ? String(uzs_card_number).trim().slice(0, 64) : (league.uzs_card_number || '');
+    const nextUzsOwner = uzs_card_owner !== undefined ? String(uzs_card_owner).trim().slice(0, 80) : (league.uzs_card_owner || '');
+    const nextKgsCard = kgs_card_number !== undefined ? String(kgs_card_number).trim().slice(0, 64) : (league.kgs_card_number || '');
+    const nextKgsOwner = kgs_card_owner !== undefined ? String(kgs_card_owner).trim().slice(0, 80) : (league.kgs_card_owner || '');
 
     const nextRegOpen = registration_open !== undefined
       ? (registration_open ? 1 : 0)
@@ -966,17 +1024,34 @@ router.put('/league/settings', (req, res) => {
           registration_open = ?,
           rules = ?,
           status = ?,
+          entry_fee_uzs = ?,
+          entry_fee_kgs = ?,
+          uzs_card_number = ?,
+          uzs_card_owner = ?,
+          kgs_card_number = ?,
+          kgs_card_owner = ?,
           updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
-    `).run(nextName, nextSeason, nextLimit, nextRegOpen, nextRules, nextStatus, league.id);
+    `).run(
+      nextName, nextSeason, nextLimit, nextRegOpen, nextRules, nextStatus,
+      nextFeeUzs, nextFeeKgs, nextUzsCard, nextUzsOwner, nextKgsCard, nextKgsOwner,
+      league.id
+    );
 
     const updated = db.prepare('SELECT * FROM leagues WHERE id = ?').get(league.id);
+    const updatedPayCfg = getPaymentConfig(updated);
     broadcast({ type: 'league_updated', leagueId: league.id });
 
     res.json({
       success: true,
       league: {
         ...updated,
+        entry_fee_uzs: updatedPayCfg.entry_fee_uzs,
+        entry_fee_kgs: updatedPayCfg.entry_fee_kgs,
+        uzs_card_number: updatedPayCfg.uzs_card_number,
+        uzs_card_owner: updatedPayCfg.uzs_card_owner,
+        kgs_card_number: updatedPayCfg.kgs_card_number,
+        kgs_card_owner: updatedPayCfg.kgs_card_owner,
         registration_open: updated.registration_open !== 0,
         roundLocks: parseRoundLocks(updated)
       },
@@ -985,6 +1060,60 @@ router.put('/league/settings', (req, res) => {
   } catch (err) {
     console.error('Liga sozlamalarini saqlashda xatolik:', err);
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6k. List pending and recent payment requests (Admin-only)
+router.get('/payments', (req, res) => {
+  try {
+    let league = db.prepare("SELECT id FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
+    if (!league) {
+      league = db.prepare("SELECT id FROM leagues ORDER BY id DESC LIMIT 1").get();
+    }
+    if (!league) {
+      return res.json({ success: true, payments: [], pendingCount: 0 });
+    }
+
+    const payments = db.prepare(`
+      SELECT * FROM payment_requests
+      WHERE league_id = ?
+      ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'rejected' THEN 1 ELSE 2 END, id DESC
+      LIMIT 100
+    `).all(league.id);
+
+    const pendingCount = payments.filter(p => p.status === 'pending').length;
+
+    res.json({
+      success: true,
+      leagueId: league.id,
+      payments,
+      pendingCount
+    });
+  } catch (err) {
+    console.error("To'lov so'rovlarini olishda xatolik:", err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6l. Approve a pending payment request (adds player to participants/waitlist, broadcasts & notifies via bot)
+router.post('/payments/:id/approve', async (req, res) => {
+  try {
+    const result = await approvePaymentRequest(req.params.id);
+    return res.status(result.statusCode || (result.success ? 200 : 400)).json(result);
+  } catch (err) {
+    console.error("To'lovni tasdiqlashda xatolik:", err);
+    res.status(500).json({ success: false, message: "Server xatoligi: " + err.message });
+  }
+});
+
+// 6m. Reject a pending payment request with reason (notifies player via bot)
+router.post('/payments/:id/reject', async (req, res) => {
+  try {
+    const result = await rejectPaymentRequest(req.params.id, req.body?.reason || '');
+    return res.status(result.statusCode || (result.success ? 200 : 400)).json(result);
+  } catch (err) {
+    console.error("To'lovni rad etishda xatolik:", err);
+    res.status(500).json({ success: false, message: "Server xatoligi: " + err.message });
   }
 });
 
@@ -1121,12 +1250,21 @@ router.post('/start-new-season', (req, res) => {
     const limit = parseInt(req.body.participant_limit, 10) || prevLeague?.participant_limit || 12;
     const rules = req.body.rules || prevLeague?.rules || '';
 
-    // Create new league
+    // Create new league (preserving payment fees & card settings from previous season)
+    const prevPayCfg = getPaymentConfig(prevLeague);
     const stmt = db.prepare(`
-      INSERT INTO leagues (name, season, participant_limit, unique_clubs, rules, status, current_round, total_rounds)
-      VALUES (?, ?, ?, ?, ?, 'active', 1, 1)
+      INSERT INTO leagues (
+        name, season, participant_limit, unique_clubs, rules, status, current_round, total_rounds,
+        entry_fee_uzs, entry_fee_kgs, uzs_card_number, uzs_card_owner, kgs_card_number, kgs_card_owner
+      )
+      VALUES (?, ?, ?, ?, ?, 'active', 1, 1, ?, ?, ?, ?, ?, ?)
     `);
-    const info = stmt.run(leagueName, nextSeason, limit, prevLeague?.unique_clubs || 0, rules);
+    const info = stmt.run(
+      leagueName, nextSeason, limit, prevLeague?.unique_clubs || 0, rules,
+      prevPayCfg.entry_fee_uzs, prevPayCfg.entry_fee_kgs,
+      prevPayCfg.uzs_card_number, prevPayCfg.uzs_card_owner,
+      prevPayCfg.kgs_card_number, prevPayCfg.kgs_card_owner
+    );
     const newLeagueId = info.lastInsertRowid;
 
     // Carry over all active participants from previous league (they NEVER have to re-register!)
@@ -1353,6 +1491,7 @@ router.get('/export-backup', (req, res) => {
       matches: db.prepare('SELECT * FROM matches ORDER BY id ASC').all(),
       predictions: db.prepare('SELECT * FROM predictions ORDER BY id ASC').all(),
       motw_votes: db.prepare('SELECT * FROM motw_votes ORDER BY id ASC').all(),
+      payment_requests: db.prepare('SELECT * FROM payment_requests ORDER BY id ASC').all(),
       season_archives: db.prepare('SELECT * FROM season_archives ORDER BY id ASC').all(),
       system_settings: db.prepare('SELECT * FROM system_settings').all()
     };
@@ -1374,14 +1513,25 @@ router.post('/import-backup', express.json({ limit: '10mb' }), (req, res) => {
     const restoreTx = db.transaction((snap) => {
       db.prepare('DELETE FROM predictions').run();
       db.prepare('DELETE FROM motw_votes').run();
+      db.prepare('DELETE FROM payment_requests').run();
       db.prepare('DELETE FROM matches').run();
       db.prepare('DELETE FROM participants').run();
       db.prepare('DELETE FROM season_archives').run();
       db.prepare('DELETE FROM leagues').run();
 
       const insLeague = db.prepare(`
-        INSERT INTO leagues (id, name, season, participant_limit, unique_clubs, rules, status, current_round, total_rounds, registration_open, round_locks_json, created_at, updated_at)
-        VALUES (@id, @name, @season, @participant_limit, @unique_clubs, @rules, @status, @current_round, @total_rounds, @registration_open, @round_locks_json, @created_at, @updated_at)
+        INSERT INTO leagues (
+          id, name, season, participant_limit, unique_clubs, rules, status, current_round, total_rounds,
+          registration_open, round_locks_json,
+          entry_fee_uzs, entry_fee_kgs, uzs_card_number, uzs_card_owner, kgs_card_number, kgs_card_owner,
+          created_at, updated_at
+        )
+        VALUES (
+          @id, @name, @season, @participant_limit, @unique_clubs, @rules, @status, @current_round, @total_rounds,
+          @registration_open, @round_locks_json,
+          @entry_fee_uzs, @entry_fee_kgs, @uzs_card_number, @uzs_card_owner, @kgs_card_number, @kgs_card_owner,
+          @created_at, @updated_at
+        )
       `);
       for (const l of snap.leagues) {
         insLeague.run({
@@ -1396,6 +1546,12 @@ router.post('/import-backup', express.json({ limit: '10mb' }), (req, res) => {
           total_rounds: l.total_rounds ?? 1,
           registration_open: l.registration_open !== undefined ? (l.registration_open ? 1 : 0) : 1,
           round_locks_json: l.round_locks_json ? (typeof l.round_locks_json === 'string' ? l.round_locks_json : JSON.stringify(l.round_locks_json)) : '{}',
+          entry_fee_uzs: l.entry_fee_uzs ?? config.entryFeeUzs,
+          entry_fee_kgs: l.entry_fee_kgs ?? config.entryFeeKgs,
+          uzs_card_number: l.uzs_card_number ?? config.uzsCardNumber,
+          uzs_card_owner: l.uzs_card_owner ?? config.uzsCardOwner,
+          kgs_card_number: l.kgs_card_number ?? config.kgsCardNumber,
+          kgs_card_owner: l.kgs_card_owner ?? config.kgsCardOwner,
           created_at: l.created_at ?? new Date().toISOString(),
           updated_at: l.updated_at ?? new Date().toISOString()
         });
@@ -1450,6 +1606,32 @@ router.post('/import-backup', express.json({ limit: '10mb' }), (req, res) => {
         });
       }
 
+      if (Array.isArray(snap.payment_requests)) {
+        const insPay = db.prepare(`
+          INSERT INTO payment_requests (
+            id, league_id, telegram_id, username, nickname, currency, amount, receipt_url, status, reject_reason, created_at, reviewed_at
+          ) VALUES (
+            @id, @league_id, @telegram_id, @username, @nickname, @currency, @amount, @receipt_url, @status, @reject_reason, @created_at, @reviewed_at
+          )
+        `);
+        for (const pr of snap.payment_requests) {
+          insPay.run({
+            id: pr.id,
+            league_id: pr.league_id,
+            telegram_id: String(pr.telegram_id),
+            username: pr.username ?? null,
+            nickname: pr.nickname,
+            currency: pr.currency,
+            amount: pr.amount,
+            receipt_url: pr.receipt_url,
+            status: pr.status ?? 'pending',
+            reject_reason: pr.reject_reason ?? null,
+            created_at: pr.created_at ?? new Date().toISOString(),
+            reviewed_at: pr.reviewed_at ?? null
+          });
+        }
+      }
+
       if (Array.isArray(snap.season_archives)) {
         const insArch = db.prepare(`
           INSERT INTO season_archives (id, league_id, league_name, season, total_rounds, winner_name, winner_club, standings_json, matches_json, awards_json, completed_at)
@@ -1501,7 +1683,7 @@ router.post('/import-backup', express.json({ limit: '10mb' }), (req, res) => {
 router.post('/restore-upload', express.json({ limit: '15mb' }), (req, res) => {
   try {
     const { filename, dataBase64 } = req.body || {};
-    if (!filename || typeof filename !== 'string' || !/^match_\d+_\d+\.(jpg|jpeg|png|webp)$/i.test(filename)) {
+    if (!filename || typeof filename !== 'string' || !/^(match|receipt)_[a-zA-Z0-9_-]+_\d+\.(jpg|jpeg|png|webp)$/i.test(filename)) {
       return res.status(400).json({ success: false, message: 'Noto‘g‘ri fayl nomi.' });
     }
     if (!dataBase64 || typeof dataBase64 !== 'string') {

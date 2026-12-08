@@ -92,8 +92,23 @@ router.get('/me', requireAuth, (req, res) => {
       }
     }
 
+    const latestPayment = db.prepare(`
+      SELECT id, league_id, nickname, currency, amount, receipt_url, status, reject_reason, created_at, reviewed_at
+      FROM payment_requests
+      WHERE league_id = ? AND telegram_id = ?
+      ORDER BY id DESC
+      LIMIT 1
+    `).get(league.id, telegramId);
+
     if (!participant) {
-      return res.json({ success: true, participant: null, stats: null, isAdmin: req.isAdmin });
+      return res.json({
+        success: true,
+        participant: null,
+        stats: null,
+        isAdmin: req.isAdmin,
+        paymentStatus: latestPayment ? latestPayment.status : 'none',
+        payment: latestPayment || null
+      });
     }
 
     // 1. O‘ynagan sezonlari soni (arxivlar + joriy ligalar)
@@ -164,6 +179,8 @@ router.get('/me', requireAuth, (req, res) => {
       success: true,
       participant,
       isAdmin: req.isAdmin,
+      paymentStatus: 'approved',
+      payment: latestPayment || null,
       stats: {
         total_seasons: totalSeasons,
         best_season: bestSeason,
@@ -203,6 +220,23 @@ router.post('/register', requireAuth, (req, res) => {
 
     if (!telegramId || req.isAdminSession) {
       return res.status(401).json({ success: false, message: 'Telegram foydalanuvchi ma\'lumotlari tasdiqlanmadi.' });
+    }
+
+    // Paid Tournament Entry Gate: block unpaid direct registration
+    if (!req.isAdmin) {
+      const approvedPayment = db.prepare(`
+        SELECT id FROM payment_requests
+        WHERE league_id = ? AND telegram_id = ? AND status = 'approved'
+        LIMIT 1
+      `).get(league.id, telegramId);
+
+      if (!approvedPayment) {
+        return res.status(403).json({
+          success: false,
+          code: 'PAYMENT_REQUIRED',
+          message: "Turnirga qo‘shilish uchun avval kirish to‘lovini amalga oshirib, chekni yuborishingiz va admin tasdig‘ini olishingiz shart."
+        });
+      }
     }
 
     if (!rules_accepted) {

@@ -2465,6 +2465,827 @@ select.form-control option {
 }
 
 /* --------------------------------------------------------------------------
+   3-Step Payment Gate (Paid Tournament Entry) & Admin Payments Tab
+   -------------------------------------------------------------------------- */
+.app-container.payment-gate-mode {
+  background: #050508;
+}
+
+.app-container.payment-gate-mode .main-content {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 14px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 28px);
+}
+
+.payment-gate-shell {
+  padding-top: 4px;
+}
+
+.header-pending-btn {
+  padding: 6px 12px;
+  min-height: 32px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--warning);
+  background: rgba(255, 183, 3, 0.14);
+  border-color: rgba(255, 183, 3, 0.36);
+}
+
+.pg-brand-head {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 14px;
+}
+
+.pg-brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: #14141a;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #e4e4ee;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: 100%;
+}
+
+.pg-brand-pill svg.i {
+  width: 14px;
+  height: 14px;
+  color: var(--cyan);
+  flex-shrink: 0;
+}
+
+.pg-brand-pill span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Persistent 3-Step Indicator: [ 1. Rol ] — [ 2. Karta ] — [ 3. Chek ] */
+.pg-stepper-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: #14141a;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  padding: 8px 10px;
+  margin-bottom: 18px;
+}
+
+.pg-step-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #8b8b96;
+  font-family: var(--font-family);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: default;
+  transition: background 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.pg-step-pill.active {
+  background: rgba(25, 201, 255, 0.16);
+  border-color: rgba(25, 201, 255, 0.45);
+  color: var(--cyan);
+  font-weight: 700;
+  box-shadow: 0 0 14px rgba(25, 201, 255, 0.22);
+}
+
+.pg-step-pill.done {
+  background: rgba(45, 224, 138, 0.14);
+  border-color: rgba(45, 224, 138, 0.42);
+  color: var(--win);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pg-step-check {
+  font-weight: 800;
+  font-size: 11px;
+}
+
+.pg-step-line {
+  flex: 1;
+  height: 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  min-width: 10px;
+}
+
+.pg-step-line.done {
+  background: var(--win);
+}
+
+.pg-heading-block {
+  margin-bottom: 16px;
+}
+
+.pg-heading-block h1 {
+  font-size: 22px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.3px;
+  line-height: 1.25;
+}
+
+.pg-heading-block p {
+  font-size: 13.5px;
+  color: var(--text-secondary);
+  margin-top: 5px;
+  line-height: 1.48;
+}
+
+.pg-alert-danger {
+  background: rgba(255, 77, 109, 0.11);
+  border: 1px solid rgba(255, 77, 109, 0.42);
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.pg-alert-danger strong {
+  display: block;
+  font-size: 13px;
+  color: #ff7a92;
+  margin-bottom: 3px;
+}
+
+.pg-alert-danger p {
+  font-size: 12.5px;
+  color: #ffd0d9;
+  line-height: 1.45;
+  margin: 0;
+}
+
+/* Step 1: Role Cards */
+.pg-role-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pg-role-card {
+  width: 100%;
+  text-align: left;
+  background: #14141a;
+  border: 1.5px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  padding: 16px;
+  cursor: pointer;
+  font-family: var(--font-family);
+  color: #ffffff;
+  transition: transform 150ms ease, border-color 150ms ease, background 150ms ease, box-shadow 150ms ease;
+}
+
+.pg-role-card:active {
+  transform: scale(0.985);
+}
+
+.pg-role-card.pg-role-play {
+  background: linear-gradient(155deg, rgba(21, 105, 255, 0.15) 0%, #14141a 60%);
+  border-color: rgba(25, 201, 255, 0.42);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.pg-role-card.pg-role-play:hover {
+  border-color: var(--cyan);
+}
+
+.pg-role-card.pg-role-watch:hover {
+  border-color: rgba(45, 224, 138, 0.5);
+  background: #181820;
+}
+
+.pg-role-card.is-disabled {
+  opacity: 0.65;
+}
+
+.pg-role-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pg-role-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pg-role-icon svg.i {
+  width: 22px;
+  height: 22px;
+}
+
+.pg-icon-cyan {
+  background: rgba(25, 201, 255, 0.16);
+  color: var(--cyan);
+}
+
+.pg-icon-win {
+  background: rgba(45, 224, 138, 0.15);
+  color: var(--win);
+}
+
+.pg-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.pg-badge-cyan {
+  background: rgba(25, 201, 255, 0.16);
+  color: var(--cyan);
+  border: 1px solid rgba(25, 201, 255, 0.34);
+}
+
+.pg-badge-win {
+  background: rgba(45, 224, 138, 0.16);
+  color: var(--win);
+  border: 1px solid rgba(45, 224, 138, 0.36);
+}
+
+.pg-badge-warn {
+  background: rgba(255, 183, 3, 0.16);
+  color: var(--warning);
+  border: 1px solid rgba(255, 183, 3, 0.36);
+}
+
+.pg-role-content h3 {
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffffff;
+  margin-bottom: 5px;
+}
+
+.pg-role-content p {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.48;
+}
+
+.pg-role-cta {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--cyan);
+}
+
+.pg-role-cta.pg-cta-muted {
+  color: var(--win);
+}
+
+.pg-role-cta svg.i {
+  width: 16px;
+  height: 16px;
+}
+
+/* Step 2: Currency Selector & Bank Card Box */
+.pg-currency-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 14px;
+}
+
+.pg-currency-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: #14141a;
+  border: 1.5px solid rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-family: var(--font-family);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.pg-currency-btn.selected {
+  border-color: var(--cyan);
+  background: rgba(25, 201, 255, 0.1);
+  box-shadow: 0 0 18px rgba(25, 201, 255, 0.15);
+}
+
+.pg-currency-main {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.pg-currency-flag {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #e4e4ee;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pg-currency-btn.selected .pg-currency-flag {
+  background: rgba(25, 201, 255, 0.18);
+  border-color: rgba(25, 201, 255, 0.45);
+  color: var(--cyan);
+}
+
+.pg-currency-main strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.pg-currency-main small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.pg-radio-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  flex-shrink: 0;
+  position: relative;
+}
+
+.pg-radio-dot.on {
+  border-color: var(--cyan);
+}
+
+.pg-radio-dot.on::after {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--cyan);
+}
+
+.pg-card-box {
+  background: linear-gradient(145deg, #1b1d28 0%, #14141a 100%);
+  border: 1px solid rgba(25, 201, 255, 0.32);
+  border-radius: 16px;
+  padding: 16px;
+  margin-bottom: 12px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
+}
+
+.pg-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.pg-card-method {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.7px;
+  color: var(--cyan);
+}
+
+.pg-card-amount-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(45, 224, 138, 0.14);
+  color: var(--win);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pg-card-number-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #0b0b10;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 12px;
+  padding: 10px 10px 10px 12px;
+  margin-bottom: 14px;
+}
+
+.pg-card-number-val {
+  font-size: clamp(13px, 3.7vw, 15.5px);
+  font-weight: 700;
+  letter-spacing: 0.35px;
+  font-variant-numeric: tabular-nums;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.pg-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: linear-gradient(90deg, #1569ff, #19c9ff);
+  border: none;
+  color: #ffffff;
+  font-family: var(--font-family);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  min-height: 34px;
+}
+
+.pg-copy-btn svg.i {
+  width: 14px;
+  height: 14px;
+}
+
+.pg-card-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.pg-card-meta-item small {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  letter-spacing: 0.6px;
+  margin-bottom: 3px;
+}
+
+.pg-card-meta-item strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.pg-amount-highlight {
+  color: var(--win) !important;
+}
+
+.pg-tip-note {
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 10px;
+  padding: 10px 12px;
+  line-height: 1.45;
+  margin-bottom: 16px;
+}
+
+/* Step 3: Nickname + Receipt Upload */
+.pg-summary-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(25, 201, 255, 0.08);
+  border: 1px solid rgba(25, 201, 255, 0.28);
+  border-radius: 11px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  font-size: 12.5px;
+  color: #e4f6ff;
+}
+
+.pg-inline-link {
+  background: none;
+  border: none;
+  color: var(--cyan);
+  font-family: var(--font-family);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.pg-form-card {
+  background: #14141a;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.pg-upload-zone {
+  border: 1.5px dashed rgba(255, 255, 255, 0.22);
+  border-radius: 12px;
+  padding: 20px 14px;
+  text-align: center;
+  background: #0d0d12;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+
+.pg-upload-zone:hover,
+.pg-upload-zone.has-file {
+  border-color: var(--cyan);
+  background: rgba(25, 201, 255, 0.05);
+}
+
+.pg-upload-icon {
+  width: 30px;
+  height: 30px;
+  color: var(--cyan);
+  margin-bottom: 6px;
+}
+
+.pg-upload-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.pg-upload-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+
+.pg-receipt-preview {
+  max-height: 220px;
+  width: 100%;
+  object-fit: contain;
+  border-radius: 10px;
+  background: #000000;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.pg-change-hint {
+  font-size: 11.5px;
+  color: var(--cyan);
+  font-weight: 600;
+  margin-top: 8px;
+}
+
+.pg-bottom-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.pg-btn-back {
+  flex: 0 0 auto;
+  padding: 10px 14px;
+  min-height: 46px;
+}
+
+.pg-btn-next {
+  flex: 1;
+  min-height: 46px;
+  font-weight: 700;
+}
+
+.pg-text-link {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 6px 10px;
+}
+
+/* Pending Review Screen */
+.pg-pending-card {
+  background: #14141a;
+  border: 1px solid rgba(255, 183, 3, 0.34);
+  border-radius: 18px;
+  padding: 22px 16px;
+  text-align: center;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+
+.pg-pending-icon {
+  width: 58px;
+  height: 58px;
+  margin: 0 auto 12px;
+  border-radius: 16px;
+  background: rgba(255, 183, 3, 0.14);
+  color: var(--warning);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pg-pending-icon svg.i {
+  width: 30px;
+  height: 30px;
+}
+
+.pg-pending-card h2 {
+  font-size: 20px;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 10px 0 6px;
+}
+
+.pg-pending-desc {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin-bottom: 16px;
+}
+
+.pg-pending-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  text-align: left;
+  background: #1c1c24;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.pg-pending-summary small {
+  display: block;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+}
+
+.pg-pending-summary strong {
+  font-size: 14px;
+  color: #ffffff;
+}
+
+.pg-pending-receipt-wrap {
+  background: #000000;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-bottom: 16px;
+}
+
+.pg-pending-receipt-img {
+  width: 100%;
+  max-height: 200px;
+  object-fit: contain;
+  display: block;
+  cursor: pointer;
+}
+
+.pg-pending-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+/* Admin Panel 5-Tab Nav + Payment Approval Cards */
+.admin-bottom-nav.admin-bottom-nav-5 {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  padding: 8px 6px calc(env(safe-area-inset-bottom, 0px) + 10px);
+}
+
+.admin-bottom-nav.admin-bottom-nav-5 .admin-nav-btn {
+  font-size: 10px;
+  padding: 6px 2px;
+}
+
+.admin-payment-card {
+  background: #1c1c24;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 13px;
+  padding: 12px;
+}
+
+.admin-payment-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.admin-payment-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.admin-payment-amount {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--win);
+}
+
+.admin-payment-amount span {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.admin-receipt-thumb-btn {
+  width: 66px;
+  height: 66px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(25, 201, 255, 0.35);
+  background: #000000;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.admin-receipt-thumb-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.admin-payment-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.admin-pay-approve-btn,
+.admin-pay-reject-btn {
+  min-height: 38px;
+  border-radius: 9px;
+  font-family: var(--font-family);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 150ms ease, background 150ms ease;
+}
+
+.admin-pay-approve-btn {
+  background: rgba(45, 224, 138, 0.18);
+  border: 1px solid rgba(45, 224, 138, 0.5);
+  color: var(--win);
+}
+
+.admin-pay-approve-btn:hover:not(:disabled) {
+  background: rgba(45, 224, 138, 0.28);
+}
+
+.admin-pay-reject-btn {
+  background: rgba(255, 77, 109, 0.14);
+  border: 1px solid rgba(255, 77, 109, 0.45);
+  color: #ff7a92;
+}
+
+.admin-pay-reject-btn:hover:not(:disabled) {
+  background: rgba(255, 77, 109, 0.24);
+}
+
+.admin-settings-divider {
+  margin: 16px 0 10px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {

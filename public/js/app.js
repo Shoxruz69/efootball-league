@@ -7,6 +7,9 @@ const App = {
   currentView: 'standings',
   currentUser: null,
   isAdmin: false,
+  spectatorMode: false,
+  paymentStatus: 'none',
+  paymentRecord: null,
   initialized: false,
   ws: null,
   wsRetryDelay: 3000,
@@ -37,13 +40,14 @@ const App = {
       return;
     }
 
-    // 0. Restore cached user session immediately (no flickering)
+    // 0. Restore cached user session & spectator mode
     try {
       const savedUser = localStorage.getItem('efootball_current_user');
       if (savedUser) {
         this.currentUser = JSON.parse(savedUser);
       }
       this.isAdmin = localStorage.getItem('efootball_is_admin') === '1';
+      this.spectatorMode = sessionStorage.getItem('efootball_spectator') === '1';
     } catch (e) {}
     this.renderHeaderUser();
 
@@ -61,25 +65,52 @@ const App = {
     const targetMatchId = urlParams.get('match_id');
     const savedView = sessionStorage.getItem('efootball_active_view');
 
-    // 1. Render initial view immediately (Persists active view across refreshes)
     const initialView = (targetView && ['standings', 'matches', 'profile', 'admin'].includes(targetView))
       ? targetView
       : (savedView && ['standings', 'matches', 'profile', 'admin'].includes(savedView))
         ? savedView
         : 'standings';
-    this.navigateTo(initialView);
 
-    // 2. Bind visibility control and connect WebSocket in background
+    // Bind visibility control and connect WebSocket in background
     this.bindVisibilityHandler();
     try {
       this.connectWebSocket();
     } catch (e) {}
 
-    try {
-      await this.checkUserRegistration();
-    } catch (e) {}
+    // 1. Decide whether to open app immediately or resolve payment gate first
+    const canBypassGateImmediately = Boolean(
+      targetView === 'admin' ||
+      this.currentUser ||
+      this.isAdmin ||
+      this.spectatorMode
+    );
 
-    // 3. If specific match requested via deep-link
+    if (canBypassGateImmediately) {
+      this.navigateTo(initialView);
+      try {
+        await this.checkUserRegistration();
+      } catch (e) {}
+
+      // If cached user is no longer registered (e.g. removed or switched account) and not admin/spectator -> show Payment Gate
+      if (targetView !== 'admin' && !this.currentUser && !this.isAdmin && !this.spectatorMode) {
+        this.openPaymentGate(1, false);
+        return;
+      }
+    } else {
+      // Unregistered / first-visit user: verify with backend before deciding gate vs standings
+      try {
+        await this.checkUserRegistration();
+      } catch (e) {}
+
+      if (this.currentUser || this.isAdmin || this.spectatorMode) {
+        this.navigateTo(initialView);
+      } else {
+        this.openPaymentGate(1, false);
+        return;
+      }
+    }
+
+    // 2. If specific match requested via deep-link
     if (targetMatchId) {
       setTimeout(() => {
         if (window.MatchesView) {
@@ -118,36 +149,68 @@ const App = {
     `;
   },
 
-  setAdminChrome(isAdminView) {
+  updateChrome(viewName) {
     const appContainer = document.getElementById('appContainer');
     const bottomNav = document.getElementById('bottomNav');
     const topHeader = document.querySelector('.top-header');
 
-    if (isAdminView) {
-      if (appContainer) appContainer.classList.add('admin-mode');
+    if (viewName !== 'admin' && window.AdminView && typeof AdminView.unmount === 'function') {
+      AdminView.unmount();
+    }
+    if (viewName !== 'paymentGate' && window.PaymentGateView && typeof PaymentGateView.unmount === 'function') {
+      PaymentGateView.unmount();
+    }
+
+    if (viewName === 'admin') {
+      if (appContainer) {
+        appContainer.classList.add('admin-mode');
+        appContainer.classList.remove('payment-gate-mode');
+      }
+      if (bottomNav) bottomNav.style.display = 'none';
+      if (topHeader) topHeader.style.display = 'none';
+    } else if (viewName === 'paymentGate') {
+      if (appContainer) {
+        appContainer.classList.add('payment-gate-mode');
+        appContainer.classList.remove('admin-mode');
+      }
       if (bottomNav) bottomNav.style.display = 'none';
       if (topHeader) topHeader.style.display = 'none';
     } else {
-      if (window.AdminView && typeof AdminView.unmount === 'function') {
-        AdminView.unmount();
+      if (appContainer) {
+        appContainer.classList.remove('admin-mode');
+        appContainer.classList.remove('payment-gate-mode');
       }
-      if (appContainer) appContainer.classList.remove('admin-mode');
       if (bottomNav) bottomNav.style.display = '';
       if (topHeader) topHeader.style.display = '';
     }
   },
 
-  navigateTo(viewName) {
-    if (!['standings', 'matches', 'profile', 'admin'].includes(viewName)) {
+  enterSpectatorMode() {
+    this.spectatorMode = true;
+    try {
+      sessionStorage.setItem('efootball_spectator', '1');
+    } catch (e) {}
+    this.renderHeaderUser();
+    this.navigateTo('standings');
+  },
+
+  openPaymentGate(initialStep = 1, forceStep = false) {
+    this.navigateTo('paymentGate', { initialStep, forceStep });
+  },
+
+  navigateTo(viewName, options = {}) {
+    if (!['standings', 'matches', 'profile', 'admin', 'paymentGate'].includes(viewName)) {
       viewName = 'standings';
     }
     this.currentView = viewName;
-    try {
-      sessionStorage.setItem('efootball_active_view', viewName);
-    } catch (e) {}
+    if (viewName !== 'paymentGate') {
+      try {
+        sessionStorage.setItem('efootball_active_view', viewName);
+      } catch (e) {}
+    }
 
-    // Toggle main 3-tab bottom nav vs dedicated Admin Panel chrome
-    this.setAdminChrome(viewName === 'admin');
+    // Toggle standard 3-tab chrome vs Admin Panel vs Payment Stepper Gate
+    this.updateChrome(viewName);
 
     // Update bottom nav active state (.on) for standard 3 tabs
     document.querySelectorAll('#bottomNav .pill').forEach(tab => {
@@ -170,6 +233,8 @@ const App = {
         ProfileView.render(content);
       } else if (viewName === 'admin' && window.AdminView) {
         AdminView.render(content);
+      } else if (viewName === 'paymentGate' && window.PaymentGateView) {
+        PaymentGateView.render(content, options);
       }
     } catch (err) {
       console.error(`[App.navigateTo] Error rendering ${viewName}:`, err);
@@ -196,10 +261,22 @@ const App = {
           <span>${this.escape(this.currentUser.player_name)}</span>
         </span>
       `;
+    } else if (this.isAdmin) {
+      headerUserTag.innerHTML = `
+        <button class="pill header-reg-btn" id="headerAdminPillBtn" onclick="App.navigateTo('admin')" type="button">
+          Admin Panel
+        </button>
+      `;
+    } else if (this.paymentStatus === 'pending') {
+      headerUserTag.innerHTML = `
+        <button class="pill header-pending-btn" id="headerPendingBtn" onclick="App.openPaymentGate(1, false)" type="button">
+          Tekshiruvda
+        </button>
+      `;
     } else {
       headerUserTag.innerHTML = `
-        <button class="pill header-reg-btn" onclick="App.showRegisterModal()" type="button">
-          Ro'yxatdan o'tish
+        <button class="pill header-reg-btn" id="headerJoinBtn" onclick="App.openPaymentGate(1, true)" type="button">
+          Turnirga qo'shilish
         </button>
       `;
     }
@@ -215,6 +292,8 @@ const App = {
     if (!hasAuthCreds) {
       this.currentUser = null;
       this.isAdmin = false;
+      this.paymentStatus = 'none';
+      this.paymentRecord = null;
       this.renderHeaderUser();
       return null;
     }
@@ -223,6 +302,12 @@ const App = {
       const res = await API.getMyProfile();
       this.currentUser = res.participant || null;
       this.isAdmin = Boolean(res.isAdmin);
+      this.paymentStatus = res.paymentStatus || (this.currentUser ? 'approved' : 'none');
+      this.paymentRecord = res.payment || null;
+      if (this.currentUser) {
+        this.spectatorMode = false;
+        try { sessionStorage.removeItem('efootball_spectator'); } catch (e) {}
+      }
       try {
         localStorage.setItem('efootball_current_user', JSON.stringify(this.currentUser));
         localStorage.setItem('efootball_is_admin', this.isAdmin ? '1' : '0');
@@ -238,6 +323,8 @@ const App = {
       if (e.status === 401) {
         this.currentUser = null;
         this.isAdmin = false;
+        this.paymentStatus = 'none';
+        this.paymentRecord = null;
         try {
           localStorage.removeItem('efootball_current_user');
           localStorage.setItem('efootball_is_admin', '0');
@@ -270,6 +357,21 @@ const App = {
         this.wsRetryDelay = 3000;
         if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
           this.connectWebSocket();
+        }
+        // Sync payment approval/rejection that may have happened while Mini App was backgrounded
+        if (!this.currentUser && (this.currentView === 'paymentGate' || this.paymentStatus === 'pending')) {
+          this.checkUserRegistration().then((user) => {
+            if (user) {
+              UI.toast("To'lovingiz tasdiqlandi! Turnirga xush kelibsiz!", 'success', 4800);
+              if (this.currentView === 'paymentGate') {
+                this.navigateTo('standings');
+              } else if (this.currentView === 'standings' && window.StandingsView) {
+                StandingsView.loadData();
+              }
+            } else if (this.currentView === 'paymentGate' && window.PaymentGateView) {
+              PaymentGateView.loadInfo({ forceStep: false });
+            }
+          }).catch(() => {});
         }
       }
     });
@@ -327,6 +429,37 @@ const App = {
 
   handleWebSocketMessage(msg) {
     const t = msg?.type;
+    if (t === 'payment_submitted') {
+      if (this.currentView === 'admin' && window.AdminView?.loadAdminData) {
+        AdminView.loadAdminData(true);
+      }
+      return;
+    }
+    if (t === 'payment_updated') {
+      const wasUnregistered = !this.currentUser;
+      if (wasUnregistered) {
+        this.checkUserRegistration().then((user) => {
+          if (user) {
+            UI.toast("To'lovingiz tasdiqlandi! Turnirga xush kelibsiz!", 'success', 4800);
+            if (this.currentView === 'paymentGate') {
+              this.navigateTo('standings');
+            } else if (this.currentView === 'standings') {
+              StandingsView.loadData();
+            } else if (this.currentView === 'profile') {
+              ProfileView.loadProfile();
+            }
+          } else if (this.currentView === 'paymentGate' && window.PaymentGateView) {
+            PaymentGateView.loadInfo({ forceStep: false });
+          } else if (this.currentView === 'profile') {
+            ProfileView.loadProfile();
+          }
+        }).catch(() => {});
+      }
+      if (this.currentView === 'admin' && window.AdminView?.loadAdminData) {
+        AdminView.loadAdminData(true);
+      }
+      return;
+    }
     if (t === 'standings_updated' || t === 'participants_updated' || t === 'league_updated' || t === 'season_completed' || t === 'new_season_started') {
       if (this.currentView === 'standings') StandingsView.loadData();
       if (this.currentView === 'profile') ProfileView.loadProfile();
@@ -350,9 +483,7 @@ const App = {
   },
 
   showRegisterModal() {
-    if (window.RegisterModal) {
-      RegisterModal.show();
-    }
+    this.openPaymentGate(1, true);
   },
 
   escape(str) {

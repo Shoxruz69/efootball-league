@@ -29,6 +29,12 @@ function initSchema() {
       total_rounds INTEGER NOT NULL DEFAULT 1,
       registration_open INTEGER NOT NULL DEFAULT 1,
       round_locks_json TEXT DEFAULT '{}',
+      entry_fee_uzs INTEGER NOT NULL DEFAULT 20000,
+      entry_fee_kgs INTEGER NOT NULL DEFAULT 150,
+      uzs_card_number TEXT DEFAULT '',
+      uzs_card_owner TEXT DEFAULT '',
+      kgs_card_number TEXT DEFAULT '',
+      kgs_card_owner TEXT DEFAULT '',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
@@ -117,6 +123,22 @@ function initSchema() {
       awards_json TEXT,
       completed_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS payment_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      league_id INTEGER NOT NULL,
+      telegram_id TEXT NOT NULL,
+      username TEXT,
+      nickname TEXT NOT NULL,
+      currency TEXT NOT NULL CHECK (currency IN ('UZS', 'KGS')),
+      amount INTEGER NOT NULL,
+      receipt_url TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending', -- 'pending', 'approved', 'rejected'
+      reject_reason TEXT DEFAULT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      reviewed_at DATETIME DEFAULT NULL,
+      FOREIGN KEY (league_id) REFERENCES leagues(id) ON DELETE CASCADE
+    );
   `);
 
   // Safe additive column migrations for existing databases
@@ -127,6 +149,24 @@ function initSchema() {
     }
     if (!leagueCols.includes('round_locks_json')) {
       db.exec("ALTER TABLE leagues ADD COLUMN round_locks_json TEXT DEFAULT '{}'");
+    }
+    if (!leagueCols.includes('entry_fee_uzs')) {
+      db.exec("ALTER TABLE leagues ADD COLUMN entry_fee_uzs INTEGER NOT NULL DEFAULT 20000");
+    }
+    if (!leagueCols.includes('entry_fee_kgs')) {
+      db.exec("ALTER TABLE leagues ADD COLUMN entry_fee_kgs INTEGER NOT NULL DEFAULT 150");
+    }
+    if (!leagueCols.includes('uzs_card_number')) {
+      db.exec("ALTER TABLE leagues ADD COLUMN uzs_card_number TEXT DEFAULT ''");
+    }
+    if (!leagueCols.includes('uzs_card_owner')) {
+      db.exec("ALTER TABLE leagues ADD COLUMN uzs_card_owner TEXT DEFAULT ''");
+    }
+    if (!leagueCols.includes('kgs_card_number')) {
+      db.exec("ALTER TABLE leagues ADD COLUMN kgs_card_number TEXT DEFAULT ''");
+    }
+    if (!leagueCols.includes('kgs_card_owner')) {
+      db.exec("ALTER TABLE leagues ADD COLUMN kgs_card_owner TEXT DEFAULT ''");
     }
   } catch (err) {
     console.warn('League migration warning:', err.message);

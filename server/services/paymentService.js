@@ -1,0 +1,244 @@
+const db = require('../db');
+const config = require('../config');
+const { broadcast } = require('./websocket');
+const { sendTelegramNotification, createAppButton, escapeHtml } = require('./botNotifier');
+
+function formatCurrencyAmount(amount, currency) {
+  const num = Number(amount) || 0;
+  const formattedNum = num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  return currency === 'KGS' ? `${formattedNum} KGS` : `${formattedNum} so'm`;
+}
+
+/**
+ * Resolve effective payment fees & card details (league DB overrides .env defaults).
+ */
+function getPaymentConfig(league) {
+  const entryFeeUzs = (league && Number(league.entry_fee_uzs) > 0) ? Number(league.entry_fee_uzs) : config.entryFeeUzs;
+  const entryFeeKgs = (league && Number(league.entry_fee_kgs) > 0) ? Number(league.entry_fee_kgs) : config.entryFeeKgs;
+  const uzsCardNumber = (league && league.uzs_card_number && league.uzs_card_number.trim()) || config.uzsCardNumber || '';
+  const uzsCardOwner = (league && league.uzs_card_owner && league.uzs_card_owner.trim()) || config.uzsCardOwner || '';
+  const kgsCardNumber = (league && league.kgs_card_number && league.kgs_card_number.trim()) || config.kgsCardNumber || '';
+  const kgsCardOwner = (league && league.kgs_card_owner && league.kgs_card_owner.trim()) || config.kgsCardOwner || '';
+
+  return {
+    entry_fee_uzs: entryFeeUzs,
+    entry_fee_kgs: entryFeeKgs,
+    uzs_card_number: uzsCardNumber,
+    uzs_card_owner: uzsCardOwner,
+    kgs_card_number: kgsCardNumber,
+    kgs_card_owner: kgsCardOwner,
+    fees: {
+      UZS: {
+        currency: 'UZS',
+        amount: entryFeeUzs,
+        formatted: formatCurrencyAmount(entryFeeUzs, 'UZS'),
+        card_number: uzsCardNumber,
+        card_owner: uzsCardOwner,
+        methods: 'Uzcard / Humo'
+      },
+      KGS: {
+        currency: 'KGS',
+        amount: entryFeeKgs,
+        formatted: formatCurrencyAmount(entryFeeKgs, 'KGS'),
+        card_number: kgsCardNumber,
+        card_owner: kgsCardOwner,
+        methods: 'Mbank / Elkart'
+      }
+    }
+  };
+}
+
+/**
+ * Approve a pending payment request atomically:
+ * - Marks payment_requests.status = 'approved'
+ * - Adds player to participants ('active' or 'waitlist' if league is full; revives 'removed' row if exists)
+ * - Broadcasts standings_updated, participants_updated, payment_updated
+ * - Sends Telegram bot confirmation message to player
+ */
+async function approvePaymentRequest(requestId) {
+  const id = parseInt(requestId, 10);
+  if (!Number.isFinite(id)) {
+    return { success: false, statusCode: 400, message: "Noto'g'ri to'lov so'rovi ID." };
+  }
+
+  const payment = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(id);
+  if (!payment) {
+    return { success: false, statusCode: 404, message: "To'lov so'rovi topilmadi." };
+  }
+  if (payment.status === 'approved') {
+    return { success: true, alreadyApproved: true, payment, message: "Ushbu to'lov allaqachon tasdiqlangan." };
+  }
+  if (payment.status !== 'pending') {
+    return { success: false, statusCode: 400, message: "Rad etilgan to'lovni tasdiqlab bo'lmaydi." };
+  }
+
+  const league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(payment.league_id);
+  if (!league) {
+    return { success: false, statusCode: 404, message: 'Tegishli liga topilmadi.' };
+  }
+
+  const telegramId = String(payment.telegram_id);
+  let participant = null;
+  let assignedStatus = 'active';
+  let waitlistOrder = 0;
+
+  try {
+    const approveTx = db.transaction(() => {
+      // Check if user already has a participant row in this league (active, waitlist, or previously removed)
+      const existingByTg = db.prepare('SELECT * FROM participants WHERE league_id = ? AND telegram_id = ? LIMIT 1').get(league.id, telegramId);
+
+      // Ensure nickname is unique among OTHER active/waitlist participants
+      let finalNickname = String(payment.nickname || '').trim();
+      const nickConflict = db.prepare(`
+        SELECT id FROM participants
+        WHERE league_id = ? AND status != 'removed' AND telegram_id != ? AND LOWER(TRIM(player_name)) = LOWER(?)
+      `).get(league.id, telegramId, finalNickname);
+      if (nickConflict) {
+        finalNickname = `${finalNickname}_${String(id).slice(-2)}`;
+      }
+
+      if (existingByTg && existingByTg.status !== 'removed') {
+        assignedStatus = existingByTg.status;
+        waitlistOrder = existingByTg.waitlist_order || 0;
+        participant = existingByTg;
+      } else {
+        const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'active'").get(league.id).count;
+        if (activeCount >= league.participant_limit) {
+          const waitCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'waitlist'").get(league.id).count;
+          assignedStatus = 'waitlist';
+          waitlistOrder = waitCount + 1;
+        } else {
+          assignedStatus = 'active';
+          waitlistOrder = 0;
+        }
+
+        if (existingByTg) {
+          // Revive previously removed row
+          db.prepare(`
+            UPDATE participants
+            SET player_name = ?, username = COALESCE(?, username), status = ?, waitlist_order = ?, registered_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(finalNickname, payment.username || null, assignedStatus, waitlistOrder, existingByTg.id);
+          participant = db.prepare('SELECT * FROM participants WHERE id = ?').get(existingByTg.id);
+        } else {
+          const info = db.prepare(`
+            INSERT INTO participants (
+              league_id, telegram_id, username, first_name, player_name,
+              club_name, club_badge_color, avatar_url, status, waitlist_order
+            ) VALUES (?, ?, ?, ?, ?, '', '#19c9ff', NULL, ?, ?)
+          `).run(league.id, telegramId, payment.username || null, finalNickname, finalNickname, assignedStatus, waitlistOrder);
+          participant = db.prepare('SELECT * FROM participants WHERE id = ?').get(info.lastInsertRowid);
+        }
+      }
+
+      db.prepare(`
+        UPDATE payment_requests
+        SET status = 'approved',
+            reject_reason = NULL,
+            reviewed_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(id);
+    });
+
+    approveTx();
+  } catch (err) {
+    console.error("To'lovni tasdiqlash tranzaksiya xatoligi:", err);
+    return { success: false, statusCode: 500, message: "To'lovni tasdiqlashda xatolik: " + err.message };
+  }
+
+  const updatedPayment = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(id);
+  const amountText = formatCurrencyAmount(payment.amount, payment.currency);
+
+  broadcast({ type: 'standings_updated', leagueId: league.id });
+  broadcast({ type: 'participants_updated', leagueId: league.id });
+  broadcast({ type: 'payment_updated', leagueId: league.id, paymentId: id, status: 'approved' });
+
+  // Notify player via Telegram Bot
+  if (/^\d+$/.test(telegramId)) {
+    const safeName = escapeHtml(participant.player_name);
+    const userMsg = assignedStatus === 'waitlist'
+      ? `✅ <b>To‘lovingiz tasdiqlandi!</b>\n\n` +
+        `Asosiy joylar to‘lganligi sababli siz kutish ro‘yxatiga <b>#${waitlistOrder}</b>-o‘ringa qo‘shildingiz.\n` +
+        `Nickname: <b>${safeName}</b>\nSumma: <b>${amountText}</b>`
+      : `🎉 <b>To‘lovingiz tasdiqlandi, turnirga qo‘shildingiz!</b>\n\n` +
+        `Nickname: <b>${safeName}</b>\n` +
+        `Summa: <b>${amountText}</b>\n\n` +
+        `Turnir jadvali va o‘yinlarni ko‘rish uchun quyidagi tugmani bosing:`;
+
+    await sendTelegramNotification(telegramId, userMsg, {
+      inline_keyboard: [[createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]]
+    }).catch(() => {});
+  }
+
+  return {
+    success: true,
+    statusCode: 200,
+    payment: updatedPayment,
+    participant,
+    assignedStatus,
+    message: assignedStatus === 'waitlist'
+      ? `${participant.player_name} to‘lovi tasdiqlandi va kutish ro‘yxatiga (#${waitlistOrder}) qo‘shildi.`
+      : `${participant.player_name} to‘lovi tasdiqlandi va turnirga qo‘shildi!`
+  };
+}
+
+/**
+ * Reject a pending payment request with reason and notify player via Telegram Bot.
+ */
+async function rejectPaymentRequest(requestId, reason = '') {
+  const id = parseInt(requestId, 10);
+  if (!Number.isFinite(id)) {
+    return { success: false, statusCode: 400, message: "Noto'g'ri to'lov so'rovi ID." };
+  }
+
+  const payment = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(id);
+  if (!payment) {
+    return { success: false, statusCode: 404, message: "To'lov so'rovi topilmadi." };
+  }
+  if (payment.status === 'rejected') {
+    return { success: true, alreadyRejected: true, payment, message: "Ushbu to'lov allaqachon rad etilgan." };
+  }
+  if (payment.status === 'approved') {
+    return { success: false, statusCode: 400, message: "Tasdiqlangan to'lovni rad etib bo'lmaydi." };
+  }
+
+  const cleanReason = String(reason || '').trim() || "To'lov cheki tasdiqlanmadi. Iltimos, aniq skrinshot yuboring.";
+
+  db.prepare(`
+    UPDATE payment_requests
+    SET status = 'rejected',
+        reject_reason = ?,
+        reviewed_at = CURRENT_TIMESTAMP
+    WHERE id = ?
+  `).run(cleanReason, id);
+
+  const updatedPayment = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(id);
+  const telegramId = String(payment.telegram_id);
+
+  broadcast({ type: 'payment_updated', leagueId: payment.league_id, paymentId: id, status: 'rejected' });
+
+  if (/^\d+$/.test(telegramId)) {
+    const userMsg = `❌ <b>To‘lovingiz rad etildi.</b>\n\n` +
+      `Nickname: <b>${escapeHtml(payment.nickname)}</b>\n` +
+      `Sabab: <b>${escapeHtml(cleanReason)}</b>\n\n` +
+      `Iltimos, chekni tekshirib ilova orqali qayta yuboring:`;
+
+    await sendTelegramNotification(telegramId, userMsg, {
+      inline_keyboard: [[createAppButton('🔄 Chekni qayta yuborish', config.miniAppUrl)]]
+    }).catch(() => {});
+  }
+
+  return {
+    success: true,
+    statusCode: 200,
+    payment: updatedPayment,
+    message: `${payment.nickname} to‘lov so‘rovi rad etildi.`
+  };
+}
+
+module.exports = {
+  formatCurrencyAmount,
+  getPaymentConfig,
+  approvePaymentRequest,
+  rejectPaymentRequest
+};

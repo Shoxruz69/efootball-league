@@ -1,7 +1,8 @@
 const { Telegraf, Markup } = require('telegraf');
 const config = require('./config');
 const db = require('./db');
-const { setBotInstance, createAppButton } = require('./services/botNotifier');
+const { setBotInstance, createAppButton, escapeHtml } = require('./services/botNotifier');
+const { approvePaymentRequest, rejectPaymentRequest, formatCurrencyAmount } = require('./services/paymentService');
 const { analyzeMatchScreenshot } = require('./services/ocrService');
 const path = require('path');
 const fs = require('fs');
@@ -440,6 +441,91 @@ function initBot() {
       ).catch(() => {});
     } catch (err) {
       console.error('dispute_match xatoligi:', err);
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+    }
+  });
+
+  // Callback query: approve_payment_<id> (Admin-only)
+  bot.action(/^approve_payment_(\d+)$/, async (ctx) => {
+    try {
+      const adminTgId = String(ctx.from?.id || '');
+      if (!config.adminId.includes(adminTgId)) {
+        return ctx.answerCbQuery('⛔ Faqat tasdiqlangan adminlar to‘lovni tasdiqlay oladi.', { show_alert: true });
+      }
+
+      const paymentId = parseInt(ctx.match[1], 10);
+      const result = await approvePaymentRequest(paymentId);
+
+      if (!result.success) {
+        return ctx.answerCbQuery(`❌ ${result.message}`, { show_alert: true });
+      }
+
+      const p = result.payment;
+      const amountText = formatCurrencyAmount(p.amount, p.currency);
+      const statusNote = result.assignedStatus === 'waitlist'
+        ? 'Kutish ro‘yxatiga qo‘shildi'
+        : 'Asosiy tarkibga qo‘shildi';
+
+      await ctx.answerCbQuery(`✅ ${result.message}`, { show_alert: true }).catch(() => {});
+      await ctx.editMessageCaption(
+        `✅ <b>TO‘LOV TASDIQLANDI (#${p.id})</b>\n\n` +
+        `👤 Nickname: <b>${escapeHtml(result.participant?.player_name || p.nickname)}</b>\n` +
+        `💰 Summa: <b>${amountText}</b>\n` +
+        `📌 Holat: <b>${statusNote}</b>\n` +
+        `👮 Admin tomonidan tasdiqlandi.`,
+        {
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [
+              [createAppButton('⚙️ Admin panel', `${config.miniAppUrl}?view=admin`)]
+            ]
+          }
+        }
+      ).catch(() => {});
+    } catch (err) {
+      console.error('approve_payment callback xatoligi:', err);
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+    }
+  });
+
+  // Callback query: reject_payment_<id> (Admin-only)
+  bot.action(/^reject_payment_(\d+)$/, async (ctx) => {
+    try {
+      const adminTgId = String(ctx.from?.id || '');
+      if (!config.adminId.includes(adminTgId)) {
+        return ctx.answerCbQuery('⛔ Faqat tasdiqlangan adminlar to‘lovni rad eta oladi.', { show_alert: true });
+      }
+
+      const paymentId = parseInt(ctx.match[1], 10);
+      const result = await rejectPaymentRequest(
+        paymentId,
+        "To'lov cheki tasdiqlanmadi. Iltimos, aniq chek skrinshotini qayta yuboring."
+      );
+
+      if (!result.success) {
+        return ctx.answerCbQuery(`❌ ${result.message}`, { show_alert: true });
+      }
+
+      const p = result.payment;
+      const amountText = formatCurrencyAmount(p.amount, p.currency);
+
+      await ctx.answerCbQuery(`❌ ${result.message}`, { show_alert: true }).catch(() => {});
+      await ctx.editMessageCaption(
+        `❌ <b>TO‘LOV RAD ETILDI (#${p.id})</b>\n\n` +
+        `👤 Nickname: <b>${escapeHtml(p.nickname)}</b>\n` +
+        `💰 Summa: <b>${amountText}</b>\n` +
+        `📝 Sabab: ${escapeHtml(p.reject_reason || '')}`,
+        {
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [
+              [createAppButton('⚙️ Admin panel', `${config.miniAppUrl}?view=admin`)]
+            ]
+          }
+        }
+      ).catch(() => {});
+    } catch (err) {
+      console.error('reject_payment callback xatoligi:', err);
       ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
     }
   });

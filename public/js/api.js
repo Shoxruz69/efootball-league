@@ -241,6 +241,17 @@ const API = {
     return this.request(`/api/league/seasons-history/${id}`);
   },
 
+  // Payments (Paid Tournament Entry)
+  getPaymentInfo() {
+    return this.request('/api/payments/info');
+  },
+  submitPayment(formData) {
+    return this.request('/api/payments/submit', {
+      method: 'POST',
+      body: formData
+    }, 0);
+  },
+
   // Admin Authentication & Actions
   adminLogin(password) {
     return this.request('/api/admin/login', {
@@ -345,6 +356,20 @@ const API = {
     return this.request(`/api/admin/matches/${matchId}`, {
       method: 'PUT',
       body: JSON.stringify(data)
+    });
+  },
+  adminGetPayments() {
+    return this.request('/api/admin/payments');
+  },
+  adminApprovePayment(paymentId) {
+    return this.request(`/api/admin/payments/${paymentId}/approve`, {
+      method: 'POST'
+    });
+  },
+  adminRejectPayment(paymentId, reason) {
+    return this.request(`/api/admin/payments/${paymentId}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason })
     });
   }
 };

@@ -1,9 +1,18 @@
 const config = require('../config');
+const fs = require('fs');
+const path = require('path');
 
 let botInstance = null;
 
 function setBotInstance(bot) {
   botInstance = bot;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 /**
@@ -52,12 +61,12 @@ async function sendTelegramPhoto(telegramId, photoUrlOrPath, caption, replyMarku
     const extra = { parse_mode: 'HTML', caption };
     if (replyMarkup) extra.reply_markup = replyMarkup;
 
-    const fs = require('fs');
-    const path = require('path');
-
     // If local relative upload path like /uploads/filename.jpg
     if (photoUrlOrPath && photoUrlOrPath.startsWith('/uploads/')) {
-      const localPath = path.join(__dirname, '..', '..', photoUrlOrPath);
+      const fileName = path.basename(photoUrlOrPath);
+      const configuredPath = path.join(config.uploadDir, fileName);
+      const legacyPath = path.join(__dirname, '..', '..', photoUrlOrPath);
+      const localPath = fs.existsSync(configuredPath) ? configuredPath : legacyPath;
       if (fs.existsSync(localPath)) {
         await botInstance.telegram.sendPhoto(telegramId, { source: localPath }, extra);
         return true;
@@ -234,14 +243,57 @@ async function notifyAdminSubmissionForConfirmation(match, scoreText, screenshot
   }
 }
 
+/**
+ * Notify all configured Admins when a user submits a payment receipt for tournament entry.
+ * Includes receipt photo, nickname, username, amount, and inline Approve / Reject buttons.
+ */
+async function notifyAdminsOfPaymentRequest(payment, league) {
+  if (!config.adminId || config.adminId.length === 0) {
+    return;
+  }
+
+  const formattedNum = (Number(payment.amount) || 0).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const amountText = payment.currency === 'KGS' ? `${formattedNum} KGS` : `${formattedNum} so'm`;
+  const safeNick = escapeHtml(payment.nickname);
+  const safeUsername = payment.username ? `@${escapeHtml(payment.username)}` : 'yo‘q';
+  const safeLeague = escapeHtml(league?.name || 'eFootball Liga');
+
+  const caption = `💳 <b>Yangi to‘lov cheki yuborildi! (#${payment.id})</b>\n\n` +
+    `🏆 Turnir: <b>${safeLeague}</b>\n` +
+    `👤 Nickname: <b>${safeNick}</b>\n` +
+    `📱 Username: ${safeUsername}\n` +
+    `🆔 Telegram ID: <code>${escapeHtml(payment.telegram_id)}</code>\n` +
+    `💰 Summa: <b>${amountText}</b> (${escapeHtml(payment.currency)})\n\n` +
+    `Chekni tekshirib, quyidagi tugmalar orqali tasdiqlang yoki rad eting:`;
+
+  const markup = {
+    inline_keyboard: [
+      [
+        { text: '✓ Tasdiqlash', callback_data: `approve_payment_${payment.id}` },
+        { text: '✕ Rad etish', callback_data: `reject_payment_${payment.id}` }
+      ],
+      [
+        createAppButton('⚙️ Admin panelda ko‘rish', `${config.miniAppUrl}?view=admin`)
+      ]
+    ]
+  };
+
+  for (const adminTgId of config.adminId) {
+    if (!adminTgId) continue;
+    await sendTelegramPhoto(adminTgId, payment.receipt_url, caption, markup).catch(() => {});
+  }
+}
+
 module.exports = {
   setBotInstance,
+  escapeHtml,
   createAppButton,
   sendTelegramNotification,
   sendTelegramPhoto,
   notifyBothPlayersOfResult,
   notifyMatchReminder,
   notifyResultConfirmed,
-  notifyAdminSubmissionForConfirmation
+  notifyAdminSubmissionForConfirmation,
+  notifyAdminsOfPaymentRequest
 };
 

@@ -8,7 +8,7 @@
 const AdminView = {
   state: {
     authorized: false,
-    activeTab: 'rounds', // 'rounds' | 'players' | 'matches' | 'settings'
+    activeTab: 'rounds', // 'rounds' | 'players' | 'payments' | 'matches' | 'settings'
     league: null,
     active: [],
     waitlist: [],
@@ -16,6 +16,8 @@ const AdminView = {
     matches: [],
     roundsInfo: [],
     disputes: [],
+    payments: [],
+    pendingPaymentsCount: 0,
     // Draw generator state
     drawRounds: 5,
     drawShuffle: true,
@@ -114,6 +116,10 @@ const AdminView = {
       this.state.matches = overview.matches || [];
       this.state.roundsInfo = overview.roundsInfo || [];
       this.state.disputes = overview.disputes || [];
+      this.state.payments = overview.payments || [];
+      this.state.pendingPaymentsCount = overview.pendingPaymentsCount !== undefined
+        ? overview.pendingPaymentsCount
+        : this.state.payments.filter(p => p.status === 'pending').length;
 
       if (!this.state.drawUserEdited) {
         const n = this.state.active.length;
@@ -149,15 +155,18 @@ const AdminView = {
     if (!appContainer) return;
 
     const disputesCount = this.state.disputes.length;
+    const pendingPayments = this.state.pendingPaymentsCount || 0;
     const activeTab = this.state.activeTab;
 
     let nav = document.getElementById('adminBottomNav');
     if (!nav) {
       nav = document.createElement('nav');
       nav.id = 'adminBottomNav';
-      nav.className = 'admin-bottom-nav';
+      nav.className = 'admin-bottom-nav admin-bottom-nav-5';
       nav.setAttribute('aria-label', 'Admin Panel navigatsiyasi');
       appContainer.appendChild(nav);
+    } else {
+      nav.className = 'admin-bottom-nav admin-bottom-nav-5';
     }
 
     nav.innerHTML = `
@@ -169,6 +178,14 @@ const AdminView = {
       <button class="admin-nav-btn ${activeTab === 'players' ? 'on' : ''}" data-admin-tab="players" onclick="AdminView.switchTab('players')" type="button">
         <svg class="i" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         <span>O'yinchilar</span>
+      </button>
+
+      <button class="admin-nav-btn ${activeTab === 'payments' ? 'on' : ''}" data-admin-tab="payments" onclick="AdminView.switchTab('payments')" type="button">
+        <span class="admin-nav-icon-wrap">
+          <svg class="i" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          ${pendingPayments > 0 ? `<em class="admin-nav-badge" id="adminPaymentsBadge">${pendingPayments}</em>` : ''}
+        </span>
+        <span>To'lovlar</span>
       </button>
 
       <button class="admin-nav-btn ${activeTab === 'matches' ? 'on' : ''}" data-admin-tab="matches" onclick="AdminView.switchTab('matches')" type="button">
@@ -187,7 +204,7 @@ const AdminView = {
   },
 
   switchTab(tabName) {
-    if (!['rounds', 'players', 'matches', 'settings'].includes(tabName)) return;
+    if (!['rounds', 'players', 'payments', 'matches', 'settings'].includes(tabName)) return;
     this.state.activeTab = tabName;
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
     this.renderAdminBottomNav();
@@ -206,6 +223,7 @@ const AdminView = {
     const totalMatches = this.state.matches.length;
     const finishedMatches = this.state.matches.filter(m => m.status === 'finished').length;
     const disputesCount = this.state.disputes.length;
+    const pendingPayments = this.state.pendingPaymentsCount || 0;
 
     bodyArea.innerHTML = `
       <!-- 4 KPI Cards -->
@@ -218,9 +236,9 @@ const AdminView = {
           <span class="admin-kpi-label">Joriy tur</span>
           <strong class="admin-kpi-val">${totRounds > 0 ? curRound : '—'}<span>${totRounds > 0 ? '/' + totRounds : ''}</span></strong>
         </div>
-        <div class="admin-kpi-card">
-          <span class="admin-kpi-label">O'yinlar</span>
-          <strong class="admin-kpi-val">${finishedMatches}<span>/${totalMatches}</span></strong>
+        <div class="admin-kpi-card ${pendingPayments > 0 ? 'is-alert' : ''}" onclick="AdminView.switchTab('payments')" style="cursor: pointer;">
+          <span class="admin-kpi-label">Cheklar</span>
+          <strong class="admin-kpi-val ${pendingPayments > 0 ? 'text-loss' : ''}">${pendingPayments}</strong>
         </div>
         <div class="admin-kpi-card ${disputesCount > 0 ? 'is-alert' : ''}" onclick="AdminView.switchTab('matches')" style="cursor: pointer;">
           <span class="admin-kpi-label">Nizolar</span>
@@ -243,6 +261,8 @@ const AdminView = {
       this.renderRoundsTab(panel);
     } else if (this.state.activeTab === 'players') {
       this.renderPlayersTab(panel);
+    } else if (this.state.activeTab === 'payments') {
+      this.renderPaymentsTab(panel);
     } else if (this.state.activeTab === 'matches') {
       this.renderMatchesTab(panel);
     } else if (this.state.activeTab === 'settings') {
@@ -849,7 +869,179 @@ const AdminView = {
   },
 
   // =========================================================================
-  // TAB 3: O'YINLAR (Disputes Queue + Round Filter + Score/Tech-Win Modal)
+  // TAB 3: TO'LOVLAR (Pending Receipts Queue + History + Approve/Reject)
+  // =========================================================================
+  formatMoney(amount, currency) {
+    const num = Number(amount) || 0;
+    const spaced = num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    return currency === 'KGS' ? `${spaced} KGS` : `${spaced} so'm`;
+  },
+
+  renderPaymentsTab(panel) {
+    const allPayments = this.state.payments || [];
+    const pendingList = allPayments.filter(p => p.status === 'pending');
+    const historyList = allPayments.filter(p => p.status !== 'pending');
+
+    panel.innerHTML = `
+      <!-- Pending Payment Requests -->
+      <div class="admin-card ${pendingList.length > 0 ? 'admin-card-alert' : ''}">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow ${pendingList.length > 0 ? 'text-loss' : ''}">KUTILAYOTGAN CHEKLAR</span>
+            <h3>Tasdiqlash navbati (${pendingList.length})</h3>
+          </div>
+          <button type="button" class="pill admin-sm-pill" onclick="AdminView.loadAdminData()">
+            Yangilash
+          </button>
+        </div>
+
+        ${pendingList.length === 0 ? `
+          <div class="admin-empty-text">Hozirda tekshiruv kutilayotgan cheklar yo‘q.</div>
+        ` : `
+          <div class="admin-list-stack">
+            ${pendingList.map(p => this.renderPaymentCardHtml(p, true)).join('')}
+          </div>
+        `}
+      </div>
+
+      <!-- Recent Reviewed Payments -->
+      <div class="admin-card">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">TO'LOVLAR TARIXI</span>
+            <h3>Ko'rib chiqilgan cheklar (${historyList.length})</h3>
+          </div>
+        </div>
+
+        ${historyList.length === 0 ? `
+          <div class="admin-empty-text">Hali ko‘rib chiqilgan to‘lov cheklari yo‘q.</div>
+        ` : `
+          <div class="admin-list-stack">
+            ${historyList.map(p => this.renderPaymentCardHtml(p, false)).join('')}
+          </div>
+        `}
+      </div>
+    `;
+  },
+
+  formatShortDate(raw) {
+    if (!raw) return '';
+    const d = new Date(raw);
+    if (isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  },
+
+  renderPaymentCardHtml(p, isPending) {
+    const safeUrl = (p.receipt_url && String(p.receipt_url).startsWith('/uploads/')) ? p.receipt_url : '';
+    const amountTxt = this.formatMoney(p.amount, p.currency);
+    const handle = p.username ? `@${this.escape(p.username)}` : `ID: ${this.escape(p.telegram_id)}`;
+    const dateTxt = this.formatShortDate(p.created_at);
+
+    let statusBadge = '<span class="admin-badge badge-warn">Kutilmoqda</span>';
+    if (p.status === 'approved') {
+      statusBadge = '<span class="admin-badge badge-win">Tasdiqlangan</span>';
+    } else if (p.status === 'rejected') {
+      statusBadge = '<span class="admin-badge badge-loss">Rad etilgan</span>';
+    }
+
+    return `
+      <div class="admin-payment-card" id="adminPaymentCard_${p.id}">
+        <div class="admin-payment-top">
+          <div class="admin-payment-info">
+            <div class="admin-player-name-row">
+              <strong>${this.escape(p.nickname)}</strong>
+              ${statusBadge}
+            </div>
+            <div class="admin-player-meta">${handle}${dateTxt ? ` • ${this.escape(dateTxt)}` : ''}</div>
+            <div class="admin-payment-amount">${this.escape(amountTxt)} <span>(${this.escape(p.currency)})</span></div>
+          </div>
+
+          ${safeUrl ? `
+            <button
+              type="button"
+              class="admin-receipt-thumb-btn"
+              data-url="${this.escape(safeUrl)}"
+              data-title="${this.escape(p.nickname + ' — ' + amountTxt)}"
+              onclick="ProfileView.openScreenshotFromBtn(this)"
+              aria-label="Chekni kattalashtirib ko'rish"
+            >
+              <img src="${this.escape(safeUrl)}" alt="Chek" />
+            </button>
+          ` : ''}
+        </div>
+
+        ${p.status === 'rejected' && p.reject_reason ? `
+          <div class="admin-dispute-reason" style="margin-top: 8px;">
+            Sabab: ${this.escape(p.reject_reason)}
+          </div>
+        ` : ''}
+
+        ${isPending ? `
+          <div class="admin-payment-actions">
+            <button type="button" class="admin-pay-approve-btn" id="btnApprovePay_${p.id}" onclick="AdminView.approvePayment(${p.id})">
+              ✓ Tasdiqlash
+            </button>
+            <button type="button" class="admin-pay-reject-btn" id="btnRejectPay_${p.id}" onclick="AdminView.rejectPayment(${p.id})">
+              ✕ Rad etish
+            </button>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  },
+
+  async approvePayment(paymentId) {
+    const p = (this.state.payments || []).find(x => x.id === paymentId);
+    const ok = await UI.confirm(
+      `${p ? `"${p.nickname}" (${this.formatMoney(p.amount, p.currency)})` : `#${paymentId}`} to‘lovini tasdiqlaysizmi? Foydalanuvchi avtomatik turnirga qo‘shiladi.`,
+      { title: "To'lovni tasdiqlash", confirmText: '✓ Tasdiqlash' }
+    );
+    if (!ok) return;
+
+    const btn = document.getElementById(`btnApprovePay_${paymentId}`);
+    if (btn) { btn.disabled = true; btn.textContent = 'Tasdiqlanmoqda...'; }
+
+    try {
+      const res = await API.adminApprovePayment(paymentId);
+      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      UI.toast(res.message || "To'lov tasdiqlandi!", 'success', 4200);
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || "Tasdiqlashda xatolik", 'error');
+      if (btn) { btn.disabled = false; btn.textContent = '✓ Tasdiqlash'; }
+    }
+  },
+
+  async rejectPayment(paymentId) {
+    const p = (this.state.payments || []).find(x => x.id === paymentId);
+    const reason = await UI.prompt(
+      `${p ? `"${p.nickname}"` : `#${paymentId}`} to‘lovini rad etish sababini yozing (foydalanuvchiga Telegram bot orqali yuboriladi):`,
+      '',
+      {
+        title: "To'lovni rad etish",
+        placeholder: "Masalan: Chek rasmi xira / summa to'liq emas",
+        confirmText: '✕ Rad etish'
+      }
+    );
+    if (reason === null) return;
+
+    const btn = document.getElementById(`btnRejectPay_${paymentId}`);
+    if (btn) { btn.disabled = true; btn.textContent = 'Rad etilmoqda...'; }
+
+    try {
+      const res = await API.adminRejectPayment(paymentId, reason.trim());
+      try { window.TelegramService?.haptic('warning'); } catch (e) {}
+      UI.toast(res.message || "To'lov rad etildi.", 'info', 4000);
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || 'Rad etishda xatolik', 'error');
+      if (btn) { btn.disabled = false; btn.textContent = '✕ Rad etish'; }
+    }
+  },
+
+  // =========================================================================
+  // TAB 4: O'YINLAR (Disputes Queue + Round Filter + Score/Tech-Win Modal)
   // =========================================================================
   renderMatchesTab(panel) {
     const disputes = this.state.disputes || [];
@@ -1118,7 +1310,41 @@ const AdminView = {
 
           <div class="form-group">
             <label class="form-label" for="setLeagueRules">Turnir qoidalari</label>
-            <textarea id="setLeagueRules" class="form-control admin-textarea" rows="5">${this.escape(l.rules || '')}</textarea>
+            <textarea id="setLeagueRules" class="form-control admin-textarea" rows="4">${this.escape(l.rules || '')}</textarea>
+          </div>
+
+          <!-- Payment Fees & Card Settings -->
+          <div class="admin-settings-divider">
+            <span class="admin-eyebrow">KIRISH TO'LOVI VA KARTALAR</span>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+            <div class="form-group">
+              <label class="form-label" for="setEntryFeeUzs">UZS summa (so'm)</label>
+              <input type="number" id="setEntryFeeUzs" class="form-control" min="0" max="10000000" value="${l.entry_fee_uzs !== undefined ? l.entry_fee_uzs : 20000}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="setEntryFeeKgs">KGS summa (som)</label>
+              <input type="number" id="setEntryFeeKgs" class="form-control" min="0" max="1000000" value="${l.entry_fee_kgs !== undefined ? l.entry_fee_kgs : 150}" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="setUzsCardNumber">UZS karta raqami (Uzcard / Humo)</label>
+            <input type="text" id="setUzsCardNumber" class="form-control" placeholder="8600 0000 0000 0000" value="${this.escape(l.uzs_card_number || '')}" maxlength="64" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="setUzsCardOwner">UZS karta egasi</label>
+            <input type="text" id="setUzsCardOwner" class="form-control" placeholder="ISM FAMILIYA" value="${this.escape(l.uzs_card_owner || '')}" maxlength="80" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="setKgsCardNumber">KGS karta / hisob (Mbank / Elkart)</label>
+            <input type="text" id="setKgsCardNumber" class="form-control" placeholder="9417 0000 0000 0000" value="${this.escape(l.kgs_card_number || '')}" maxlength="64" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="setKgsCardOwner">KGS karta egasi</label>
+            <input type="text" id="setKgsCardOwner" class="form-control" placeholder="ISM FAMILIYA" value="${this.escape(l.kgs_card_owner || '')}" maxlength="80" autocomplete="off" />
           </div>
 
           <button type="submit" id="btnSaveSettings" class="pill on" style="width: 100%;">
@@ -1162,7 +1388,13 @@ const AdminView = {
       season: document.getElementById('setLeagueSeason')?.value?.trim(),
       participant_limit: parseInt(document.getElementById('setParticipantLimit')?.value || '12', 10),
       registration_open: Boolean(document.getElementById('setRegOpen')?.checked),
-      rules: document.getElementById('setLeagueRules')?.value || ''
+      rules: document.getElementById('setLeagueRules')?.value || '',
+      entry_fee_uzs: parseInt(document.getElementById('setEntryFeeUzs')?.value || '20000', 10),
+      entry_fee_kgs: parseInt(document.getElementById('setEntryFeeKgs')?.value || '150', 10),
+      uzs_card_number: document.getElementById('setUzsCardNumber')?.value?.trim() || '',
+      uzs_card_owner: document.getElementById('setUzsCardOwner')?.value?.trim() || '',
+      kgs_card_number: document.getElementById('setKgsCardNumber')?.value?.trim() || '',
+      kgs_card_owner: document.getElementById('setKgsCardOwner')?.value?.trim() || ''
     };
 
     if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
