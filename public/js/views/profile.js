@@ -61,9 +61,9 @@ const ProfileView = {
             <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
           </svg>
           <h3>Telegram orqali kiring</h3>
-          <p>Shaxsiy profil va statistikani ko'rish uchun ilovani Telegram bot ichidan oching yoki turnirga qo'shiling.</p>
-          <button class="pill on" onclick="App.openPaymentGate(1, true)" type="button">
-            Turnirga qo'shilish
+          <p>Shaxsiy profil va statistikani ko'rish uchun ilovani Telegram bot ichidan oching yoki ro'yxatdan o'ting.</p>
+          <button class="pill on" onclick="App.showRegisterModal()" type="button">
+            Ro'yxatdan o'tish
           </button>
         </div>
       `;
@@ -75,8 +75,6 @@ const ProfileView = {
       const p = data.participant;
       if (window.App) {
         window.App.currentUser = p || null;
-        window.App.paymentStatus = data.paymentStatus || (p ? 'approved' : 'none');
-        window.App.paymentRecord = data.payment || null;
         try { localStorage.setItem('efootball_current_user', JSON.stringify(p || null)); } catch(e) {}
         window.App.renderHeaderUser();
       }
@@ -106,37 +104,16 @@ const ProfileView = {
       ` : '';
 
       if (!p) {
-        const payStatus = data.paymentStatus || 'none';
-        const payObj = data.payment || null;
-        let stateHeading = "Siz tomoshabin rejimidasiz";
-        let stateText = "Turnirda ishtirok etish va shaxsiy statistikangizni yuritish uchun kirish to'lovini amalga oshiring.";
-        let btnText = "Turnirga qo'shilish";
-        let btnAction = "App.openPaymentGate(1, true)";
-
-        if (payStatus === 'pending') {
-          stateHeading = "To'lovingiz tekshiruvda";
-          stateText = "Yuborilgan chek admin tomonidan ko'rib chiqilmoqda. Tasdiqlanishi bilan avtomatik turnirga qo'shilasiz.";
-          btnText = "To'lov holatini ko'rish";
-          btnAction = "App.openPaymentGate(1, false)";
-        } else if (payStatus === 'rejected') {
-          stateHeading = "To'lov cheki rad etilgan";
-          stateText = payObj?.reject_reason
-            ? `Sabab: ${this.escape(payObj.reject_reason)}`
-            : "Iltimos, to'lov chekini qayta yuklang.";
-          btnText = "Chekni qayta yuborish";
-          btnAction = "App.openPaymentGate(3, true)";
-        }
-
         area.innerHTML = `
           <div class="state-box">
             <svg class="i" viewBox="0 0 24 24">
               <circle cx="12" cy="8" r="4"/>
               <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
             </svg>
-            <h3>${stateHeading}</h3>
-            <p>${stateText}</p>
-            <button class="pill on" onclick="${btnAction}" type="button">
-              ${btnText}
+            <h3>Siz hali ro'yxatdan o'tmadingiz</h3>
+            <p>Turnirda bepul qatnashish uchun qoidalarga rozi bo'ling va nickname kiriting.</p>
+            <button class="pill on" onclick="App.showRegisterModal()" type="button">
+              Ro'yxatdan o'tish
             </button>
           </div>
           ${adminEntryCardHtml}

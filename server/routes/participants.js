@@ -92,22 +92,12 @@ router.get('/me', requireAuth, (req, res) => {
       }
     }
 
-    const latestPayment = db.prepare(`
-      SELECT id, league_id, nickname, currency, amount, receipt_url, status, reject_reason, created_at, reviewed_at
-      FROM payment_requests
-      WHERE league_id = ? AND telegram_id = ?
-      ORDER BY id DESC
-      LIMIT 1
-    `).get(league.id, telegramId);
-
     if (!participant) {
       return res.json({
         success: true,
         participant: null,
         stats: null,
-        isAdmin: req.isAdmin,
-        paymentStatus: latestPayment ? latestPayment.status : 'none',
-        payment: latestPayment || null
+        isAdmin: req.isAdmin
       });
     }
 
@@ -179,8 +169,6 @@ router.get('/me', requireAuth, (req, res) => {
       success: true,
       participant,
       isAdmin: req.isAdmin,
-      paymentStatus: 'approved',
-      payment: latestPayment || null,
       stats: {
         total_seasons: totalSeasons,
         best_season: bestSeason,
@@ -220,23 +208,6 @@ router.post('/register', requireAuth, (req, res) => {
 
     if (!telegramId || req.isAdminSession) {
       return res.status(401).json({ success: false, message: 'Telegram foydalanuvchi ma\'lumotlari tasdiqlanmadi.' });
-    }
-
-    // Paid Tournament Entry Gate: block unpaid direct registration
-    if (!req.isAdmin) {
-      const approvedPayment = db.prepare(`
-        SELECT id FROM payment_requests
-        WHERE league_id = ? AND telegram_id = ? AND status = 'approved'
-        LIMIT 1
-      `).get(league.id, telegramId);
-
-      if (!approvedPayment) {
-        return res.status(403).json({
-          success: false,
-          code: 'PAYMENT_REQUIRED',
-          message: "Turnirga qo‘shilish uchun avval kirish to‘lovini amalga oshirib, chekni yuborishingiz va admin tasdig‘ini olishingiz shart."
-        });
-      }
     }
 
     if (!rules_accepted) {
@@ -288,27 +259,55 @@ router.post('/register', requireAuth, (req, res) => {
       waitlistOrder = waitlistCount + 1;
     }
 
-    const stmt = db.prepare(`
-      INSERT INTO participants (
-        league_id, telegram_id, username, first_name, player_name, 
-        club_name, club_badge_color, avatar_url, status, waitlist_order
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    // Check if user had a previously removed row in this league (revive instead of UNIQUE conflict)
+    const removedRow = db.prepare(`
+      SELECT id FROM participants
+      WHERE league_id = ? AND telegram_id = ? AND status = 'removed'
+      LIMIT 1
+    `).get(league.id, telegramId);
 
-    const result = stmt.run(
-      league.id,
-      telegramId,
-      telegramUser.username || null,
-      telegramUser.first_name || null,
-      cleanNickname,
-      '', // No club required
-      '#7c528a',
-      null,
-      status,
-      waitlistOrder
-    );
+    let participantId;
+    if (removedRow) {
+      db.prepare(`
+        UPDATE participants
+        SET username = ?,
+            first_name = ?,
+            player_name = ?,
+            status = ?,
+            waitlist_order = ?,
+            registered_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(
+        telegramUser.username || null,
+        telegramUser.first_name || null,
+        cleanNickname,
+        status,
+        waitlistOrder,
+        removedRow.id
+      );
+      participantId = removedRow.id;
+    } else {
+      const stmt = db.prepare(`
+        INSERT INTO participants (
+          league_id, telegram_id, username, first_name, player_name, 
+          club_name, club_badge_color, avatar_url, status, waitlist_order
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
 
-    const participantId = result.lastInsertRowid;
+      const result = stmt.run(
+        league.id,
+        telegramId,
+        telegramUser.username || null,
+        telegramUser.first_name || null,
+        cleanNickname,
+        '', // No club required
+        '#19c9ff',
+        null,
+        status,
+        waitlistOrder
+      );
+      participantId = result.lastInsertRowid;
+    }
 
     // Broadcast update to open clients
     broadcast({
@@ -322,6 +321,7 @@ router.post('/register', requireAuth, (req, res) => {
         waitlistOrder
       }
     });
+    broadcast({ type: 'standings_updated', leagueId: league.id });
 
     if (status === 'waitlist') {
       return res.json({

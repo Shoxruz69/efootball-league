@@ -206,7 +206,7 @@ const AdminView = {
   switchTab(tabName) {
     if (!['rounds', 'players', 'payments', 'matches', 'settings'].includes(tabName)) return;
     this.state.activeTab = tabName;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     this.renderAdminBottomNav();
     this.renderTabContent();
   },
@@ -322,11 +322,11 @@ const AdminView = {
         <!-- Quick Chips -->
         <div class="admin-quick-chips">
           ${(() => {
-            let matched = false;
-            return quickChips.map(c => {
-              const isActive = !matched && roundsVal === c.val;
-              if (isActive) matched = true;
-              return `
+        let matched = false;
+        return quickChips.map(c => {
+          const isActive = !matched && roundsVal === c.val;
+          if (isActive) matched = true;
+          return `
                 <button
                   type="button"
                   class="admin-chip ${isActive ? 'active' : ''}"
@@ -335,8 +335,8 @@ const AdminView = {
                   ${c.label}
                 </button>
               `;
-            }).join('');
-          })()}
+        }).join('');
+      })()}
         </div>
 
         <!-- Switches -->
@@ -367,9 +367,9 @@ const AdminView = {
         <!-- Live Calculation Preview -->
         <div class="admin-preview-banner" id="adminDrawPreview">
           ${n < 2
-            ? `<span class="text-loss">Taqvim tuzish uchun kamida 2 ta faol o‘yinchi kerak (hozir: ${n}).</span>`
-            : `<b>${n}</b> ta o‘yinchi → har turda <b>${perRound}</b> o‘yin → jami <b>${roundsVal}</b> tur / <b>${totalMatchesEst}</b> o‘yin${isOdd ? '<br><span class="admin-preview-note">Toq son: har turda 1 o‘yinchi navbat bilan dam oladi</span>' : ''}`
-          }
+        ? `<span class="text-loss">Taqvim tuzish uchun kamida 2 ta faol o‘yinchi kerak (hozir: ${n}).</span>`
+        : `<b>${n}</b> ta o‘yinchi → har turda <b>${perRound}</b> o‘yin → jami <b>${roundsVal}</b> tur / <b>${totalMatchesEst}</b> o‘yin${isOdd ? '<br><span class="admin-preview-note">Toq son: har turda 1 o‘yinchi navbat bilan dam oladi</span>' : ''}`
+      }
         </div>
 
         <button
@@ -441,7 +441,7 @@ const AdminView = {
     const clamped = Math.min(Math.max(parseInt(val, 10) || 1, 1), 30);
     this.state.drawRounds = clamped;
     this.state.drawUserEdited = true;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     this.renderTabContent();
   },
 
@@ -487,11 +487,11 @@ const AdminView = {
         balance_home_away: this.state.drawBalance,
         force
       });
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || 'Taqvim tuzildi!', 'success', 4200);
       await this.loadAdminData(true);
     } catch (err) {
-      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      try { window.TelegramService?.haptic('error'); } catch (e) { }
       UI.toast(err.message || 'Taqvim tuzishda xatolik', 'error');
       if (btn) {
         btn.disabled = false;
@@ -505,11 +505,11 @@ const AdminView = {
       const res = await API.adminAppendRound({
         balance_home_away: this.state.drawBalance
       });
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || '+1 tur qo‘shildi!', 'success');
       await this.loadAdminData(true);
     } catch (err) {
-      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      try { window.TelegramService?.haptic('error'); } catch (e) { }
       UI.toast(err.message || 'Tur qo‘shishda xatolik', 'error');
     }
   },
@@ -517,7 +517,7 @@ const AdminView = {
   async setCurrentRound(roundNum) {
     try {
       const res = await API.adminUpdateRound(roundNum, { set_current: true });
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || `${roundNum}-tur faol qilindi`, 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -528,7 +528,7 @@ const AdminView = {
   async toggleRoundLock(roundNum, shouldLock) {
     try {
       const res = await API.adminUpdateRound(roundNum, { locked: shouldLock });
-      try { window.TelegramService?.haptic('selection'); } catch (e) {}
+      try { window.TelegramService?.haptic('selection'); } catch (e) { }
       UI.toast(res.message || (shouldLock ? `${roundNum}-tur yopildi` : `${roundNum}-tur ochildi`), 'info');
       await this.loadAdminData(true);
     } catch (err) {
@@ -545,7 +545,7 @@ const AdminView = {
 
     try {
       const res = await API.adminDeleteRound(roundNum);
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || `${roundNum}-tur o‘chirildi`, 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -565,10 +565,10 @@ const AdminView = {
     const q = (this.state.playerSearch || '').trim().toLowerCase();
     const filteredActive = q
       ? active.filter(p =>
-          (p.player_name || '').toLowerCase().includes(q) ||
-          (p.username || '').toLowerCase().includes(q) ||
-          String(p.telegram_id || '').includes(q)
-        )
+        (p.player_name || '').toLowerCase().includes(q) ||
+        (p.username || '').toLowerCase().includes(q) ||
+        String(p.telegram_id || '').includes(q)
+      )
       : active;
 
     panel.innerHTML = `
@@ -680,10 +680,10 @@ const AdminView = {
     const q = this.state.playerSearch.trim().toLowerCase();
     const filtered = q
       ? this.state.active.filter(p =>
-          (p.player_name || '').toLowerCase().includes(q) ||
-          (p.username || '').toLowerCase().includes(q) ||
-          String(p.telegram_id || '').includes(q)
-        )
+        (p.player_name || '').toLowerCase().includes(q) ||
+        (p.username || '').toLowerCase().includes(q) ||
+        String(p.telegram_id || '').includes(q)
+      )
       : this.state.active;
     listEl.innerHTML = this.renderActivePlayersHtml(filtered, standingsMap);
   },
@@ -731,7 +731,7 @@ const AdminView = {
     if (btn) { btn.disabled = true; btn.textContent = "Qo'shilmoqda..."; }
     try {
       const res = await API.adminAddParticipant({ player_name: name, username });
-      try { window.TelegramService?.haptic('success'); } catch (err) {}
+      try { window.TelegramService?.haptic('success'); } catch (err) { }
       this.closeAdminModal('adminAddPlayerModal');
       UI.toast(res.message || "O'yinchi qo'shildi!", 'success');
       await this.loadAdminData(true);
@@ -779,7 +779,7 @@ const AdminView = {
     if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
     try {
       const res = await API.adminUpdateParticipant(participantId, { player_name, username });
-      try { window.TelegramService?.haptic('success'); } catch (err) {}
+      try { window.TelegramService?.haptic('success'); } catch (err) { }
       this.closeAdminModal('adminEditPlayerModal');
       UI.toast(res.message || "Ma'lumotlar yangilandi!", 'success');
       await this.loadAdminData(true);
@@ -831,7 +831,7 @@ const AdminView = {
   async executeKick(participantId, mode) {
     try {
       const res = await API.adminKickParticipant(participantId, mode);
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       this.closeAdminModal('adminKickModal');
       UI.toast(res.message || "O'yinchi chiqarildi", 'success', 4500);
       await this.loadAdminData(true);
@@ -843,7 +843,7 @@ const AdminView = {
   async promoteWaitlist(participantId) {
     try {
       const res = await API.adminPromoteWaitlist(participantId);
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || 'Asosiy tarkibga qabul qilindi!', 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -860,7 +860,7 @@ const AdminView = {
     if (!ok) return;
     try {
       const res = await API.adminDeleteWaitlist(participantId);
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || "Kutish ro'yxatidan o'chirildi", 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -1004,7 +1004,7 @@ const AdminView = {
 
     try {
       const res = await API.adminApprovePayment(paymentId);
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || "To'lov tasdiqlandi!", 'success', 4200);
       await this.loadAdminData(true);
     } catch (err) {
@@ -1031,7 +1031,7 @@ const AdminView = {
 
     try {
       const res = await API.adminRejectPayment(paymentId, reason.trim());
-      try { window.TelegramService?.haptic('warning'); } catch (e) {}
+      try { window.TelegramService?.haptic('warning'); } catch (e) { }
       UI.toast(res.message || "To'lov rad etildi.", 'info', 4000);
       await this.loadAdminData(true);
     } catch (err) {
@@ -1110,15 +1110,15 @@ const AdminView = {
         ` : `
           <div class="admin-list-stack">
             ${filteredMatches.map(m => {
-              const statusMap = {
-                finished: { text: 'Yakunlangan', cls: 'badge-win' },
-                submitted: { text: 'Kiritildi', cls: 'badge-warn' },
-                disputed: { text: 'Nizoli', cls: 'badge-loss' },
-                scheduled: { text: 'Kutilmoqda', cls: 'badge-muted' }
-              };
-              const st = statusMap[m.status] || statusMap.scheduled;
-              const scoreTxt = (m.home_score !== null && m.away_score !== null) ? `${m.home_score} : ${m.away_score}` : '— : —';
-              return `
+      const statusMap = {
+        finished: { text: 'Yakunlangan', cls: 'badge-win' },
+        submitted: { text: 'Kiritildi', cls: 'badge-warn' },
+        disputed: { text: 'Nizoli', cls: 'badge-loss' },
+        scheduled: { text: 'Kutilmoqda', cls: 'badge-muted' }
+      };
+      const st = statusMap[m.status] || statusMap.scheduled;
+      const scoreTxt = (m.home_score !== null && m.away_score !== null) ? `${m.home_score} : ${m.away_score}` : '— : —';
+      return `
                 <div class="admin-match-item">
                   <div class="admin-round-top">
                     <span class="admin-match-round">${m.round}-tur</span>
@@ -1135,7 +1135,7 @@ const AdminView = {
                   </div>
                 </div>
               `;
-            }).join('')}
+    }).join('')}
           </div>
         `}
       </div>
@@ -1144,7 +1144,7 @@ const AdminView = {
 
   setMatchRoundFilter(val) {
     this.state.matchRoundFilter = val;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     this.renderTabContent();
   },
 
@@ -1158,7 +1158,7 @@ const AdminView = {
     }
     try {
       const res = await API.adminResolveDispute(matchId, action, h, a);
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || 'Nizo hal qilindi!', 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -1232,7 +1232,7 @@ const AdminView = {
     if (hInput) hInput.value = String(homeScore);
     if (aInput) aInput.value = String(awayScore);
     if (stSelect) stSelect.value = 'finished';
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     UI.toast(`Texnik hisob tanlandi: ${homeScore}–${awayScore}. Saqlash tugmasini bosing.`, 'info', 2200);
   },
 
@@ -1251,7 +1251,7 @@ const AdminView = {
     if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
     try {
       const res = await API.adminUpdateMatchScore(matchId, { home_score, away_score, status });
-      try { window.TelegramService?.haptic('success'); } catch (err) {}
+      try { window.TelegramService?.haptic('success'); } catch (err) { }
       this.closeAdminModal('adminMatchEditModal');
       UI.toast(res.message || 'Hisob saqlandi!', 'success');
       await this.loadAdminData(true);
@@ -1400,7 +1400,7 @@ const AdminView = {
     if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
     try {
       const res = await API.adminSaveLeagueSettings(payload);
-      try { window.TelegramService?.haptic('success'); } catch (err) {}
+      try { window.TelegramService?.haptic('success'); } catch (err) { }
       UI.toast(res.message || 'Sozlamalar saqlandi!', 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -1417,7 +1417,7 @@ const AdminView = {
     if (!ok) return;
     try {
       const res = await API.adminCompleteSeason();
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || 'Mavsum yakunlandi va arxivga saqlandi!', 'success', 4500);
       await this.loadAdminData(true);
     } catch (err) {
@@ -1433,7 +1433,7 @@ const AdminView = {
     if (!ok) return;
     try {
       const res = await API.adminStartNewSeason();
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || 'Yangi mavsum boshlandi!', 'success', 4500);
       await this.loadAdminData(true);
     } catch (err) {

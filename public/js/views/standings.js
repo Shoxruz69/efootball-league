@@ -167,8 +167,8 @@ const StandingsView = {
             ${currentUser ? 'Siz ro‘yxatdan o‘tgansiz. Tez orada boshqa ishtirokchilar qo‘shiladi.' : 'Ro‘yxatdan o‘tib birinchi bo‘lib qo‘shiling.'}
           </div>
           ${!currentUser ? `
-            <button class="pill on" onclick="App.openPaymentGate(1, true)" type="button">
-              Turnirga qo'shilish
+            <button class="pill on" onclick="App.showRegisterModal()" type="button">
+              Ro'yxatdan o'tish
             </button>
           ` : `
             <button class="pill on" onclick="StandingsView.loadData()" type="button">
