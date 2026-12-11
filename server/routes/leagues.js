@@ -146,6 +146,58 @@ router.get('/:code/standings', (req, res) => {
 });
 
 /**
+ * GET /api/leagues/:code/scorers (To'purarlar / Eng sermahsul klublar)
+ * Public endpoint sorted by goals_for DESC (NEVER exposes telegram_id).
+ */
+router.get('/:code/scorers', (req, res) => {
+  try {
+    const league = resolveLeague(req.params.code);
+    if (!league) {
+      return res.status(404).json({ success: false, message: 'Liga topilmadi.' });
+    }
+
+    const participants = db.prepare(
+      "SELECT * FROM participants WHERE league_id = ? AND status = 'active'"
+    ).all(league.id);
+    const matches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
+    const standings = calculateStandings(participants, matches);
+
+    const scorers = [...standings]
+      .sort((a, b) => (b.goals_for - a.goals_for) || (b.goal_diff - a.goal_diff) || (b.points - a.points))
+      .map((s, idx) => ({
+        rank: idx + 1,
+        participant_id: s.participant_id,
+        player_name: s.player_name,
+        username: s.username || null,
+        club_id: s.club_id,
+        club_name: s.club_name,
+        club_logo: s.club_logo,
+        club_badge_color: s.club_badge_color,
+        is_vip: Boolean(s.is_vip),
+        played: s.played || 0,
+        goals_for: s.goals_for || 0,
+        goals_against: s.goals_against || 0,
+        goal_diff: s.goal_diff || 0,
+        avg_goals: s.played > 0 ? Number((s.goals_for / s.played).toFixed(2)) : 0
+      }));
+
+    res.json({
+      success: true,
+      league: {
+        id: league.id,
+        code: (league.code || 'A').toUpperCase(),
+        name: league.name,
+        season: league.season
+      },
+      scorers
+    });
+  } catch (err) {
+    console.error("To'purarlarni olishda xatolik:", err);
+    res.status(500).json({ success: false, message: "To'purarlar jadvalini yuklashda xatolik" });
+  }
+});
+
+/**
  * GET /api/leagues/:code/contacts (Lichkalar)
  * Lists all active clubs & Telegram @username links in this league (NEVER exposes telegram_id).
  */

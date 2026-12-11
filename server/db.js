@@ -259,6 +259,17 @@ function initSchema() {
       sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       UNIQUE (league_id, round, match_id, telegram_id, reminder_type)
     );
+
+    CREATE TABLE IF NOT EXISTS playoff_brackets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      type TEXT NOT NULL UNIQUE, -- 'UCL' | 'CHALLENGE'
+      season TEXT DEFAULT '1-Mavsum (2026)',
+      status TEXT DEFAULT 'active', -- 'active' | 'completed'
+      bracket_json TEXT NOT NULL,
+      champion_json TEXT,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Safe additive column migrations for existing databases

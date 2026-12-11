@@ -7,23 +7,23 @@ const TaxminView = {
   async render(container) {
     container.innerHTML = `
       <div class="view-header">
-        <h2 class="view-title">🎯 Taxminlar & Mukofotlar</h2>
+        <h2 class="view-title">Taxminlar & Mukofotlar</h2>
         <p class="view-subtitle">Do‘stlar bilan hisobni oldindan toping va ochko yiging</p>
       </div>
 
       <!-- Sub Tabs -->
       <div class="taxmin-nav-tabs mb-3">
         <button class="taxmin-tab ${this.currentTab === 'predict' ? 'active' : ''}" onclick="TaxminView.switchTab('predict')">
-          🎯 Taxmin qilish
+          Taxmin qilish
         </button>
         <button class="taxmin-tab ${this.currentTab === 'leaderboard' ? 'active' : ''}" onclick="TaxminView.switchTab('leaderboard')">
-          🏅 Reyting
+          Reyting
         </button>
         <button class="taxmin-tab ${this.currentTab === 'awards' ? 'active' : ''}" onclick="TaxminView.switchTab('awards')">
-          🏆 Mukofotlar
+          Mukofotlar
         </button>
         <button class="taxmin-tab ${this.currentTab === 'motw' ? 'active' : ''}" onclick="TaxminView.switchTab('motw')">
-          ⭐ Haftaning o‘yini
+          Haftaning o‘yini
         </button>
       </div>
 
@@ -63,11 +63,11 @@ const TaxminView = {
       console.error('Taxmin yuklash xatosi:', err);
       content.innerHTML = `
         <div class="error-state-box">
-          <div class="error-state-icon">⚠️</div>
+          <div class="error-state-icon">${UI.icon('alert-triangle', 26)}</div>
           <div class="error-state-title">Ma’lumotlarni yuklab bo‘lmadi</div>
           <div class="error-state-msg">${err.message || 'Serverga ulanishda xatolik yuz berdi'}</div>
           <button class="btn btn-sm btn-primary mt-2" onclick="TaxminView.loadTabContent()">
-            🔄 Qayta urinish
+            Qayta urinish
           </button>
         </div>
       `;
@@ -83,7 +83,7 @@ const TaxminView = {
       if (matches.length === 0) {
         content.innerHTML = `
           <div class="empty-state-box text-center py-4">
-            <div class="empty-state-icon">🎯</div>
+            <div class="empty-state-icon">${UI.icon('trophy', 28)}</div>
             <div class="font-bold mt-2">Hozirda kutilayotgan o‘yinlar yo‘q</div>
             <div class="text-muted text-sm mt-1">Yangi turlar boshlangach taxmin kiritishingiz mumkin.</div>
           </div>
@@ -93,7 +93,7 @@ const TaxminView = {
 
       content.innerHTML = `
         <div class="taxmin-info-banner p-3 mb-3">
-          <span class="text-xs">💡 <b>Ochko qoidasi:</b> Aniq hisobni topsangiz — <b>3 ochko</b>, g‘olibni yoki durangni to‘g‘ri topsangiz — <b>1 ochko</b> beriladi. Rasmiy liga jadvaliga ta’sir qilmaydi!</span>
+          <span class="text-xs"><b>Ochko qoidasi:</b> Aniq hisobni topsangiz — <b>3 ochko</b>, g‘olibni yoki durangni to‘g‘ri topsangiz — <b>1 ochko</b> beriladi. Rasmiy liga jadvaliga ta’sir qilmaydi!</span>
         </div>
 
         <div class="predictions-list">
@@ -124,7 +124,7 @@ const TaxminView = {
 
                 <div class="text-right mt-3">
                   <button class="btn btn-sm ${hasPredicted ? 'btn-outline-cyan' : 'btn-primary'}" onclick="TaxminView.submitPrediction(${m.id})">
-                    ${hasPredicted ? '✏️ Taxminni yangilash' : '🎯 Taxminni saqlash'}
+                    ${hasPredicted ? 'Taxminni yangilash' : 'Taxminni saqlash'}
                   </button>
                 </div>
               </div>
@@ -260,7 +260,7 @@ const TaxminView = {
 
       content.innerHTML = `
         <div class="motw-banner p-3 mb-3">
-          <span class="text-xs">⭐ <b>Haftaning eng qiziqarli o‘yiniga ovoz bering!</b> Eng ko‘p ovoz to‘plagan uchrashuv markaziy o‘yin deb e’lon qilinadi.</span>
+          <span class="text-xs"><b>Haftaning eng qiziqarli o‘yiniga ovoz bering!</b> Eng ko‘p ovoz to‘plagan uchrashuv markaziy o‘yin deb e’lon qilinadi.</span>
         </div>
 
         <div class="motw-list">
@@ -268,10 +268,10 @@ const TaxminView = {
             <div class="motw-item p-3 mb-2 border rounded d-flex justify-content-between align-items-center">
               <div>
                 <span class="font-bold">${m.home_name} (${m.home_club}) vs ${m.away_name} (${m.away_club})</span>
-                <div class="text-xs text-cyan mt-1">🗳️ ${m.vote_count} ta ovoz</div>
+                <div class="text-xs text-cyan mt-1">${m.vote_count} ta ovoz</div>
               </div>
               <button class="btn btn-sm ${userVote === m.id ? 'btn-success' : 'btn-outline-cyan'}" onclick="TaxminView.voteMotw(${m.id})">
-                ${userVote === m.id ? '✅ Ovozingiz' : 'Ovoz berish'}
+                ${userVote === m.id ? 'Ovozingiz' : 'Ovoz berish'}
               </button>
             </div>
           `).join('')}

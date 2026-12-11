@@ -136,6 +136,8 @@ app.use('/api/taxmin', require('./routes/taxmin'));
 app.use('/api/stats', require('./routes/stats'));
 app.use('/api/payments', require('./routes/payments'));
 app.use('/api/cups', require('./routes/cups'));
+app.use('/api/playoffs', require('./routes/playoffs'));
+app.use('/api/brackets', require('./routes/brackets'));
 app.use('/api/vip', require('./routes/vip'));
 app.use('/api/puskas', require('./routes/puskas'));
 app.use('/api/admin', require('./routes/admin'));

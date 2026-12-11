@@ -146,7 +146,7 @@ const RegisterModal = {
     return `
       <div class="reg-wiz-header">
         <div class="reg-wiz-head-row">
-          <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="Yopish">✕</button>
+          <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="Yopish">${UI.icon('x', 16)}</button>
           <span class="reg-wiz-step-pill">1 / 2-Qadam • Liga</span>
         </div>
         <div class="reg-wiz-progress"><span style="width: 50%;"></span></div>
@@ -156,7 +156,7 @@ const RegisterModal = {
         <!-- Auto-detected Telegram Identity Card -->
         <div class="reg-tg-card" id="regTgAutoCard">
           <div class="reg-tg-card-top">
-            <span class="reg-tg-check">✓ Telegram avtomatik aniqlandi</span>
+            <span class="reg-tg-check" style="display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>Telegram avtomatik aniqlandi</span></span>
             <span class="reg-tg-ready-badge">Lichka tayyor</span>
           </div>
 
@@ -194,7 +194,8 @@ const RegisterModal = {
           id="regStep1NextBtn"
           onclick="RegisterModal.goToStep2()"
         >
-          ${this.escape(selectedCode)} Ligada klub tanlash →
+          <span>${this.escape(selectedCode)} Ligada klub tanlash</span>
+          ${UI.icon('arrow-right', 15)}
         </button>
       </div>
     `;
@@ -211,7 +212,7 @@ const RegisterModal = {
     });
     const nextBtn = document.getElementById('regStep1NextBtn');
     if (nextBtn) {
-      nextBtn.textContent = `${code} Ligada klub tanlash →`;
+      nextBtn.innerHTML = `<span>${code} Ligada klub tanlash</span> ${UI.icon('arrow-right', 15)}`;
     }
   },
 
@@ -241,12 +242,13 @@ const RegisterModal = {
     return `
       <div class="reg-wiz-header">
         <div class="reg-wiz-head-row">
-          <button type="button" class="reg-wiz-back-btn" id="regStep2BackBtn" onclick="RegisterModal.goToStep1()">
-            ← ${this.escape(code)} Liga
+          <button type="button" class="reg-wiz-back-btn" id="regStep2BackBtn" onclick="RegisterModal.goToStep1()" style="display:inline-flex;align-items:center;gap:5px;">
+            ${UI.icon('arrow-left', 14)}
+            <span>${this.escape(code)} Liga</span>
           </button>
           <div style="display:flex;align-items:center;gap:8px;">
             <span class="reg-wiz-step-pill">2 / 2-Qadam • Klub</span>
-            <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="Yopish">✕</button>
+            <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="Yopish">${UI.icon('x', 16)}</button>
           </div>
         </div>
         <div class="reg-wiz-progress"><span style="width: 100%;"></span></div>
@@ -344,7 +346,7 @@ const RegisterModal = {
           onclick="RegisterModal.onClickClub('${this.escape(c.id)}')"
         >
           ${c.is_taken ? '<span class="reg-club-band-badge">BAND</span>' : ''}
-          ${isSelected ? '<span class="reg-club-check-badge">✓</span>' : ''}
+          ${isSelected ? `<span class="reg-club-check-badge">${UI.icon('check', 11)}</span>` : ''}
           <div class="reg-club-logo-box">
             ${UI.clubLogoHtml(c.logo, c.name, c.color, 40)}
           </div>

@@ -15,6 +15,7 @@ const { resolveLeague, listActiveDivisions, enrichClubFields, getClubsAvailabili
 const { sendRoundOpenReminders } = require('../services/reminderService');
 const { getClubById, resolveClub, CLUBS } = require('../../data/clubs');
 const { buildGroupTables, enrichCupMatch } = require('./cups');
+const { generatePlayoffBracket, advancePlayoffMatch } = require('../services/playoffService');
 
 // 1. Web Admin Login Endpoint (Password Authentication)
 router.post('/login', (req, res) => {
@@ -1025,15 +1026,34 @@ router.post('/participants/import-bulk', (req, res) => {
 
     tx();
 
+    // Optional resume-from-round setting ("Kelgan joyidan davom ettirish")
+    const resumeRound = parseInt(req.body?.current_round, 10);
+    if (Number.isFinite(resumeRound) && resumeRound >= 1 && resumeRound <= 30) {
+      db.prepare(`
+        UPDATE leagues
+        SET current_round = ?,
+            total_rounds = CASE WHEN COALESCE(total_rounds, 1) < ? THEN ? ELSE total_rounds END,
+            status = 'active',
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(resumeRound, resumeRound, resumeRound, league.id);
+    }
+
     broadcast({ type: 'participants_updated', leagueId: league.id });
     broadcast({ type: 'standings_updated', leagueId: league.id });
+    broadcast({ type: 'league_updated', leagueId: league.id });
+
+    const finalRound = (Number.isFinite(resumeRound) && resumeRound >= 1 && resumeRound <= 30)
+      ? resumeRound
+      : (league.current_round || 1);
 
     res.json({
       success: true,
       imported,
       updated,
+      current_round: finalRound,
       errors,
-      message: `Import yakunlandi: ${imported} ta yangi qo‘shildi, ${updated} ta yangilandi.`
+      message: `Import yakunlandi: ${imported} ta yangi qo‘shildi, ${updated} ta yangilandi (${finalRound}-turdan davom etadi).`
     });
   } catch (err) {
     console.error('Bulk import xatoligi:', err);
@@ -2106,6 +2126,47 @@ router.put('/matches/:id', async (req, res) => {
   }
 });
 
+// 10b. Generate UEFA Symmetric Playoff Bracket (UCL: Top 1-4 | CHALLENGE: 5-8)
+router.post('/playoffs/:type/generate', (req, res) => {
+  try {
+    const { bracket, teamsCount } = generatePlayoffBracket(req.params.type);
+    broadcast({ type: 'playoffs_updated', playoffType: bracket.type });
+    broadcast({ type: 'cups_updated', cupType: bracket.type.toLowerCase() });
+    res.json({
+      success: true,
+      teamsCount,
+      bracket,
+      message: `${bracket.title} pley-off setkasi (${teamsCount} ta jamoa bilan) tuzildi!`
+    });
+  } catch (err) {
+    const status = err.statusCode || 500;
+    console.error('Pley-off setkasini tuzishda xatolik:', err);
+    res.status(status).json({ success: false, message: err.message || 'Setka tuzishda xatolik.' });
+  }
+});
+
+// 10c. Advance winner to next playoff stage (R16 -> QF -> SF -> FINAL -> Champion)
+router.post('/playoffs/:type/advance', (req, res) => {
+  try {
+    const { bracket, winner, nextStage } = advancePlayoffMatch(req.params.type, req.body || {});
+    broadcast({ type: 'playoffs_updated', playoffType: bracket.type });
+    broadcast({ type: 'cups_updated', cupType: bracket.type.toLowerCase() });
+    res.json({
+      success: true,
+      bracket,
+      winner,
+      nextStage,
+      message: nextStage === 'CHAMPION'
+        ? `${winner.club_name} (${winner.player_name}) — ${bracket.title} CHEMPIONI!`
+        : `${winner.club_name} keyingi bosqichga o‘tkazildi!`
+    });
+  } catch (err) {
+    const status = err.statusCode || 500;
+    console.error('Pley-off g‘olibini o‘tkazishda xatolik:', err);
+    res.status(status).json({ success: false, message: err.message || 'G‘olibni o‘tkazishda xatolik.' });
+  }
+});
+
 // 11. Export full database backup snapshot (Admin-only)
 router.get('/export-backup', (req, res) => {
   try {
@@ -2119,6 +2180,7 @@ router.get('/export-backup', (req, res) => {
       payment_requests: db.prepare('SELECT * FROM payment_requests ORDER BY id ASC').all(),
       cup_tournaments: db.prepare('SELECT * FROM cup_tournaments ORDER BY id ASC').all(),
       cup_matches: db.prepare('SELECT * FROM cup_matches ORDER BY id ASC').all(),
+      playoff_brackets: db.prepare('SELECT * FROM playoff_brackets ORDER BY id ASC').all(),
       postpone_requests: db.prepare('SELECT * FROM postpone_requests ORDER BY id ASC').all(),
       puskas_goals: db.prepare('SELECT * FROM puskas_goals ORDER BY id ASC').all(),
       season_archives: db.prepare('SELECT * FROM season_archives ORDER BY id ASC').all(),
@@ -2146,6 +2208,7 @@ router.post('/import-backup', express.json({ limit: '10mb' }), (req, res) => {
       db.prepare('DELETE FROM postpone_requests').run();
       db.prepare('DELETE FROM cup_matches').run();
       db.prepare('DELETE FROM cup_tournaments').run();
+      db.prepare('DELETE FROM playoff_brackets').run();
       db.prepare('DELETE FROM puskas_votes').run();
       db.prepare('DELETE FROM puskas_goals').run();
       db.prepare('DELETE FROM matches').run();
@@ -2289,6 +2352,25 @@ router.post('/import-backup', express.json({ limit: '10mb' }), (req, res) => {
             reject_reason: pr.reject_reason ?? null,
             created_at: pr.created_at ?? new Date().toISOString(),
             reviewed_at: pr.reviewed_at ?? null
+          });
+        }
+      }
+
+      if (Array.isArray(snap.playoff_brackets)) {
+        const insPb = db.prepare(`
+          INSERT INTO playoff_brackets (id, type, season, status, bracket_json, champion_json, created_at, updated_at)
+          VALUES (@id, @type, @season, @status, @bracket_json, @champion_json, @created_at, @updated_at)
+        `);
+        for (const pb of snap.playoff_brackets) {
+          insPb.run({
+            id: pb.id,
+            type: pb.type,
+            season: pb.season ?? '1-Mavsum (2026)',
+            status: pb.status ?? 'active',
+            bracket_json: typeof pb.bracket_json === 'string' ? pb.bracket_json : JSON.stringify(pb.bracket_json || {}),
+            champion_json: pb.champion_json ? (typeof pb.champion_json === 'string' ? pb.champion_json : JSON.stringify(pb.champion_json)) : null,
+            created_at: pb.created_at ?? new Date().toISOString(),
+            updated_at: pb.updated_at ?? new Date().toISOString()
           });
         }
       }

@@ -8,11 +8,11 @@ const ResultsView = {
       <div class="view-header">
         <div class="d-flex justify-content-between align-items-center">
           <div>
-            <h2 class="view-title">📋 Yakunlangan Natijalar</h2>
+            <h2 class="view-title">Yakunlangan Natijalar</h2>
             <p class="view-subtitle" id="resultsSubtitle">Yuklanmoqda...</p>
           </div>
           <button class="btn btn-sm btn-outline-cyan" onclick="App.refreshResults()">
-            🔄 Yangilash
+            Yangilash
           </button>
         </div>
       </div>
@@ -54,7 +54,7 @@ const ResultsView = {
       if (matches.length === 0) {
         feed.innerHTML = `
           <div class="empty-state-box text-center py-5">
-            <div class="empty-state-icon">🏆</div>
+            <div class="empty-state-icon">${UI.icon('trophy', 28)}</div>
             <div class="font-bold mt-2">Hali yakunlangan o‘yinlar yo‘q</div>
             <div class="text-muted text-sm mt-1">Uchrashuvlar o‘ynalib, skrinshotlar tasdiqlangach bu yerda ko‘rinadi.</div>
           </div>
@@ -72,7 +72,7 @@ const ResultsView = {
           <div class="result-card">
             <div class="result-card-top">
               <span class="result-round">${m.round}-Tur</span>
-              <span class="result-verified-badge">✅ Tasdiqlangan</span>
+              <span class="result-verified-badge">Tasdiqlangan</span>
             </div>
 
             <div class="result-match-row">
@@ -109,7 +109,7 @@ const ResultsView = {
             <!-- AI / Stats Insight Pill -->
             ${m.ai_summary ? `
               <div class="ai-summary-pill mt-2">
-                <span class="ai-spark-icon">✨ AI:</span>
+                <span class="ai-spark-icon">AI:</span>
                 <span class="ai-text">${this.escape(m.ai_summary)}</span>
               </div>
             ` : ''}
@@ -145,12 +145,12 @@ const ResultsView = {
             <div class="result-footer mt-2 d-flex justify-content-between align-items-center">
               ${m.screenshot_url ? `
                 <button class="btn btn-xs btn-outline-secondary" onclick="App.viewScreenshot('${m.screenshot_url}')">
-                  🔍 Skrinshotni ko‘rish
+                  Skrinshotni ko‘rish
                 </button>
               ` : '<span></span>'}
 
               <button class="btn btn-xs btn-outline-cyan" onclick="App.generateCard(${m.id})">
-                🎨 Natija kartasini yaratish
+                Natija kartasini yaratish
               </button>
             </div>
           </div>
@@ -161,11 +161,11 @@ const ResultsView = {
       if (feed) {
         feed.innerHTML = `
           <div class="error-state-box">
-            <div class="error-state-icon">⚠️</div>
+            <div class="error-state-icon">${UI.icon('alert-triangle', 26)}</div>
             <div class="error-state-title">Natijalarni yuklab bo‘lmadi</div>
             <div class="error-state-msg">${this.escape(err.message || 'Serverga ulanishda xatolik yuz berdi')}</div>
             <button class="btn btn-sm btn-primary" onclick="ResultsView.loadResults()">
-              🔄 Qayta urinish
+              Qayta urinish
             </button>
           </div>
         `;

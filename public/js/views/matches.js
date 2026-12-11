@@ -74,13 +74,10 @@ const MatchesView = {
       <section class="view-section">
         <div class="view-header">
           <div class="view-title-row">
-            <svg class="i" viewBox="0 0 24 24">
-              <rect x="4" y="3" width="16" height="18" rx="2"/>
-              <path d="M8 8h8M8 12h8M8 16h5"/>
-            </svg>
-            <h1>Natija kiritish</h1>
+            ${UI.icon('swords', 20)}
+            <h1>O'yinlar</h1>
           </div>
-          <p class="view-subtitle" id="matchesSubtitle">${code} Liga • Joriy tur uchrashuvi va skrinshot yuklash</p>
+          <p class="view-subtitle" id="matchesSubtitle">${code} Liga • Joriy tur uchrashuvi va natija yuklash</p>
         </div>
 
         ${isAdmin ? `
@@ -214,7 +211,8 @@ const MatchesView = {
           chipsBar.innerHTML = `
             <span class="pill on" style="cursor:default;pointer-events:none;">${activeRound}-tur (Joriy)</span>
             <button type="button" class="pill vip-chip-btn" id="btnVipFutureRounds" onclick="if(window.ExtrasView) ${isVip ? `ExtrasView.openVipFutureRoundsModal('${this.escape(data.leagueCode || activeCode)}')` : 'ExtrasView.openVipModal()'}">
-              👑 Kelajak turlar (VIP)
+              ${UI.icon('crown', 14)}
+              <span>Kelajak turlar (VIP)</span>
             </button>
           `;
         } else {
@@ -229,12 +227,27 @@ const MatchesView = {
                 type="button"
                 style="${isLocked && !isSelected ? 'opacity: 0.75;' : ''}"
               >
-                ${r}-tur ${isLocked ? '🔒' : ''}
+                <span>${r}-tur</span>
+                ${isLocked ? UI.icon('lock', 12) : ''}
               </button>
             `;
           }).join('');
         }
       }
+
+      const channelLockCardHtml = restrictedView ? `
+        <div class="matches-channel-lock-card" id="matchesChannelLockCard">
+          <span class="matches-channel-lock-icon">${UI.icon('lock', 16)}</span>
+          <div class="matches-channel-lock-body">
+            <strong>Boshqa o'yinlar yopiq — natijalarni @efootballleagueuz kanalida kuzating</strong>
+            <p>Oddiy ishtirokchi faqat joriy faol turdagi o'zining 1 ta o'yinini ko'radi va kuniga 1 ta natija kiritadi.</p>
+            <button type="button" class="matches-channel-link-btn" onclick="StandingsView.openTelegramDm('https://t.me/efootballleagueuz')">
+              ${UI.icon('send', 13)}
+              <span>@efootballleagueuz kanalini ochish</span>
+            </button>
+          </div>
+        </div>
+      ` : '';
 
       // Filter matches by current selected round
       const roundMatches = matches.filter(m => parseInt(m.round, 10) === parseInt(this.currentRound, 10));
@@ -244,13 +257,14 @@ const MatchesView = {
           listContainer.innerHTML = `
             <div class="state-box">
               <h3>${data.isByeRound ? `${activeRound}-turda dam olasiz (BYE)` : "Bu turda sizning o'yiningiz yo'q"}</h3>
-              <p>${this.escape(data.notice || "Boshqa o'yinlar natijalarini rasmiy kanalda ko'rishingiz mumkin.")}</p>
+              <p>${this.escape(data.notice || "Boshqa o'yinlar yopiq — natijalarni @efootballleagueuz kanalida kuzating.")}</p>
               ${!currentUser ? `
                 <button class="pill on" onclick="App.showRegisterModal('${this.escape(activeCode)}')" type="button">Ro'yxatdan o'tish</button>
               ` : `
                 <button class="pill on" onclick="MatchesView.loadMatches()" type="button">Yangilash</button>
               `}
             </div>
+            ${channelLockCardHtml}
           `;
         }
         return;
@@ -266,11 +280,14 @@ const MatchesView = {
         const restrictedBannerHtml = restrictedView ? `
           <div class="matches-restricted-notice" id="matchesRestrictedNotice">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong style="color:var(--cyan);font-size:12.5px;">🎯 ${activeRound}-turdagi sizning o'yiningiz</strong>
-              ${deadlineText ? `<span class="admin-badge badge-warn">${this.escape(deadlineText)}</span>` : ''}
+              <strong style="color:var(--cyan);font-size:12.5px;display:inline-flex;align-items:center;gap:6px;">
+                ${UI.icon('swords', 14)}
+                <span>${activeRound}-turdagi sizning o'yiningiz</span>
+              </strong>
+              ${deadlineText ? `<span class="admin-badge badge-warn">${UI.icon('clock', 11)} <span>${this.escape(deadlineText)}</span></span>` : ''}
             </div>
             <div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;line-height:1.4;">
-              ${this.escape(data.notice || "Boshqa natijalar rasmiy kanalda e'lon qilinadi. Kuniga maksimal 1 ta o'yin kiritiladi.")}
+              ${this.escape(data.notice || "Raqib bilan bog'lanib o'yinni yakunlang va hisob hamda skrinshotni yuklang.")}
             </div>
           </div>
         ` : '';
@@ -278,7 +295,8 @@ const MatchesView = {
         const lockedBannerHtml = isCurrentRoundLocked ? `
           <div style="background: rgba(255, 187, 0, 0.08); border: 1px solid rgba(255, 187, 0, 0.25); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;">
             <div style="display: flex; align-items: center; gap: 6px; font-weight: 700; color: #ffbb00; font-size: 13px;">
-              <span>🔒 ${this.currentRound}-tur qulflangan</span>
+              ${UI.icon('lock', 14)}
+              <span>${this.currentRound}-tur qulflangan</span>
             </div>
             <div style="font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4;">
               Hozirgi <b>${activeRound}-tur</b>da hali <b>${pendingInActiveRound.length} ta</b> uchrashuv to'liq yakunlanmagan. Barcha o'yinlar tasdiqlangach, tizim keyingi turni avtomatik ochadi.
@@ -315,18 +333,18 @@ const MatchesView = {
             scoreClass = 'score-final';
           }
 
-          let actionHint = "Tafsilot >";
+          let actionHint = 'Tafsilot';
           if (isConfirmed) {
-            actionHint = "Ko'rish >";
+            actionHint = "Ko'rish";
           } else if (isCurrentRoundLocked) {
-            actionHint = "Qulflangan 🔒";
+            actionHint = 'Qulflangan';
           } else if (isMyMatch) {
             if (isSubmitted) {
               const uploaderIsHome = m.home_confirmed === 1;
               const iUploaded = (isHome && uploaderIsHome) || (isAway && !uploaderIsHome);
-              actionHint = iUploaded ? "Kutilmoqda >" : "Tasdiqlang >";
+              actionHint = iUploaded ? 'Kutilmoqda' : 'Tasdiqlang';
             } else {
-              actionHint = "Kiritish >";
+              actionHint = 'Natija yuklash';
             }
           }
 
@@ -344,15 +362,21 @@ const MatchesView = {
 
           const extrasRowHtml = (restrictedView && isMyMatch && !isConfirmed) ? `
             <div class="match-extra-actions">
+              <button type="button" class="pill on" style="flex:1;min-height:38px;font-size:12px;" onclick="MatchesView.openMatchModal(${m.id})">
+                ${UI.icon('camera', 14)}
+                <span>Natija yuklash</span>
+              </button>
               ${oppTgLink ? `
-                <button type="button" class="pill" style="flex:1;min-height:36px;font-size:12px;" data-tg-link="${this.escape(oppTgLink)}" onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))">
-                  💬 Raqib lichkasi (@${this.escape(oppUsername)})
+                <button type="button" class="pill" style="flex:1;min-height:38px;font-size:12px;" data-tg-link="${this.escape(oppTgLink)}" onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))">
+                  ${UI.icon('message-circle', 14)}
+                  <span>Raqib lichkasi</span>
                 </button>
               ` : ''}
-              <button type="button" class="pill vip-chip-btn" style="flex:1;min-height:36px;font-size:12px;" onclick="if(window.ExtrasView) ${isVip ? `ExtrasView.openPostponeModal(${m.id}, '${this.escape(homeTitle + ' vs ' + awayTitle)}')` : 'ExtrasView.openVipModal()'}">
-                ⏰ O'yinni ko'chirish (VIP)
-              </button>
             </div>
+            <button type="button" class="pill vip-chip-btn" style="width:100%;min-height:36px;font-size:12px;" onclick="if(window.ExtrasView) ${isVip ? `ExtrasView.openPostponeModal(${m.id}, '${this.escape(homeTitle + ' vs ' + awayTitle)}')` : 'ExtrasView.openVipModal()'}">
+              ${UI.icon('clock', 14)}
+              <span>O'yinni qoldirish so'rovi (VIP)</span>
+            </button>
           ` : '';
 
           return `
@@ -399,7 +423,7 @@ const MatchesView = {
           `;
         }).join('');
 
-        listContainer.innerHTML = restrictedBannerHtml + lockedBannerHtml + cardsHtml;
+        listContainer.innerHTML = restrictedBannerHtml + lockedBannerHtml + cardsHtml + channelLockCardHtml;
       }
 
     } catch (err) {

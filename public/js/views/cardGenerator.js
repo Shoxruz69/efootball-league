@@ -45,7 +45,7 @@ const CardGenerator = {
     ctx.fillStyle = '#ccff00';
     ctx.font = 'bold 32px "Rajdhani", sans-serif, system-ui';
     ctx.textAlign = 'center';
-    ctx.fillText('⚽ eFOOTBALL O‘ZBEKISTON DO‘STLAR LIGASI', 540, 120);
+    ctx.fillText('eFOOTBALL SUPERLIGA', 540, 120);
 
     ctx.fillStyle = '#9cb1ce';
     ctx.font = '600 24px "Rajdhani", sans-serif';
@@ -180,7 +180,7 @@ const CardGenerator = {
       <div class="modal-overlay" id="cardModal">
         <div class="modal-dialog card-generator-dialog">
           <div class="modal-header">
-            <h3>🎨 Natija kartasi</h3>
+            <h3>Natija kartasi</h3>
             <button class="close-btn" onclick="document.getElementById('cardModal').remove()">✕</button>
           </div>
           <div class="modal-body text-center">
@@ -189,10 +189,10 @@ const CardGenerator = {
             </div>
             <div class="card-actions mt-3">
               <a href="${dataUrl}" download="efootball_match_${match.id}.png" class="btn btn-primary">
-                📥 Yuklab olish (PNG)
+                Yuklab olish (PNG)
               </a>
               <button class="btn btn-secondary ml-2" onclick="CardGenerator.shareCard('${dataUrl}', ${match.id})">
-                📤 Telegram'da ulashish
+                Telegram'da ulashish
               </button>
             </div>
           </div>

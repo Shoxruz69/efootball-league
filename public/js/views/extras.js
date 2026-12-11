@@ -39,8 +39,8 @@ const ExtrasView = {
 
     UI.modal('cupsModal', `
       <div class="pp-modal-head">
-        <span class="admin-badge badge-cyan">YEVROKUBOKLAR</span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cupsModal')" aria-label="Yopish">✕</button>
+        <span class="admin-badge badge-cyan">${UI.icon('trophy', 13)} <span>XALQARO KUBOKLAR</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cupsModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
       <h3 style="text-align:left;margin-bottom:8px;">ChL va Chellenj Liga</h3>
       <div style="padding:24px;text-align:center;"><div class="spinner"></div></div>
@@ -68,14 +68,14 @@ const ExtrasView = {
       group: 'Guruh bosqichi',
       quarter: 'Chorak final',
       semi: 'Yarim final',
-      final: 'FINAL 🏆'
+      final: 'FINAL'
     };
 
     let contentHtml = '';
     if (!cup) {
       contentHtml = `
         <div class="cup-empty-box">
-          <div style="font-size:28px;margin-bottom:6px;">${this._activeCupTab === 'ucl' ? '🏆' : '⚡'}</div>
+          <div style="color:var(--cyan);margin-bottom:8px;">${UI.icon(this._activeCupTab === 'ucl' ? 'trophy' : 'shield', 30)}</div>
           <strong>${this._activeCupTab === 'ucl' ? 'Chempionlar Ligasi' : 'Chellenj Liga'} hali boshlanmagan</strong>
           <p>${this._activeCupTab === 'ucl'
             ? "A, B, C, D ligalarning Top 1–4 jamoalaridan Admin 1 bosishda Chempionlar Ligasini yaratadi."
@@ -162,8 +162,8 @@ const ExtrasView = {
 
     UI.modal('cupsModal', `
       <div class="pp-modal-head">
-        <span class="admin-badge badge-cyan">YEVROKUBOKLAR</span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cupsModal')" aria-label="Yopish">✕</button>
+        <span class="admin-badge badge-cyan">${UI.icon('trophy', 13)} <span>XALQARO KUBOKLAR</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cupsModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
       <div class="cup-tab-bar">
         <button type="button" class="cup-tab-btn ${this._activeCupTab === 'ucl' ? 'active' : ''}" onclick="ExtrasView.switchCupTab('ucl')">
@@ -190,8 +190,8 @@ const ExtrasView = {
 
     UI.modal('vipModal', `
       <div class="pp-modal-head">
-        <span class="tag-vip" style="font-size:11px;padding:3px 9px;">👑 VIP TIZIMI</span>
-        <button type="button" class="pp-close-btn" onclick="ExtrasView.closeVipModal()" aria-label="Yopish">✕</button>
+        <span class="tag-vip" style="font-size:11px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px;">${UI.icon('crown', 13)} <span>VIP STATUS</span></span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closeVipModal()" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
       <div style="padding:24px;text-align:center;"><div class="spinner"></div></div>
     `, { maxWidth: '450px' });
@@ -256,24 +256,25 @@ const ExtrasView = {
 
     UI.modal('vipModal', `
       <div class="pp-modal-head">
-        <span class="tag-vip" style="font-size:11px;padding:3px 9px;">👑 VIP TIZIMI</span>
-        <button type="button" class="pp-close-btn" onclick="ExtrasView.closeVipModal()" aria-label="Yopish">✕</button>
+        <span class="tag-vip" style="font-size:11px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px;">${UI.icon('crown', 13)} <span>VIP STATUS</span></span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closeVipModal()" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
 
       <h3 style="text-align:left;margin-bottom:4px;">${isVip ? `Sizda ${vipTypeText} faol!` : 'VIP imkoniyatlarini oching'}</h3>
       <p style="text-align:left;margin-bottom:10px;">
-        Kelajak turlarni oldindan ko'ring (botdan skrinshot himoyasi bilan) va kerak bo'lsa o'yiningizni ko'chirish so'rovini yuboring.
+        Barcha kelajak turlarni oldindan ko'ring (botdan skrinshot himoyasi bilan) va kerak bo'lsa o'yiningizni qoldirish so'rovini yuboring.
       </p>
 
       <div class="vip-perks-box">
-        <div>✓ <b>Kelajak turlar:</b> Telegram botdan <code>protect_content</code> (skrinshot bloklangan) jadval + watermark ko'rinish</div>
-        <div>✓ <b>O'yinni ko'chirish:</b> Band bo'lsangiz o'yiningizni qoldirish so'rovini yuborish</div>
-        <div>✓ <b>VIP nishoni:</b> Turnir jadvali va profilda oltin VIP belgisi</div>
+        <div>${UI.icon('check', 13)} <b>Kelajak turlar:</b> Telegram botdan <code>protect_content</code> (skrinshot bloklangan) jadval + watermark ko'rinish</div>
+        <div>${UI.icon('check', 13)} <b>O'yinni qoldirish:</b> Band bo'lsangiz o'yiningizni ko'chirish so'rovini yuborish</div>
+        <div>${UI.icon('check', 13)} <b>VIP nishoni:</b> Turnir jadvali va profilda VIP belgisi</div>
       </div>
 
       ${isVip ? `
         <button type="button" class="pill on" style="width:100%;margin-bottom:10px;" onclick="ExtrasView.closeVipModal(); ExtrasView.openVipFutureRoundsModal();">
-          👑 Kelajak turlarni ko'rish (Himoyalangan)
+          ${UI.icon('crown', 15)}
+          <span>Kelajak turlarni ko'rish (Himoyalangan)</span>
         </button>
       ` : ''}
 
@@ -299,7 +300,7 @@ const ExtrasView = {
             <span>Joriy turnir oxirigacha</span>
           </button>
           <button type="button" class="vip-plan-card ${this._vipPlan === 'permanent' ? 'selected' : ''}" onclick="ExtrasView.selectVipPlan('permanent')">
-            <small>DOIMIY VIP</small>
+            <small>BUTUNLAY</small>
             <strong>49 000 so'm</strong>
             <span>Barcha mavsumlar uchun</span>
           </button>
@@ -363,30 +364,32 @@ const ExtrasView = {
 
     UI.modal('vipFutureModal', `
       <div class="pp-modal-head">
-        <span class="tag-vip" style="font-size:11px;padding:3px 9px;">👑 VIP KELAJAK TURLAR</span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('vipFutureModal')" aria-label="Yopish">✕</button>
+        <span class="tag-vip" style="font-size:11px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px;">${UI.icon('crown', 13)} <span>VIP KELAJAK TURLAR</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('vipFutureModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
       <div style="padding:24px;text-align:center;"><div class="spinner"></div></div>
     `, { maxWidth: '450px' });
 
     try {
       const res = await API.getVipFutureRounds(code);
-      const wm = res.watermark || '@vip';
+      const rawWm = String(res.watermark || '@vip').trim();
+      const wm = rawWm.includes('VIP') ? rawWm : `${rawWm} • VIP`;
       const matches = res.futureMatches || [];
 
       UI.toast(res.message || "Kelajak turlar botga himoyalangan (protect_content) holda yuborildi!", 'success', 4000);
 
-      // Build diagonal watermark tile items
+      // Build diagonal watermark tile items ("@username • VIP")
       const wmItems = Array.from({ length: 18 }).map(() => `<span>${this.escape(wm)}</span>`).join('');
 
       UI.modal('vipFutureModal', `
         <div class="pp-modal-head">
-          <span class="tag-vip" style="font-size:11px;padding:3px 9px;">👑 VIP • ${this.escape(res.leagueCode || code)} LIGA</span>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('vipFutureModal')" aria-label="Yopish">✕</button>
+          <span class="tag-vip" style="font-size:11px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px;">${UI.icon('crown', 13)} <span>VIP • ${this.escape(res.leagueCode || code)} LIGA</span></span>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('vipFutureModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
         </div>
 
-        <div class="vip-protect-banner">
-          🔒 Telegram botga <b>skrinshot va forward bloklangan</b> (<code>protect_content</code>) nusxa yuborildi.
+        <div class="vip-protect-banner" style="display:flex;align-items:center;gap:7px;">
+          ${UI.icon('lock', 14)}
+          <span>Telegram botga <b>skrinshot va forward bloklangan</b> (<code>protect_content</code>) nusxa yuborildi.</span>
         </div>
 
         <div class="vip-protected-sheet" id="vipProtectedSheet">
@@ -427,8 +430,8 @@ const ExtrasView = {
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
     UI.modal('vipPostponeModal', `
       <div class="pp-modal-head">
-        <span class="tag-vip" style="font-size:11px;padding:3px 9px;">⏰ VIP O'YIN KO'CHIRISH</span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('vipPostponeModal')" aria-label="Yopish">✕</button>
+        <span class="tag-vip" style="font-size:11px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px;">${UI.icon('clock', 13)} <span>VIP O'YIN KO'CHIRISH</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('vipPostponeModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
       <h3 style="text-align:left;margin-bottom:4px;">O'yinni qoldirish so'rovi</h3>
       <p style="text-align:left;margin-bottom:12px;">${this.escape(matchTitle || 'Joriy tur uchrashuvi')}</p>
@@ -487,8 +490,8 @@ const ExtrasView = {
 
     UI.modal('puskasModal', `
       <div class="pp-modal-head">
-        <span class="admin-badge badge-cyan">🎬 PUSKAS MUKOFOTI</span>
-        <button type="button" class="pp-close-btn" onclick="ExtrasView.closePuskasModal()" aria-label="Yopish">✕</button>
+        <span class="admin-badge badge-cyan">${UI.icon('video', 13)} <span>PUSKAS SOVRINI</span></span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closePuskasModal()" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
       <div style="padding:24px;text-align:center;"><div class="spinner"></div></div>
     `, { maxWidth: '460px' });
@@ -514,26 +517,28 @@ const ExtrasView = {
 
     UI.modal('puskasModal', `
       <div class="pp-modal-head">
-        <span class="admin-badge badge-cyan">🎬 PUSKAS • ENG CHIROYLI GOLLAR</span>
-        <button type="button" class="pp-close-btn" onclick="ExtrasView.closePuskasModal()" aria-label="Yopish">✕</button>
+        <span class="admin-badge badge-cyan">${UI.icon('video', 13)} <span>PUSKAS SOVRINI</span></span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closePuskasModal()" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-        <p style="margin:0;text-align:left;font-size:12.5px;">Takroriy efirdan olingan max 20 soniyalik gollar.</p>
+        <p style="margin:0;text-align:left;font-size:12.5px;">Takroriy efirdan (Replay) olingan max 20 soniyalik gollar.</p>
         <button type="button" class="pill on" style="padding:7px 12px;font-size:12px;min-height:34px;flex-shrink:0;" onclick="ExtrasView.openPuskasUploadModal()">
-          + Gol yuklash
+          ${UI.icon('plus', 13)}
+          <span>Gol yuklash</span>
         </button>
       </div>
 
       ${pending.length > 0 ? `
-        <div class="pg-alert-warn" style="margin-bottom:10px;padding:8px 10px;font-size:12px;">
-          ⏳ Sizning <b>${pending.length} ta</b> Puskas golingiz admin tasdiqlashini kutmoqda.
+        <div class="pg-alert-warn" style="margin-bottom:10px;padding:8px 10px;font-size:12px;display:flex;align-items:center;gap:6px;">
+          ${UI.icon('clock', 14)}
+          <span>Sizning <b>${pending.length} ta</b> Puskas golingiz admin tasdiqlashini kutmoqda.</span>
         </div>
       ` : ''}
 
       <div class="puskas-list-scroll">
         ${goals.length === 0 ? `
           <div class="cup-empty-box">
-            <div style="font-size:28px;margin-bottom:6px;">⚽</div>
+            <div style="color:var(--cyan);margin-bottom:8px;">${UI.icon('video', 30)}</div>
             <strong>Hali tasdiqlangan Puskas goli yo'q</strong>
             <p>Eng chiroyli golingiz takroriy efirini (max 20s) birinchi bo'lib yuklang!</p>
           </div>
@@ -557,7 +562,8 @@ const ExtrasView = {
               <div class="puskas-card-foot">
                 <span style="font-size:12px;color:var(--text-secondary);">Ovozlar: <b style="color:#fff;" id="puskasVotes_${g.id}">${g.votes_count || 0}</b></span>
                 <button type="button" class="pill ${g.has_voted ? 'on' : ''}" id="puskasVoteBtn_${g.id}" style="min-height:32px;padding:4px 12px;font-size:12px;" onclick="ExtrasView.votePuskas(${g.id})">
-                  ${g.has_voted ? '★ Ovoz berildi' : '☆ Ovoz berish'}
+                  ${UI.icon('star', 13)}
+                  <span>${g.has_voted ? 'Ovoz berildi' : 'Ovoz berish'}</span>
                 </button>
               </div>
             </div>
@@ -576,7 +582,7 @@ const ExtrasView = {
       if (cntEl) cntEl.textContent = String(res.votes_count ?? 0);
       if (btn) {
         btn.classList.toggle('on', Boolean(res.voted));
-        btn.textContent = res.voted ? '★ Ovoz berildi' : '☆ Ovoz berish';
+        btn.innerHTML = `${UI.icon('star', 13)} <span>${res.voted ? 'Ovoz berildi' : 'Ovoz berish'}</span>`;
       }
       UI.toast(res.message || 'Ovoz yangilandi', 'success', 2000);
     } catch (err) {
@@ -591,8 +597,8 @@ const ExtrasView = {
 
     UI.modal('puskasUploadModal', `
       <div class="pp-modal-head">
-        <span class="admin-badge badge-cyan">PUSKAS GOL YUKLASH</span>
-        <button type="button" class="pp-close-btn" onclick="ExtrasView.closePuskasUploadModal()" aria-label="Yopish">✕</button>
+        <span class="admin-badge badge-cyan">${UI.icon('video', 13)} <span>PUSKAS GOL YUKLASH</span></span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closePuskasUploadModal()" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
       <h3 style="text-align:left;margin-bottom:4px;">Gol videosini yuklang</h3>
       <p style="text-align:left;margin-bottom:12px;">Faqat takroriy efirdan olingan, davomiyligi maksimal <b>20 soniya</b> bo'lgan video (MP4/WebM).</p>
@@ -661,7 +667,7 @@ const ExtrasView = {
       this._puskasVideoFile = file;
       this._puskasVideoDuration = Math.max(1, dur || 15);
       if (statusEl) {
-        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--win);font-weight:600;">✓ ${this.escape(file.name)} (${this._puskasVideoDuration}s)</div>`;
+        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--win);font-weight:600;display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>${this.escape(file.name)} (${this._puskasVideoDuration}s)</span></div>`;
       }
     };
     tempVid.onerror = () => {
@@ -670,7 +676,7 @@ const ExtrasView = {
       this._puskasVideoFile = file;
       this._puskasVideoDuration = 15;
       if (statusEl) {
-        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--win);font-weight:600;">✓ ${this.escape(file.name)} (tayyor)</div>`;
+        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--win);font-weight:600;display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>${this.escape(file.name)} (tayyor)</span></div>`;
       }
     };
     tempVid.src = url;

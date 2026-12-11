@@ -1,102 +1,311 @@
 /**
- * Turnir Jadvali (Standings View) — 4 Liga (A, B, C, D) + 32 Klub Logosi + O'yinchi Profili + Lichkalar
- * eFootball 2026 Dark Mode Mobile UI — 100% O'zbekcha
+ * Turnir Jadvali (Standings View) — eFootball Superliga
+ * 100% Emoji'siz (faqat Lucide SVG ikonkalari) • Pure Dark Mode • 100% O'zbekcha
  * Features:
- * - A Liga | B Liga | C Liga | D Liga top switcher (auto-opens user's own league)
- * - ChL (1–4 green left border) & Challenge League (5–8 cyan left border) zones
- * - 26x26px Club logo + Club name + Player subtitle + O', G', M, +/-, O
- * - Clickable club row -> Dark-mode Player Profile modal + Telegram Lichka (t.me/username)
- * - Quick modals: Lichkalar, ChL / Chellenj, Puskas
+ * - Tepadagi 2 ta rasmli "Xalqaro Kuboklar & Reglament" banner kartasi (ChL TOP 1–4, Chellenj 5–8)
+ * - Ishtirokchi: faqat o'z ligasi + "Boshqa ligalar" bottom-sheet + "Mening ligamga qaytish"
+ * - Tomoshabin: "Turnirga qo'shilish" CTA banner + ochiq A / B / C / D liga tugmalari
+ * - Sub-tablar: Jadval | Lichkalar | To'purarlar
+ * - 1–4 o'rinlar: #38bdf8 (ChL), 5–8 o'rinlar: #34d399 (Chellenj Liga)
+ * - Klub ustiga bosilganda: O'yinchi Profili modali + 1 bosishda Telegram lichka
  */
 const StandingsView = {
   showSetB: false,
+  activeSubTab: 'table', // 'table' | 'contacts' | 'scorers'
   previousPositions: new Map(),
   previousScores: new Map(),
   currentStandings: [],
   currentLeague: null,
   divisions: [],
+  _contactsCache: [],
+  _scorersCache: [],
 
   getActiveCode() {
     return (window.App && App.activeLeagueCode) ? App.activeLeagueCode : 'A';
   },
 
-  async render(container) {
+  getOwnCode() {
+    return (window.App && typeof App.getOwnLeagueCode === 'function')
+      ? App.getOwnLeagueCode()
+      : (window.App?.currentUser?.league_code || 'A');
+  },
+
+  isRegisteredPlayer() {
+    return Boolean(window.App?.currentUser?.league_code);
+  },
+
+  renderCupBannersHtml() {
+    return `
+      <div class="cup-banners-grid" id="cupBannersGrid">
+        <button
+          type="button"
+          class="cup-banner-card cup-banner-ucl"
+          id="cupBannerUcl"
+          onclick="if(window.PlayoffBracketView) PlayoffBracketView.openCupInfoModal('UCL')"
+        >
+          <svg class="cup-banner-art" viewBox="0 0 120 120" aria-hidden="true">
+            <path d="M36 22 H84 L79 58 C77 77 69 89 60 91 C51 89 43 77 41 58 Z" fill="currentColor" opacity="0.22"/>
+            <path d="M37 28 C16 22 15 60 35 71" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" opacity="0.28"/>
+            <path d="M83 28 C104 22 105 60 85 71" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" opacity="0.28"/>
+            <path d="M52 90 H68 L66 106 H54 Z" fill="currentColor" opacity="0.25"/>
+            <path d="M40 106 H80 L85 116 H35 Z" fill="currentColor" opacity="0.28"/>
+          </svg>
+          <div class="cup-banner-top">
+            <span class="cup-banner-badge badge-ucl-pill">TOP 1–4</span>
+            <span class="cup-banner-icon-pill ucl">${UI.icon('trophy', 15)}</span>
+          </div>
+          <div class="cup-banner-body">
+            <strong>CHEMPIONLAR LIGASI</strong>
+            <span class="cup-banner-link">
+              <span>Reglament va setka</span>
+              ${UI.icon('arrow-right', 13)}
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          class="cup-banner-card cup-banner-challenge"
+          id="cupBannerChallenge"
+          onclick="if(window.PlayoffBracketView) PlayoffBracketView.openCupInfoModal('CHALLENGE')"
+        >
+          <svg class="cup-banner-art" viewBox="0 0 120 120" aria-hidden="true">
+            <path d="M60 12 L98 26 V62 C98 88 80 107 60 115 C40 107 22 88 22 62 V26 Z" fill="currentColor" opacity="0.22"/>
+            <polygon points="60,36 66,51 82,52 69,62 74,78 60,68 46,78 51,62 38,52 54,51" fill="currentColor" opacity="0.28"/>
+          </svg>
+          <div class="cup-banner-top">
+            <span class="cup-banner-badge badge-ch-pill">5–8 O'RINLAR</span>
+            <span class="cup-banner-icon-pill challenge">${UI.icon('shield', 15)}</span>
+          </div>
+          <div class="cup-banner-body">
+            <strong>CHELLENJ LIGA</strong>
+            <span class="cup-banner-link">
+              <span>Reglament va setka</span>
+              ${UI.icon('arrow-right', 13)}
+            </span>
+          </div>
+        </button>
+      </div>
+    `;
+  },
+
+  renderLeagueFocusBarHtml() {
     const activeCode = this.getActiveCode();
+    const isPlayer = this.isRegisteredPlayer();
+
+    if (!isPlayer) {
+      // Tomoshabin (ro'yxatdan o'tmagan mehmon): CTA + ochiq A/B/C/D tugmalari
+      const divPills = ['A', 'B', 'C', 'D'].map(code => {
+        const isActive = activeCode === code;
+        return `
+          <button
+            type="button"
+            class="spectator-div-btn ${isActive ? 'active' : ''}"
+            data-div-code="${code}"
+            onclick="StandingsView.switchLeague('${code}')"
+          >
+            <span>${code} Liga</span>
+          </button>
+        `;
+      }).join('');
+
+      return `
+        <div class="spectator-cta-banner" id="spectatorJoinBanner">
+          <div class="spectator-cta-text">
+            <strong>Turnirda ishtirok eting</strong>
+            <span>Klub tanlab ${activeCode} Liga yoki boshqa divizionga qo'shiling</span>
+          </div>
+          <button
+            type="button"
+            class="pill on spectator-cta-btn"
+            id="btnSpectatorJoinCta"
+            onclick="if(window.App) App.showRegisterModal(StandingsView.getActiveCode())"
+          >
+            <span>Turnirga qo'shilish</span>
+            ${UI.icon('arrow-right', 14)}
+          </button>
+        </div>
+
+        <div class="spectator-div-bar" id="spectatorDivisionBar" role="tablist" aria-label="Ligalar">
+          ${divPills}
+        </div>
+      `;
+    }
+
+    // Ro'yxatdan o'tgan o'yinchi: faqat o'z ligasi + "Boshqa ligalar" bottom-sheet trigger
+    const ownCode = this.getOwnCode();
+    const isObservingOther = activeCode !== ownCode;
+
+    if (isObservingOther) {
+      return `
+        <div class="league-return-bar" id="leagueReturnBar">
+          <span class="league-observe-pill">
+            ${UI.icon('eye', 13)}
+            <span>${activeCode} Liga • Kuzatish</span>
+          </span>
+          <button
+            type="button"
+            class="league-return-btn"
+            id="btnBackToOwnLeague"
+            onclick="StandingsView.switchLeague('${ownCode}')"
+          >
+            <span>Mening ligamga qaytish</span>
+            ${UI.icon('arrow-right', 14)}
+          </button>
+        </div>
+        <div class="league-focus-row">
+          <div class="league-focus-left">
+            <span class="league-own-title">
+              <b>${activeCode} Liga</b>
+              <span class="league-own-sub">Kuzatish rejimi</span>
+            </span>
+          </div>
+          <button type="button" class="other-leagues-trigger" id="btnOtherLeagues" onclick="StandingsView.openOtherLeaguesSheet()">
+            <span>Boshqa ligalar</span>
+            ${UI.icon('chevron-down', 14)}
+          </button>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="league-focus-row">
+        <div class="league-focus-left">
+          <span class="league-own-title" id="ownLeagueLabel">
+            <b>${activeCode} Liga</b>
+            <span class="league-own-dot"></span>
+            <span class="league-own-sub">Mening ligam</span>
+          </span>
+        </div>
+        <button type="button" class="other-leagues-trigger" id="btnOtherLeagues" onclick="StandingsView.openOtherLeaguesSheet()">
+          <span>Boshqa ligalar</span>
+          ${UI.icon('chevron-down', 14)}
+        </button>
+      </div>
+    `;
+  },
+
+  renderSubTabsHtml() {
+    const t = this.activeSubTab || 'table';
+    return `
+      <div class="standings-subtabs" id="standingsSubTabs" role="tablist" aria-label="Jadval bo'limlari">
+        <button type="button" class="standings-subtab-btn ${t === 'table' ? 'active' : ''}" id="subTabTable" onclick="StandingsView.switchSubTab('table')">
+          ${UI.icon('trophy', 14)}
+          <span>Jadval</span>
+        </button>
+        <button type="button" class="standings-subtab-btn ${t === 'contacts' ? 'active' : ''}" id="subTabContacts" onclick="StandingsView.switchSubTab('contacts')">
+          ${UI.icon('message-circle', 14)}
+          <span>Lichkalar</span>
+        </button>
+        <button type="button" class="standings-subtab-btn ${t === 'scorers' ? 'active' : ''}" id="subTabScorers" onclick="StandingsView.switchSubTab('scorers')">
+          ${UI.icon('flame', 14)}
+          <span>To'purarlar</span>
+        </button>
+      </div>
+    `;
+  },
+
+  async render(container) {
     container.innerHTML = `
       <section class="view-section">
-        <div class="view-header">
+        <!-- 1. Tepadagi Rasmli Xalqaro Kuboklar & Reglament Bannerlari -->
+        ${this.renderCupBannersHtml()}
+
+        <!-- 2. Ishtirokchi vs Tomoshabin Liga Header -->
+        <div class="league-focus-wrap" id="leagueFocusBar">
+          ${this.renderLeagueFocusBarHtml()}
+        </div>
+
+        <!-- 3. Sarlavha & Liga holati -->
+        <div class="view-header" style="margin-top: 8px; margin-bottom: 10px;">
           <div class="view-title-row">
-            <svg class="i" viewBox="0 0 24 24">
-              <path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 20h8"/>
-            </svg>
+            ${UI.icon('trophy', 20)}
             <h1>Turnir jadvali</h1>
           </div>
-          <p class="view-subtitle" id="leagueSubtitle">A, B, C, D ligalar • Ochko: g'alaba 3 • durang 1</p>
+          <p class="view-subtitle" id="leagueSubtitle">Yuklanmoqda...</p>
         </div>
 
-        <!-- 4-Division Compact Switcher (A | B | C | D) -->
-        <div class="league-switcher-bar" id="leagueSwitcherBar" role="tablist" aria-label="Ligalar">
-          ${['A', 'B', 'C', 'D'].map(code => `
-            <button
-              type="button"
-              role="tab"
-              aria-selected="${code === activeCode ? 'true' : 'false'}"
-              class="league-tab-btn ${code === activeCode ? 'active' : ''}"
-              data-league-code="${code}"
-              onclick="StandingsView.switchLeague('${code}')"
-            >
-              ${code} Liga
-            </button>
-          `).join('')}
+        <!-- 4. Sub-tablar: Jadval | Lichkalar | To'purarlar -->
+        <div id="standingsSubTabsWrap">
+          ${this.renderSubTabsHtml()}
         </div>
 
-        <!-- Quick Action Chips: Lichkalar, ChL / Chellenj, Puskas -->
-        <div class="quick-tools-row">
-          <button type="button" class="quick-tool-chip" id="btnOpenContacts" onclick="StandingsView.openContactsModal()">
-            <svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span>Lichkalar</span>
-          </button>
-          <button type="button" class="quick-tool-chip" id="btnOpenCups" onclick="if(window.ExtrasView) ExtrasView.openCupsModal()">
-            <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M8.5 13.5 7 22l5-3 5 3-1.5-8.5"/></svg>
-            <span>ChL / Chellenj</span>
-          </button>
-          <button type="button" class="quick-tool-chip" id="btnOpenPuskas" onclick="if(window.ExtrasView) ExtrasView.openPuskasModal()">
-            <svg class="i" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-            <span>Puskas</span>
-          </button>
-        </div>
-
-        <!-- Table Box Container -->
-        <div class="table-box" id="tableBoxContainer">
-          <div class="table-header-row ${this.showSetB ? 'cols-b' : 'cols-a'}" id="tableHeaderRow">
-            ${this.renderHeaderHtml()}
-          </div>
-          <div id="tableBodyRows">
-            <div style="padding: 32px 16px; text-align: center;">
-              <div class="spinner"></div>
-              <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
-                Jadval yuklanmoqda...
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Zone Legend -->
-        <div class="zone-legend-bar">
-          <span class="zone-legend-item"><i class="zone-dot zone-ucl"></i>1–4: ChL zonasi</span>
-          <span class="zone-legend-item"><i class="zone-dot zone-challenge"></i>5–8: Chellenj zonasi</span>
-          <span class="zone-legend-hint">Klub ustiga bosing → Profil</span>
-        </div>
-
-        <!-- Toggle Table Columns Button -->
-        <div class="center-btn-row">
-          <button class="pill" id="switchInfoBtn" onclick="StandingsView.toggleInfo()" type="button">
-            ${this.showSetB ? 'Asosiy jadval' : 'Gollar statistikasi'}
-          </button>
+        <!-- 5. Sub-tab Kontenti -->
+        <div id="standingsTabContent">
+          ${this.renderTablePanelShell()}
         </div>
       </section>
     `;
 
+    await this.loadActiveSubTab();
+  },
+
+  renderTablePanelShell() {
+    return `
+      <div class="table-box" id="tableBoxContainer">
+        <div class="table-header-row ${this.showSetB ? 'cols-b' : 'cols-a'}" id="tableHeaderRow">
+          ${this.renderHeaderHtml()}
+        </div>
+        <div id="tableBodyRows">
+          <div style="padding: 32px 16px; text-align: center;">
+            <div class="spinner"></div>
+            <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
+              Jadval yuklanmoqda...
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="zone-legend-bar">
+        <span class="zone-legend-item"><i class="zone-dot zone-ucl"></i>1–4: ChL</span>
+        <span class="zone-legend-item"><i class="zone-dot zone-challenge"></i>5–8: Chellenj Liga</span>
+        <span class="zone-legend-hint">Klub ustiga bosing</span>
+      </div>
+
+      <div class="center-btn-row">
+        <button class="pill" id="switchInfoBtn" onclick="StandingsView.toggleInfo()" type="button">
+          ${UI.icon('bar-chart-2', 14)}
+          <span>${this.showSetB ? 'Asosiy jadval' : 'Gollar statistikasi'}</span>
+        </button>
+      </div>
+    `;
+  },
+
+  updateLeagueHeaderBar() {
+    const bar = document.getElementById('leagueFocusBar');
+    if (bar) {
+      bar.innerHTML = this.renderLeagueFocusBarHtml();
+    }
+  },
+
+  async switchSubTab(tab) {
+    if (!['table', 'contacts', 'scorers'].includes(tab)) return;
+    if (this.activeSubTab === tab && document.getElementById('standingsTabContent')) {
+      return;
+    }
+    this.activeSubTab = tab;
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+
+    const tabsWrap = document.getElementById('standingsSubTabsWrap');
+    if (tabsWrap) tabsWrap.innerHTML = this.renderSubTabsHtml();
+
+    await this.loadActiveSubTab();
+  },
+
+  async loadActiveSubTab() {
+    const content = document.getElementById('standingsTabContent');
+    if (!content) return;
+
+    if (this.activeSubTab === 'contacts') {
+      await this.renderInlineContacts(content);
+      return;
+    }
+    if (this.activeSubTab === 'scorers') {
+      await this.renderInlineScorers(content);
+      return;
+    }
+
+    content.innerHTML = this.renderTablePanelShell();
     await this.loadData();
   },
 
@@ -106,14 +315,124 @@ const StandingsView = {
       App.setActiveLeague(code);
     }
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.closeOtherLeaguesSheet();
+    this.updateLeagueHeaderBar();
 
-    document.querySelectorAll('#leagueSwitcherBar .league-tab-btn').forEach(btn => {
-      const isAct = btn.getAttribute('data-league-code') === code;
-      btn.classList.toggle('active', isAct);
-      btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
-    });
+    if (window.App && App.currentView !== 'standings') {
+      App.navigateTo('standings');
+      return;
+    }
+    this.loadActiveSubTab();
+  },
 
-    this.loadData();
+  async openOtherLeaguesSheet() {
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.closeOtherLeaguesSheet(true);
+
+    let divisions = this.divisions || [];
+    try {
+      const res = await API.getLeagues();
+      if (res && Array.isArray(res.leagues)) {
+        divisions = res.leagues;
+        this.divisions = divisions;
+      }
+    } catch (e) {}
+
+    const ownCode = window.App?.currentUser?.league_code || null;
+    const activeCode = this.getActiveCode();
+
+    const divisionItemsHtml = ['A', 'B', 'C', 'D'].map(code => {
+      const d = divisions.find(x => x.code === code) || { code, active_count: 0, participant_limit: code === 'A' ? 14 : 10 };
+      const isMine = ownCode === code;
+      const isCurrent = activeCode === code;
+      return `
+        <button
+          type="button"
+          class="bs-league-row ${isCurrent ? 'is-current' : ''}"
+          data-sheet-league="${code}"
+          onclick="StandingsView.switchLeague('${code}')"
+        >
+          <div class="bs-league-left">
+            <span class="bs-league-code ${isMine ? 'is-mine' : ''}">${code}</span>
+            <div class="bs-league-text">
+              <strong>${code} Liga</strong>
+              <small>${d.active_count || 0} / ${d.participant_limit || (code === 'A' ? 14 : 10)} jamoa</small>
+            </div>
+          </div>
+          ${isMine
+            ? '<span class="bs-badge bs-badge-mine">MENING LIGAM</span>'
+            : '<span class="bs-badge bs-badge-watch">Kuzatish</span>'
+          }
+        </button>
+      `;
+    }).join('');
+
+    const sheetHtml = `
+      <div class="bottom-sheet-overlay" id="otherLeaguesSheet" onclick="if(event.target===this) StandingsView.closeOtherLeaguesSheet()">
+        <div class="bottom-sheet-panel" role="dialog" aria-modal="true" aria-label="Boshqa ligalar">
+          <div class="bottom-sheet-handle"></div>
+          <div class="bottom-sheet-head">
+            <h3>Ligalar va Xalqaro Kuboklar</h3>
+            <button type="button" class="pp-close-btn" onclick="StandingsView.closeOtherLeaguesSheet()" aria-label="Yopish">
+              ${UI.icon('x', 15)}
+            </button>
+          </div>
+
+          <div class="bs-section-label">DIVIZIONLAR</div>
+          <div class="bs-list">
+            ${divisionItemsHtml}
+          </div>
+
+          <div class="bs-section-label" style="margin-top: 14px;">XALQARO KUBOKLAR</div>
+          <div class="bs-list">
+            <button
+              type="button"
+              class="bs-league-row bs-row-ucl"
+              id="bsOpenUclBtn"
+              onclick="StandingsView.closeOtherLeaguesSheet(); if(window.PlayoffBracketView) PlayoffBracketView.openFullScreenOverlay('UCL')"
+            >
+              <div class="bs-league-left">
+                <span class="bs-league-code bs-icon-ucl">${UI.icon('trophy', 16)}</span>
+                <div class="bs-league-text">
+                  <strong>Chempionlar Ligasi</strong>
+                  <small>Top 1–4 jamoalar • UEFA Road to Final</small>
+                </div>
+              </div>
+              <span class="bs-badge bs-badge-ucl">PLEY-OFF</span>
+            </button>
+
+            <button
+              type="button"
+              class="bs-league-row bs-row-challenge"
+              id="bsOpenChallengeBtn"
+              onclick="StandingsView.closeOtherLeaguesSheet(); if(window.PlayoffBracketView) PlayoffBracketView.openFullScreenOverlay('CHALLENGE')"
+            >
+              <div class="bs-league-left">
+                <span class="bs-league-code bs-icon-challenge">${UI.icon('shield', 16)}</span>
+                <div class="bs-league-text">
+                  <strong>Chellenj Liga</strong>
+                  <small>5–8-o'rin jamoalar • Pley-off setkasi</small>
+                </div>
+              </div>
+              <span class="bs-badge bs-badge-challenge">PLEY-OFF</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.body.insertAdjacentHTML('beforeend', sheetHtml);
+  },
+
+  closeOtherLeaguesSheet(immediate = false) {
+    const el = document.getElementById('otherLeaguesSheet');
+    if (!el) return;
+    if (immediate) {
+      el.remove();
+      return;
+    }
+    el.classList.add('closing');
+    setTimeout(() => el.remove(), 180);
   },
 
   renderHeaderHtml() {
@@ -151,7 +470,7 @@ const StandingsView = {
 
     const switchBtn = document.getElementById('switchInfoBtn');
     if (switchBtn) {
-      switchBtn.textContent = this.showSetB ? 'Asosiy jadval' : 'Gollar statistikasi';
+      switchBtn.innerHTML = `${UI.icon('bar-chart-2', 14)}<span>${this.showSetB ? 'Asosiy jadval' : 'Gollar statistikasi'}</span>`;
     }
 
     this.renderRows(this.currentStandings, false);
@@ -168,12 +487,7 @@ const StandingsView = {
       const league = data.league || {};
       this.currentLeague = league;
 
-      // Sync switcher UI
-      document.querySelectorAll('#leagueSwitcherBar .league-tab-btn').forEach(btn => {
-        const isAct = btn.getAttribute('data-league-code') === code;
-        btn.classList.toggle('active', isAct);
-        btn.setAttribute('aria-selected', isAct ? 'true' : 'false');
-      });
+      this.updateLeagueHeaderBar();
 
       const sub = document.getElementById('leagueSubtitle');
       if (sub && league.name) {
@@ -228,7 +542,7 @@ const StandingsView = {
         <div style="padding: 34px 16px; text-align: center;">
           <div style="font-weight: 700; font-size: 16px; color: var(--white); margin-bottom: 6px;">${code} Ligada hali ishtirokchilar yo'q</div>
           <div style="color: var(--muted); font-size: 13px; margin-bottom: 16px;">
-            ${currentUser ? "Tez orada bu ligaga jamoalar qo'shiladi." : "Klub tanlab birinchi bo‘lib ro‘yxatdan o‘ting."}
+            ${currentUser ? "Tez orada bu ligaga jamoalar qo'shiladi." : "Klub tanlab birinchi bo'lib ro'yxatdan o'ting."}
           </div>
           ${!currentUser ? `
             <button class="pill on" onclick="App.showRegisterModal('${code}')" type="button">
@@ -273,7 +587,6 @@ const StandingsView = {
 
       let statCells = '';
       if (this.showSetB) {
-        // Set B: O', D, UG, O'G
         statCells = `
           <span class="col-num-mp ${p.played === 0 ? 'dimmed-zero' : ''}">${p.played || 0}</span>
           <span class="col-num-d ${p.drawn === 0 ? 'dimmed-zero' : ''}">${p.drawn || 0}</span>
@@ -281,7 +594,6 @@ const StandingsView = {
           <span class="col-num-a ${p.goals_against === 0 ? 'dimmed-zero' : ''}">${p.goals_against || 0}</span>
         `;
       } else {
-        // Set A (default): O', G', M, +/-
         statCells = `
           <span class="col-num-mp ${p.played === 0 ? 'dimmed-zero' : ''}">${p.played || 0}</span>
           <span class="col-num-w ${p.won === 0 ? 'dimmed-zero' : ''}">${p.won || 0}</span>
@@ -334,7 +646,150 @@ const StandingsView = {
   },
 
   /**
-   * Dark-mode Player Profile Modal when clicking a club/row in Standings
+   * Inline Lichkalar Sub-Tab (searchable @username directory)
+   */
+  async renderInlineContacts(container) {
+    const code = this.getActiveCode();
+    container.innerHTML = `
+      <div class="inline-subpanel-box">
+        <div style="padding: 28px 16px; text-align: center;">
+          <div class="spinner"></div>
+          <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">Lichkalar yuklanmoqda...</div>
+        </div>
+      </div>
+    `;
+
+    try {
+      const res = await API.getLeagueContacts(code);
+      this._contactsCache = res.contacts || [];
+      if (res.league) {
+        const sub = document.getElementById('leagueSubtitle');
+        if (sub) sub.textContent = `${code} Liga • ${this._contactsCache.length} ta o'yinchi lichkasi`;
+      }
+
+      container.innerHTML = `
+        <div class="inline-subpanel-box" id="inlineContactsBox">
+          <div class="inline-search-wrap">
+            ${UI.icon('search', 16, 'inline-search-icon')}
+            <input
+              type="search"
+              id="inlineContactsSearch"
+              class="form-control inline-search-input"
+              placeholder="Klub, ism yoki @username qidirish..."
+              oninput="StandingsView.filterInlineContacts(this.value)"
+            />
+          </div>
+          <div class="inline-contacts-list" id="inlineContactsList">
+            ${this.renderContactsItems(this._contactsCache, false)}
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      container.innerHTML = `
+        <div class="state-box">
+          <h3 style="color: var(--loss);">Lichkalarni yuklab bo'lmadi</h3>
+          <p>${this.escape(err.message || 'Server xatosi')}</p>
+          <button type="button" class="pill on" onclick="StandingsView.loadActiveSubTab()">Qayta urinish</button>
+        </div>
+      `;
+    }
+  },
+
+  filterInlineContacts(q) {
+    const list = document.getElementById('inlineContactsList');
+    if (!list) return;
+    const query = String(q || '').trim().toLowerCase();
+    const filtered = query
+      ? this._contactsCache.filter(c =>
+          (c.club_name || '').toLowerCase().includes(query) ||
+          (c.player_name || '').toLowerCase().includes(query) ||
+          (c.username || '').toLowerCase().includes(query)
+        )
+      : this._contactsCache;
+    list.innerHTML = this.renderContactsItems(filtered, false);
+  },
+
+  /**
+   * Inline To'purarlar Sub-Tab (goals leaderboard)
+   */
+  async renderInlineScorers(container) {
+    const code = this.getActiveCode();
+    container.innerHTML = `
+      <div class="inline-subpanel-box">
+        <div style="padding: 28px 16px; text-align: center;">
+          <div class="spinner"></div>
+          <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">To'purarlar jadvali yuklanmoqda...</div>
+        </div>
+      </div>
+    `;
+
+    try {
+      const res = await API.getLeagueScorers(code);
+      this._scorersCache = res.scorers || [];
+      const sub = document.getElementById('leagueSubtitle');
+      if (sub) sub.textContent = `${code} Liga • Eng ko'p gol urgan jamoalar`;
+
+      if (!this._scorersCache.length) {
+        container.innerHTML = `
+          <div class="inline-subpanel-box" style="text-align:center;padding:30px 16px;">
+            <div style="color:var(--white);font-weight:700;font-size:15px;margin-bottom:4px;">${code} Ligada hali gollar yo'q</div>
+            <div style="color:var(--text-secondary);font-size:12.5px;">O'yinlar natijalari kiritilgach to'purarlar jadvali shu yerda chiqadi.</div>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = `
+        <div class="inline-subpanel-box" id="inlineScorersBox">
+          <div class="scorers-head-row">
+            <span>#</span>
+            <span style="text-align:left;padding-left:6px;">Klub / O'yinchi</span>
+            <span>O'</span>
+            <span>O'rt</span>
+            <span>Gol</span>
+          </div>
+          <div class="scorers-list">
+            ${this._scorersCache.map((s, idx) => {
+              const rank = idx + 1;
+              const isTop3 = rank <= 3;
+              const displayClub = s.club_name || s.player_name;
+              return `
+                <div
+                  class="scorer-row ${isTop3 ? 'is-top3' : ''}"
+                  role="button"
+                  tabindex="0"
+                  onclick="StandingsView.openPlayerProfile(${s.participant_id})"
+                >
+                  <span class="scorer-rank ${rank === 1 ? 'r1' : (rank === 2 ? 'r2' : (rank === 3 ? 'r3' : ''))}">${rank}</span>
+                  <div class="scorer-club">
+                    ${UI.clubLogoHtml(s.club_logo, displayClub, s.club_badge_color, 26)}
+                    <div class="scorer-club-meta">
+                      <strong>${this.escape(displayClub)} ${s.is_vip ? '<b class="tag-vip">VIP</b>' : ''}</strong>
+                      <small>${this.escape(s.player_name)}</small>
+                    </div>
+                  </div>
+                  <span class="scorer-num">${s.played || 0}</span>
+                  <span class="scorer-avg">${s.avg_goals ?? 0}</span>
+                  <span class="scorer-goals">${s.goals_for || 0}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      container.innerHTML = `
+        <div class="state-box">
+          <h3 style="color: var(--loss);">To'purarlarni yuklab bo'lmadi</h3>
+          <p>${this.escape(err.message || 'Server xatosi')}</p>
+          <button type="button" class="pill on" onclick="StandingsView.loadActiveSubTab()">Qayta urinish</button>
+        </div>
+      `;
+    }
+  },
+
+  /**
+   * Dark-mode Player Profile Modal when clicking a club/row
    */
   async openPlayerProfile(participantId) {
     if (!participantId) return;
@@ -350,7 +805,7 @@ const StandingsView = {
     try {
       const res = await API.getPlayerProfile(participantId);
       const pr = res.profile;
-      if (!pr) throw new Error("Profil topilmadi");
+      if (!pr) throw new Error('Profil topilmadi');
       const st = pr.stats || {};
       const gd = st.goal_diff || 0;
       const gdTxt = gd > 0 ? `+${gd}` : String(gd);
@@ -359,7 +814,9 @@ const StandingsView = {
       UI.modal('playerProfileModal', `
         <div class="pp-modal-head">
           <span class="admin-badge badge-cyan">${this.escape(pr.league_code || 'A')} Liga</span>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('playerProfileModal')" aria-label="Yopish">✕</button>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('playerProfileModal')" aria-label="Yopish">
+            ${UI.icon('x', 15)}
+          </button>
         </div>
 
         <div class="pp-hero">
@@ -402,7 +859,7 @@ const StandingsView = {
             data-tg-link="${this.escape(pr.telegram_link)}"
             onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))"
           >
-            <svg class="i" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>
+            ${UI.icon('send', 15)}
             <span>Telegram lichkasiga yozish (${this.escape(pr.username ? '@' + pr.username : pr.player_name)})</span>
           </button>
         ` : `
@@ -432,17 +889,16 @@ const StandingsView = {
   },
 
   /**
-   * Lichkalar Modal: all clubs & @username links in selected league with instant search
+   * Lichkalar Modal (backward-compatible entrypoint from Profile/other screens)
    */
-  _contactsCache: [],
   async openContactsModal(leagueCode = null) {
     const code = leagueCode || this.getActiveCode();
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
 
     UI.modal('contactsModal', `
       <div class="pp-modal-head">
-        <span class="admin-badge badge-cyan">${this.escape(code)} Liga • Lichkalar</span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('contactsModal')" aria-label="Yopish">✕</button>
+        <span class="admin-badge badge-cyan">${UI.icon('message-circle', 13)} <span>${this.escape(code)} Liga • Lichkalar</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('contactsModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
       <h3 style="text-align:left;margin-bottom:4px;">O'yinchilar lichkalari</h3>
       <p style="text-align:left;margin-bottom:10px;">Raqibingiz bilan o'yin vaqtini kelishish uchun to'g'ridan-to'g'ri yozing.</p>
@@ -454,8 +910,8 @@ const StandingsView = {
       this._contactsCache = res.contacts || [];
       UI.modal('contactsModal', `
         <div class="pp-modal-head">
-          <span class="admin-badge badge-cyan">${this.escape(code)} Liga • Lichkalar (${this._contactsCache.length})</span>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('contactsModal')" aria-label="Yopish">✕</button>
+          <span class="admin-badge badge-cyan">${UI.icon('message-circle', 13)} <span>${this.escape(code)} Liga • Lichkalar (${this._contactsCache.length})</span></span>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('contactsModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
         </div>
         <h3 style="text-align:left;margin-bottom:8px;">O'yinchilar lichkalari</h3>
         <input
@@ -467,7 +923,7 @@ const StandingsView = {
           oninput="StandingsView.filterContacts(this.value)"
         />
         <div class="contacts-list-scroll" id="contactsListBody">
-          ${this.renderContactsItems(this._contactsCache)}
+          ${this.renderContactsItems(this._contactsCache, true)}
         </div>
         <button type="button" class="pill" style="width:100%;margin-top:12px;" onclick="UI.closeModal('contactsModal')">Yopish</button>
       `);
@@ -488,16 +944,16 @@ const StandingsView = {
           (c.username || '').toLowerCase().includes(query)
         )
       : this._contactsCache;
-    list.innerHTML = this.renderContactsItems(filtered);
+    list.innerHTML = this.renderContactsItems(filtered, true);
   },
 
-  renderContactsItems(items) {
+  renderContactsItems(items, fromModal = false) {
     if (!items || items.length === 0) {
       return `<div class="admin-empty-text">Mos o'yinchi topilmadi.</div>`;
     }
     return items.map(c => `
       <div class="contact-item-row">
-        <div class="contact-item-left" onclick="UI.closeModal('contactsModal'); StandingsView.openPlayerProfile(${c.participant_id})" style="cursor:pointer;">
+        <div class="contact-item-left" onclick="${fromModal ? "UI.closeModal('contactsModal'); " : ''}StandingsView.openPlayerProfile(${c.participant_id})" style="cursor:pointer;">
           ${UI.clubLogoHtml(c.club_logo, c.club_name || c.player_name, c.club_badge_color, 30)}
           <div class="contact-item-text">
             <strong>${this.escape(c.club_name || c.player_name)} ${c.is_vip ? '<b class="tag-vip">VIP</b>' : ''}</strong>
@@ -511,7 +967,8 @@ const StandingsView = {
             data-tg-link="${this.escape(c.telegram_link)}"
             onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))"
           >
-            Yozish
+            ${UI.icon('message-circle', 13)}
+            <span>Yozish</span>
           </button>
         ` : `<span class="contact-no-dm">Yo'q</span>`}
       </div>

@@ -26,7 +26,7 @@ const UploadModal = {
       <div class="modal-overlay" id="uploadResultModal">
         <div class="modal-dialog upload-result-dialog">
           <div class="modal-header">
-            <h3>📸 O‘yin Skrinshotini Yuklash</h3>
+            <h3>O‘yin Skrinshotini Yuklash</h3>
             <button class="close-btn" onclick="UploadModal.close()">✕</button>
           </div>
 
@@ -55,14 +55,14 @@ const UploadModal = {
 
             <!-- Notice -->
             <div class="ocr-notice-pill mb-3">
-              <span>ℹ️ eFootball o‘yini tugagach chiqqan <b>yakuniy hisob va statistika</b> ekrani skrinshotini yuklang. AI/OCR hisobni avtomatik o‘qiydi.</span>
+              <span>eFootball o‘yini tugagach chiqqan <b>yakuniy hisob va statistika</b> ekrani skrinshotini yuklang. AI/OCR hisobni avtomatik o‘qiydi.</span>
             </div>
 
             <!-- Drop / File Upload Zone -->
             <div class="upload-dropzone" id="uploadDropzone" onclick="document.getElementById('screenshotFileInput').click()">
               <input type="file" id="screenshotFileInput" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="UploadModal.handleFileSelect(event)" />
               <div class="upload-drop-content" id="dropContent">
-                <div class="upload-icon">📷</div>
+                <div class="upload-icon">${UI.icon('camera', 26)}</div>
                 <div class="upload-text font-bold mt-2">Skrinshotni tanlang yoki tashlang</div>
                 <div class="text-xs text-muted mt-1">PNG, JPG, WebP (maks. 10MB)</div>
               </div>
@@ -78,14 +78,14 @@ const UploadModal = {
               <div class="ocr-preview-thumb-row d-flex gap-2 align-items-center mb-3">
                 <img id="screenshotPreviewImg" class="ocr-preview-thumb" src="" alt="Screenshot" />
                 <div>
-                  <div class="text-sm font-bold text-green">✅ Skrinshot tahlil qilindi</div>
+                  <div class="text-sm font-bold text-green">Skrinshot tahlil qilindi</div>
                   <div class="text-xs text-muted">Iltimos, aniqlangan hisobni tekshiring va tasdiqlang:</div>
                 </div>
               </div>
 
               <!-- AI Summary Pill if detected -->
               <div id="aiSummaryBox" class="ai-summary-pill mb-3" style="display:none;">
-                <span class="ai-spark-icon">✨ AI Tahlil:</span>
+                <span class="ai-spark-icon">AI Tahlil:</span>
                 <span class="ai-text" id="aiSummaryText"></span>
               </div>
 
@@ -106,7 +106,7 @@ const UploadModal = {
 
               <!-- Stats Accordion/Inputs -->
               <div class="stats-optional-box mb-3">
-                <div class="text-xs text-muted font-bold mb-2">📊 Aniqlangan Statistika (Ixtiyoriy):</div>
+                <div class="text-xs text-muted font-bold mb-2">Aniqlangan Statistika (Ixtiyoriy):</div>
                 <div class="stats-inputs-grid">
                   <div class="d-flex justify-content-between align-items-center">
                     <span class="text-xs">To‘p nazorati (%):</span>
@@ -137,7 +137,7 @@ const UploadModal = {
 
               <!-- Submit button -->
               <button class="btn btn-primary w-100 py-3 font-bold" id="submitResultBtn" onclick="UploadModal.submitVerifiedResult()">
-                📤 Raqibga tasdiqlash uchun yuborish
+                Raqibga tasdiqlash uchun yuborish
               </button>
             </div>
           </div>
@@ -258,7 +258,7 @@ const UploadModal = {
       window.TelegramService?.haptic('error');
       UI.toast(err.message || 'Xatolik yuz berdi', 'error');
       btn.disabled = false;
-      btn.textContent = "📤 Raqibga tasdiqlash uchun yuborish";
+      btn.textContent = "Raqibga tasdiqlash uchun yuborish";
     }
   },
 

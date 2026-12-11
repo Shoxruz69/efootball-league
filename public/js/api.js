@@ -139,6 +139,9 @@ const API = {
   getLeagueContacts(code = 'A') {
     return this.request(`/api/leagues/${encodeURIComponent(code)}/contacts`);
   },
+  getLeagueScorers(code = 'A') {
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/scorers`);
+  },
   getLeagueMatches(code = 'A', params = {}) {
     const query = new URLSearchParams(params).toString();
     return this.request(`/api/leagues/${encodeURIComponent(code)}/matches${query ? '?' + query : ''}`);
@@ -184,9 +187,18 @@ const API = {
     return this.request('/api/matches/table/standings');
   },
 
-  // Cups (ChL & Challenge League)
+  // Cups & UEFA Symmetric Playoff Brackets (ChL & Challenge League)
   getCups() {
     return this.request('/api/cups');
+  },
+  getPlayoffBracket(type = 'UCL') {
+    return this.request(`/api/brackets/${encodeURIComponent(type)}`);
+  },
+  patchBracket(type = 'UCL', data = {}) {
+    return this.request(`/api/brackets/${encodeURIComponent(type)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data)
+    });
   },
 
   // VIP System (protect_content future rounds, upgrades, postpone requests)
@@ -362,6 +374,12 @@ const API = {
   },
   adminAdvanceCupPlayoffs(cupId) {
     return this.request(`/api/admin/cups/${cupId}/advance-playoffs`, { method: 'POST' });
+  },
+  adminGeneratePlayoff(type = 'UCL') {
+    return this.patchBracket(type, { action: 'generate' });
+  },
+  adminAdvancePlayoff(type = 'UCL', data = {}) {
+    return this.patchBracket(type, data);
   },
   adminResolvePostpone(id, action, adminNote = '') {
     return this.request(`/api/admin/postpones/${id}/resolve`, {

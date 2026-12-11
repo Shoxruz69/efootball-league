@@ -103,27 +103,50 @@ const ProfileView = {
         <!-- Admin Panel Navigation Card (Visible ONLY to verified admins) -->
         <div class="white-card admin-entry-card" id="profileAdminCard">
           <div>
-            <small style="color: var(--cyan); font-weight: 700; letter-spacing: 0.8px;">ADMIN BOSHQARUVI</small>
+            <small style="color: var(--cyan); font-weight: 700; letter-spacing: 0.8px; display:inline-flex; align-items:center; gap:5px;">
+              ${UI.icon('shield-check', 13)}
+              <span>ADMIN BOSHQARUVI</span>
+            </small>
             <b style="font-size: 15px; color: var(--text); display: block; margin-top: 2px;">Liga boshqaruv paneli</b>
           </div>
-          <button class="pill on" id="openAdminPanelBtn" style="padding: 8px 16px; font-size: 13px; min-height: 38px;" onclick="App.navigateTo('admin')" type="button">
-            Admin Panel
+          <button class="pill on" id="openAdminPanelBtn" style="padding: 8px 14px; font-size: 13px; min-height: 38px;" onclick="App.navigateTo('admin')" type="button">
+            ${UI.icon('settings', 14)}
+            <span>Admin Panel</span>
           </button>
         </div>
       ` : '';
 
+      const puskasCardHtml = `
+        <div class="white-card" id="profilePuskasCard" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <div style="flex:1;min-width:0;">
+            <small style="color:var(--cyan);font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
+              ${UI.icon('video', 13)}
+              <span>PUSKAS SOVRINI</span>
+            </small>
+            <b style="font-size:14px;color:#fff;margin-top:2px;display:block;">Eng chiroyli gol (Replay)</b>
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
+              Takroriy efirdan maksimal 20 soniyalik gol videosini yuklang
+            </div>
+          </div>
+          <button type="button" class="pill on" id="btnProfilePuskas" style="padding:7px 12px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openPuskasModal()">
+            ${UI.icon('upload', 13)}
+            <span>Yuklash</span>
+          </button>
+        </div>
+      `;
+
       const quickShortcutsHtml = `
         <div class="quick-tools-row" style="margin: 12px 0;">
           <button type="button" class="quick-tool-chip" onclick="if(window.StandingsView) StandingsView.openContactsModal('${this.escape(p?.league_code || App.activeLeagueCode || 'A')}')">
-            <svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            ${UI.icon('message-circle', 15)}
             <span>Lichkalar</span>
           </button>
-          <button type="button" class="quick-tool-chip" onclick="if(window.ExtrasView) ExtrasView.openCupsModal()">
-            <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M8.5 13.5 7 22l5-3 5 3-1.5-8.5"/></svg>
-            <span>ChL / Chellenj</span>
+          <button type="button" class="quick-tool-chip" onclick="if(window.PlayoffBracketView) PlayoffBracketView.openFullScreenOverlay('UCL')">
+            ${UI.icon('trophy', 15)}
+            <span>ChL Setka</span>
           </button>
           <button type="button" class="quick-tool-chip" onclick="if(window.ExtrasView) ExtrasView.openPuskasModal()">
-            <svg class="i" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            ${UI.icon('video', 15)}
             <span>Puskas</span>
           </button>
         </div>
@@ -142,6 +165,7 @@ const ProfileView = {
               Ro'yxatdan o'tish
             </button>
           </div>
+          ${puskasCardHtml}
           ${quickShortcutsHtml}
           ${adminEntryCardHtml}
         `;
@@ -164,11 +188,11 @@ const ProfileView = {
             <div style="flex:1;min-width:0;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <span class="admin-badge badge-cyan">${this.escape(divCode)} Liga</span>
-                ${isVip ? '<span class="tag-vip">👑 VIP</span>' : ''}
+                ${isVip ? `<span class="tag-vip" style="display:inline-flex;align-items:center;gap:4px;">${UI.icon('crown', 11)} <span>VIP</span></span>` : ''}
               </div>
               <b class="big" style="margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(p.club_name || p.player_name || "Noma'lum")}</b>
               <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">
-                ${this.escape(p.player_name || '')}${p.username ? ` • @${this.escape(p.username)}` : ''}
+                ${this.escape(p.player_name || '')}${p.username && p.player_name !== '@' + p.username ? ` • @${this.escape(p.username)}` : ''}
               </div>
             </div>
           </div>
@@ -177,12 +201,15 @@ const ProfileView = {
         <!-- VIP Card -->
         <div class="white-card vip-profile-card">
           <div style="flex:1;min-width:0;">
-            <small style="color:#ffd166;font-weight:700;letter-spacing:0.6px;">👑 VIP STATUS</small>
+            <small style="color:#ffd166;font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
+              ${UI.icon('crown', 13)}
+              <span>VIP STATUS</span>
+            </small>
             <b style="font-size:14px;color:#fff;margin-top:2px;">
-              ${isVip ? (vip.vipType === 'permanent' ? 'Doimiy VIP faol' : '1 turnir VIP faol') : "Kelajak turlar + O'yin ko'chirish"}
+              ${isVip ? (vip.vipType === 'permanent' ? 'Butunlay VIP faol' : '1 turnir VIP faol') : "Kelajak turlar + O'yin ko'chirish"}
             </b>
             <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
-              ${isVip ? "Skrinshot himoyali jadval va ko'chirish ochiq" : "29 000 so'm (1 turnir) • 49 000 so'm (doimiy)"}
+              ${isVip ? "Skrinshot himoyali jadval va ko'chirish ochiq" : "29 000 so'm / 1 turnir • 49 000 so'm / Butunlay"}
             </div>
           </div>
           ${isVip ? `
@@ -196,6 +223,7 @@ const ProfileView = {
           `}
         </div>
 
+        ${puskasCardHtml}
         ${quickShortcutsHtml}
 
         <!-- Card 2: HOZIRGI HOLAT -->
@@ -495,10 +523,11 @@ const ProfileView = {
               <span style="font-size: 11px; color: var(--muted);">${completedDate}</span>
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12px;">
-              <span style="color: #ffbb00; display: inline-flex; align-items: center; gap: 4px;">
-                🏆 Chempion: <b>${this.escape(a.winner_name || 'Noma\'lum')}</b>
+              <span style="color: #ffbb00; display: inline-flex; align-items: center; gap: 5px;">
+                ${UI.icon('trophy', 13)}
+                <span>Chempion: <b>${this.escape(a.winner_name || 'Noma\'lum')}</b></span>
               </span>
-              <span style="color: var(--cyan); font-weight: 600;">Jadval ></span>
+              <span style="color: var(--cyan); font-weight: 600;">Jadval</span>
             </div>
           </div>
         `;
@@ -569,16 +598,17 @@ const ProfileView = {
               </div>
               <button 
                 onclick="ProfileView.closeModal('seasonArchiveModal')" 
-                style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: var(--muted); width: 32px; height: 32px; border-radius: 50%; cursor: pointer; font-size: 16px; display: flex; align-items: center; justify-content: center;"
+                style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: var(--muted); width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;"
                 type="button"
+                aria-label="Yopish"
               >
-                ✕
+                ${UI.icon('x', 15)}
               </button>
             </div>
 
             <!-- Winner Highlight (Only player nickname, no club) -->
             <div style="background: rgba(255, 187, 0, 0.08); border: 1px solid rgba(255, 187, 0, 0.25); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; display: flex; align-items: center; gap: 12px; text-align: left;">
-              <span style="font-size: 28px;">🏆</span>
+              <span style="color:#ffbb00;display:inline-flex;">${UI.icon('trophy', 26)}</span>
               <div>
                 <div style="font-size: 11px; color: #ffbb00; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Mavsum Chempioni</div>
                 <div style="font-size: 16px; font-weight: 700; color: #ffffff; margin-top: 2px;">${this.escape(archive.winner_name || 'Noma\'lum')}</div>
@@ -653,10 +683,11 @@ const ProfileView = {
             </div>
             <button 
               onclick="ProfileView.closeModal('screenshotPreviewModal')" 
-              style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: var(--muted); width: 32px; height: 32px; border-radius: 50%; cursor: pointer; font-size: 16px; display: flex; align-items: center; justify-content: center;"
+              style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: var(--muted); width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;"
               type="button"
+              aria-label="Yopish"
             >
-              ✕
+              ${UI.icon('x', 15)}
             </button>
           </div>
 

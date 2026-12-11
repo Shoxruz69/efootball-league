@@ -8,6 +8,7 @@
 const App = {
   currentView: 'standings',
   activeLeagueCode: 'A',
+  activePlayoffType: 'UCL',
   _userManuallyPickedLeague: false,
   currentUser: null,
   isAdmin: false,
@@ -127,6 +128,19 @@ const App = {
     } catch (e) {}
   },
 
+  getOwnLeagueCode() {
+    const code = this.currentUser?.league_code;
+    return (code && ['A', 'B', 'C', 'D'].includes(code)) ? code : 'A';
+  },
+
+  openPlayoffs(type = 'UCL') {
+    const up = String(type || 'UCL').toUpperCase();
+    this.activePlayoffType = up === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
+    if (window.PlayoffBracketView) {
+      PlayoffBracketView.openFullScreenOverlay(this.activePlayoffType);
+    }
+  },
+
   renderTelegramOnlyGate() {
     const nav = document.getElementById('bottomNav');
     if (nav) nav.style.display = 'none';
@@ -214,20 +228,23 @@ const App = {
   },
 
   navigateTo(viewName) {
-    if (!['standings', 'matches', 'profile', 'admin'].includes(viewName)) {
+    if (!['standings', 'matches', 'profile', 'admin', 'playoffs'].includes(viewName)) {
       viewName = 'standings';
     }
     this.currentView = viewName;
     try {
-      sessionStorage.setItem('efootball_active_view', viewName);
+      if (viewName !== 'playoffs') {
+        sessionStorage.setItem('efootball_active_view', viewName);
+      }
     } catch (e) {}
 
     // Toggle main 3-tab bottom nav vs dedicated Admin Panel chrome
     this.updateChrome(viewName);
 
     // Update bottom nav active state (.on) for standard 3 tabs
+    const navHighlight = viewName === 'playoffs' ? 'standings' : viewName;
     document.querySelectorAll('#bottomNav .pill').forEach(tab => {
-      tab.classList.toggle('on', tab.getAttribute('data-view') === viewName);
+      tab.classList.toggle('on', tab.getAttribute('data-view') === navHighlight);
     });
 
     const content = document.getElementById('mainContent');
@@ -240,6 +257,8 @@ const App = {
     try {
       if (viewName === 'standings' && window.StandingsView) {
         StandingsView.render(content);
+      } else if (viewName === 'playoffs' && window.PlayoffBracketView) {
+        PlayoffBracketView.render(content, this.activePlayoffType);
       } else if (viewName === 'matches' && window.MatchesView) {
         MatchesView.render(content);
       } else if (viewName === 'profile' && window.ProfileView) {
@@ -326,8 +345,11 @@ const App = {
       } catch (e) { }
       this.renderHeaderUser();
 
-      if (this.currentView === 'standings' && window.StandingsView && StandingsView.currentStandings?.length) {
-        StandingsView.renderRows(StandingsView.currentStandings, false);
+      if (this.currentView === 'standings' && window.StandingsView) {
+        StandingsView.updateLeagueHeaderBar();
+        if (StandingsView.currentStandings?.length) {
+          StandingsView.renderRows(StandingsView.currentStandings, false);
+        }
       }
       return this.currentUser;
     } catch (e) {
@@ -444,12 +466,16 @@ const App = {
       t === 'round_updated' ||
       t === 'round_advanced' ||
       t === 'cups_updated' ||
+      t === 'playoffs_updated' ||
       t === 'puskas_updated' ||
       t === 'puskas_submitted' ||
       t === 'payment_submitted' ||
       t === 'postpone_submitted' ||
       t === 'postpone_updated'
     ) {
+      if (t === 'playoffs_updated' && window.PlayoffBracketView?.state?.overlayOpen) {
+        PlayoffBracketView.loadBracket();
+      }
       if (this.currentView === 'matches') MatchesView.loadMatches();
       if (this.currentView === 'standings') StandingsView.loadData();
       if (this.currentView === 'admin' && window.AdminView?.loadAdminData) AdminView.loadAdminData(true);

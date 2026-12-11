@@ -357,8 +357,30 @@ const AdminView = {
         <div class="admin-card-head">
           <div>
             <span class="admin-eyebrow">AVTO-TAQVIM (BERGER) • ${code} LIGA</span>
-            <h3>Ixtiyoriy turlar bilan qur'a</h3>
+            <h3>Turlar generatori</h3>
           </div>
+        </div>
+
+        <!-- 1 Davra (uy-safarsiz) vs 2 Davra (uy-safar) explicit mode selector -->
+        <div class="admin-cycle-mode-grid" id="adminCycleModeGrid">
+          <button
+            type="button"
+            class="admin-cycle-mode-btn ${roundsVal === oneCycle && !this.state.drawBalance ? 'active' : ''}"
+            id="btnCycleMode1"
+            onclick="AdminView.selectCycleMode(1, ${oneCycle})"
+          >
+            <strong>1 davra (uy-safarsiz)</strong>
+            <small>${n >= 2 ? `${n} jamoa = ${oneCycle} tur` : 'Masalan: 10 jamoa = 9 tur'}</small>
+          </button>
+          <button
+            type="button"
+            class="admin-cycle-mode-btn ${roundsVal === twoCycle && this.state.drawBalance ? 'active' : ''}"
+            id="btnCycleMode2"
+            onclick="AdminView.selectCycleMode(2, ${twoCycle})"
+          >
+            <strong>2 davra (uy-safar)</strong>
+            <small>${n >= 2 ? `${n} jamoa = ${twoCycle} tur` : 'Masalan: 14 jamoa = 26 tur'}</small>
+          </button>
         </div>
 
         <div class="admin-stepper-row">
@@ -469,7 +491,7 @@ const AdminView = {
                     ${r.isLocked ? 'Ochish' : 'Yopish'}
                   </button>
                   <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.deleteRound(${r.round})" title="Turni o'chirish" aria-label="${r.round}-turni o'chirish">
-                    ✕
+                    ${UI.icon('x', 13)}
                   </button>
                 </div>
               </div>
@@ -491,12 +513,25 @@ const AdminView = {
           Barcha faol ligalarning <b>Top 1–4</b> jamoalaridan Chempionlar Ligasi, <b>5–8-o'rin</b> jamoalaridan esa Chellenj Liga (guruh + pley-off) avtomatik yaratiladi.
         </p>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
-          <button type="button" class="pill on" id="btnGenUcl" style="font-size:12px;padding:8px 10px;min-height:40px;" onclick="AdminView.generateCup('ucl')">
-            🏆 ChL yaratish
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+          <button type="button" class="pill on" id="btnGenUcl" style="font-size:12px;padding:8px 10px;min-height:40px;" onclick="AdminView.generatePlayoffBracket('UCL')">
+            ${UI.icon('trophy', 14)}
+            <span>ChL Setka tuzish</span>
           </button>
-          <button type="button" class="pill" id="btnGenChallenge" style="font-size:12px;padding:8px 10px;min-height:40px;" onclick="AdminView.generateCup('challenge')">
-            ⚡ Chellenj yaratish
+          <button type="button" class="pill" id="btnGenChallenge" style="font-size:12px;padding:8px 10px;min-height:40px;" onclick="AdminView.generatePlayoffBracket('CHALLENGE')">
+            ${UI.icon('shield', 14)}
+            <span>Chellenj Setka</span>
+          </button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+          <button type="button" class="admin-mini-btn btn-accent" style="padding:8px;display:inline-flex;align-items:center;justify-content:center;gap:5px;" onclick="AdminView.exitToPlayoffs('UCL')">
+            <span>ChL Setkani ochish</span>
+            ${UI.icon('arrow-right', 13)}
+          </button>
+          <button type="button" class="admin-mini-btn" style="padding:8px;display:inline-flex;align-items:center;justify-content:center;gap:5px;" onclick="AdminView.exitToPlayoffs('CHALLENGE')">
+            <span>Chellenj Setkani ochish</span>
+            ${UI.icon('arrow-right', 13)}
           </button>
         </div>
 
@@ -538,6 +573,30 @@ const AdminView = {
         </div>
       </div>
     `;
+  },
+
+  async generatePlayoffBracket(type) {
+    const isChallenge = type === 'CHALLENGE';
+    const title = isChallenge ? 'Chellenj Liga' : 'Chempionlar Ligasi';
+    const ok = await UI.confirm(
+      `A-B-C-D ligalarning ${isChallenge ? '5–8-o‘rin' : 'Top 1–4'} jamoalaridan yangi ${title} pley-off setkasi (qur'a) tuzilsinmi?`,
+      { title: `${title} pley-off setkasi`, confirmText: 'Setkani tuzish' }
+    );
+    if (!ok) return;
+    try {
+      const res = await API.adminGeneratePlayoff(type);
+      UI.toast(res.message || `${title} setkasi tuzildi!`, 'success', 4200);
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || 'Setka tuzishda xatolik', 'error');
+    }
+  },
+
+  exitToPlayoffs(type) {
+    this.unmount();
+    if (window.App) {
+      App.openPlayoffs(type);
+    }
   },
 
   async generateCup(type) {
@@ -608,6 +667,15 @@ const AdminView = {
     } catch (err) {
       UI.toast(err.message || 'Saqlashda xatolik', 'error');
     }
+  },
+
+  selectCycleMode(cycles, roundsCount) {
+    const clamped = Math.min(Math.max(parseInt(roundsCount, 10) || 1, 1), 30);
+    this.state.drawRounds = clamped;
+    this.state.drawBalance = cycles >= 2;
+    this.state.drawUserEdited = true;
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
+    this.renderTabContent();
   },
 
   stepDrawRounds(delta) {
@@ -771,10 +839,12 @@ const AdminView = {
           oninput="AdminView.onPlayerSearch(this.value)"
         />
         <button type="button" class="pill on admin-add-btn" onclick="AdminView.openAddPlayerModal()">
-          + Qo'shish
+          ${UI.icon('plus', 14)}
+          <span>Qo'shish</span>
         </button>
         <button type="button" class="pill admin-add-btn" id="btnOpenBulkImport" onclick="AdminView.openBulkImportModal()">
-          Import
+          ${UI.icon('upload', 14)}
+          <span>Davom ettirish</span>
         </button>
       </div>
 
@@ -818,7 +888,7 @@ const AdminView = {
                 </div>
                 <div class="admin-player-actions">
                   <button type="button" class="admin-mini-btn btn-win-outline" onclick="AdminView.promoteWaitlist(${w.id})">Qabul</button>
-                  <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.deleteWaitlist(${w.id})" aria-label="O'chirish">✕</button>
+                  <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.deleteWaitlist(${w.id})" aria-label="O'chirish">${UI.icon('x', 13)}</button>
                 </div>
               </div>
             `).join('')}
@@ -1007,31 +1077,47 @@ const AdminView = {
   },
 
   /**
-   * Bulk A-Liga (or any division) mid-season import modal with existing points & goals
+   * "Kelgan joyidan davom ettirish" (Import existing A/B Liga standings + played rounds + current_round)
    */
   openBulkImportModal() {
     const code = this.state.activeLeagueCode || 'A';
+    const curRound = this.state.league?.current_round || 1;
     UI.modal('adminImportModal', `
       <div class="pp-modal-head">
-        <span class="admin-badge badge-cyan">${code} LIGA • IMPORT</span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('adminImportModal')" aria-label="Yopish">✕</button>
+        <span class="admin-badge badge-cyan">${UI.icon('upload', 13)} <span>${code} LIGA • KELGAN JOYIDAN</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('adminImportModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
-      <h3 style="text-align:left;margin-bottom:4px;">Jamoalarni ommaviy import qilish</h3>
-      <p style="text-align:left;margin-bottom:8px;font-size:12px;">
-        Har qatorda vergul bilan kiriting:<br>
+      <h3 style="text-align:left;margin-bottom:4px;">Kelgan joyidan davom ettirish</h3>
+      <p style="text-align:left;margin-bottom:10px;font-size:12px;">
+        Hozir davom etayotgan ${code} Liga jamoalari, o'ynalgan turlari va ochkolarini bir martada kiriting. Har qatorda vergul bilan:<br>
         <code>Klub nomi, O'yinchi ismi, @username, G', D, M, UG, O'G, Ochko</code>
       </p>
       <form onsubmit="AdminView.submitBulkImport(event)" style="text-align:left;">
-        <textarea
-          id="bulkImportTextarea"
-          class="form-control admin-textarea"
-          rows="7"
-          placeholder="Real Madrid, Shox, @shox_ef, 5, 1, 0, 14, 4, 16&#10;Barcelona, Sardor, @sardor_ef, 4, 1, 1, 11, 6, 13"
-          required
-        ></textarea>
+        <div class="form-group" style="margin-bottom:10px;">
+          <label class="form-label" for="bulkImportCurrentRound">Qaysi turdan davom ettirilsin (Joriy tur):</label>
+          <input
+            type="number"
+            id="bulkImportCurrentRound"
+            class="form-control"
+            min="1"
+            max="60"
+            value="${curRound}"
+            required
+          />
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label class="form-label" for="bulkImportTextarea">Jamoalar va joriy natijalar (CSV / matn):</label>
+          <textarea
+            id="bulkImportTextarea"
+            class="form-control admin-textarea"
+            rows="7"
+            placeholder="Real Madrid, Shox, @shox_ef, 5, 1, 0, 14, 4, 16&#10;Barcelona, Sardor, @sardor_ef, 4, 1, 1, 11, 6, 13"
+            required
+          ></textarea>
+        </div>
         <div class="ui-dialog-actions" style="margin-top:12px;">
           <button type="button" class="pill ui-dialog-btn" onclick="UI.closeModal('adminImportModal')">Bekor qilish</button>
-          <button type="submit" id="btnBulkImportSubmit" class="pill on ui-dialog-btn">Import qilish</button>
+          <button type="submit" id="btnBulkImportSubmit" class="pill on ui-dialog-btn">Saqlash va davom ettirish</button>
         </div>
       </form>
     `, { maxWidth: '460px' });
@@ -1040,6 +1126,7 @@ const AdminView = {
   async submitBulkImport(e) {
     e.preventDefault();
     const raw = (document.getElementById('bulkImportTextarea')?.value || '').trim();
+    const curRoundVal = parseInt(document.getElementById('bulkImportCurrentRound')?.value || '0', 10);
     const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     if (lines.length === 0) {
       UI.toast("Kamida 1 qator jamoa ma'lumotini kiriting.", 'warning');
@@ -1063,12 +1150,16 @@ const AdminView = {
     const btn = document.getElementById('btnBulkImportSubmit');
     if (btn) { btn.disabled = true; btn.textContent = 'Import qilinmoqda...'; }
     try {
-      const res = await API.adminImportBulk({ league_code: this.state.activeLeagueCode, teams });
+      const payload = { league_code: this.state.activeLeagueCode, teams };
+      if (Number.isFinite(curRoundVal) && curRoundVal >= 1) {
+        payload.current_round = curRoundVal;
+      }
+      const res = await API.adminImportBulk(payload);
       UI.closeModal('adminImportModal');
       UI.toast(res.message || `${teams.length} ta jamoa import qilindi!`, 'success', 4500);
       await this.loadAdminData(true);
     } catch (err) {
-      if (btn) { btn.disabled = false; btn.textContent = 'Import qilish'; }
+      if (btn) { btn.disabled = false; btn.textContent = 'Saqlash va davom ettirish'; }
       UI.toast(err.message || 'Import qilishda xatolik', 'error');
     }
   },
@@ -1078,16 +1169,16 @@ const AdminView = {
     if (!p) return;
     const cur = p.vip_type || 'none';
     UI.modal('adminVipModal', `
-      <span class="tag-vip" style="font-size:11px;padding:3px 9px;">👑 VIP BOSHQARUVI</span>
+      <span class="tag-vip" style="font-size:11px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px;">${UI.icon('crown', 13)} <span>VIP BOSHQARUVI</span></span>
       <h3 style="margin-top:8px;">${this.escape(p.player_name)}</h3>
-      <p>${this.escape(p.club_name || '')} • Hozirgi holat: <b>${cur === 'permanent' ? 'Doimiy VIP' : (cur === 'tournament' ? '1 turnir VIP' : 'Oddiy')}</b></p>
+      <p>${this.escape(p.club_name || '')} • Hozirgi holat: <b>${cur === 'permanent' ? 'Butunlay VIP' : (cur === 'tournament' ? '1 turnir VIP' : 'Oddiy')}</b></p>
       <div class="admin-kick-options">
         <button type="button" class="admin-kick-option ${cur === 'tournament' ? 'is-selected-opt' : ''}" onclick="AdminView.setPlayerVip(${p.id}, 'tournament')">
-          <strong>👑 1 turnir uchun VIP (29 000 so'm)</strong>
-          <small>Joriy turnir oxirigacha kelajak turlar + o'yin ko'chirish ochiladi.</small>
+          <strong style="display:inline-flex;align-items:center;gap:6px;">${UI.icon('crown', 14)} <span>1 turnir uchun VIP (29 000 so'm)</span></strong>
+          <small>Joriy turnir oxirigacha kelajak turlar + o'yin qoldirish ochiladi.</small>
         </button>
         <button type="button" class="admin-kick-option ${cur === 'permanent' ? 'is-selected-opt' : ''}" onclick="AdminView.setPlayerVip(${p.id}, 'permanent')">
-          <strong>👑 Doimiy VIP (49 000 so'm)</strong>
+          <strong style="display:inline-flex;align-items:center;gap:6px;">${UI.icon('crown', 14)} <span>Butunlay VIP (49 000 so'm)</span></strong>
           <small>Barcha mavsumlar uchun doimiy VIP maqomi.</small>
         </button>
         <button type="button" class="admin-kick-option is-danger" onclick="AdminView.setPlayerVip(${p.id}, 'none')">
@@ -1365,8 +1456,8 @@ const AdminView = {
                   ${pr.proposed_time ? `<br>Taklif vaqti: <b>${this.escape(pr.proposed_time)}</b>` : ''}
                 </div>
                 <div class="admin-payment-actions">
-                  <button type="button" class="admin-pay-approve-btn" onclick="AdminView.resolvePostpone(${pr.id}, 'approve')">✓ Tasdiqlash</button>
-                  <button type="button" class="admin-pay-reject-btn" onclick="AdminView.resolvePostpone(${pr.id}, 'reject')">✕ Rad etish</button>
+                  <button type="button" class="admin-pay-approve-btn" onclick="AdminView.resolvePostpone(${pr.id}, 'approve')">${UI.icon('check', 13)} <span>Tasdiqlash</span></button>
+                  <button type="button" class="admin-pay-reject-btn" onclick="AdminView.resolvePostpone(${pr.id}, 'reject')">${UI.icon('x', 13)} <span>Rad etish</span></button>
                 </div>
               </div>
             `).join('')}
@@ -1395,8 +1486,8 @@ const AdminView = {
                   <div style="font-size:12px;color:var(--text-secondary);margin:4px 0 8px;">${this.escape(g.player_name)} ${g.club_name ? '• ' + this.escape(g.club_name) : ''}</div>
                   ${safeVid ? `<video class="puskas-video" controls playsinline preload="metadata" src="${this.escape(safeVid)}" style="margin-bottom:8px;"></video>` : ''}
                   <div class="admin-payment-actions">
-                    <button type="button" class="admin-pay-approve-btn" onclick="AdminView.resolvePuskas(${g.id}, 'approve')">✓ Tasdiqlash</button>
-                    <button type="button" class="admin-pay-reject-btn" onclick="AdminView.resolvePuskas(${g.id}, 'reject')">✕ Rad etish</button>
+                    <button type="button" class="admin-pay-approve-btn" onclick="AdminView.resolvePuskas(${g.id}, 'approve')">${UI.icon('check', 13)} <span>Tasdiqlash</span></button>
+                    <button type="button" class="admin-pay-reject-btn" onclick="AdminView.resolvePuskas(${g.id}, 'reject')">${UI.icon('x', 13)} <span>Rad etish</span></button>
                   </div>
                 </div>
               `;
@@ -1542,8 +1633,8 @@ const AdminView = {
 
         ${isPending ? `
           <div class="admin-payment-actions">
-            <button type="button" class="admin-pay-approve-btn" id="btnApprovePay_${p.id}" onclick="AdminView.approvePayment(${p.id})">✓ Tasdiqlash</button>
-            <button type="button" class="admin-pay-reject-btn" id="btnRejectPay_${p.id}" onclick="AdminView.rejectPayment(${p.id})">✕ Rad etish</button>
+            <button type="button" class="admin-pay-approve-btn" id="btnApprovePay_${p.id}" onclick="AdminView.approvePayment(${p.id})">${UI.icon('check', 13)} <span>Tasdiqlash</span></button>
+            <button type="button" class="admin-pay-reject-btn" id="btnRejectPay_${p.id}" onclick="AdminView.rejectPayment(${p.id})">${UI.icon('x', 13)} <span>Rad etish</span></button>
           </div>
         ` : ''}
       </div>
@@ -1554,7 +1645,7 @@ const AdminView = {
     const p = (this.state.payments || []).find(x => x.id === paymentId);
     const ok = await UI.confirm(
       `${p ? `"${p.nickname}" (${this.formatMoney(p.amount, p.currency)})` : `#${paymentId}`} chekini tasdiqlaysizmi?`,
-      { title: "Chekni tasdiqlash", confirmText: '✓ Tasdiqlash' }
+      { title: "Chekni tasdiqlash", confirmText: 'Tasdiqlash' }
     );
     if (!ok) return;
     try {
@@ -1570,7 +1661,7 @@ const AdminView = {
     const reason = await UI.prompt(
       "Rad etish sababini yozing (foydalanuvchiga Telegram bot orqali yuboriladi):",
       '',
-      { title: "Chekni rad etish", placeholder: "Masalan: Chek xira / summa kam", confirmText: '✕ Rad etish' }
+      { title: "Chekni rad etish", placeholder: "Masalan: Chek xira / summa kam", confirmText: 'Rad etish' }
     );
     if (reason === null) return;
     try {

@@ -15,8 +15,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Stylesheets with Cache Busting -->
-  <link rel="stylesheet" href="css/style.css?v=20261212_02">
-  <link rel="stylesheet" href="css/animations.css?v=20261212_02">
+  <link rel="stylesheet" href="css/style.css?v=20261212_05">
+  <link rel="stylesheet" href="css/animations.css?v=20261212_05">
 </head>
 <body>
   <div class="app-container" id="appContainer">
@@ -52,30 +52,41 @@
       </div>
     </main>
 
-    <!-- Bottom Navigation Bar (Strictly 3 tabs) -->
+    <!-- Bottom Navigation Bar (Strictly 3 tabs with Lucide SVG icons) -->
     <nav class="bottom-nav-bar" id="bottomNav" aria-label="Asosiy navigatsiya">
-      <!-- 1. Jadval -->
+      <!-- 1. Jadval (Lucide trophy) -->
       <button class="pill on" data-view="standings" id="tabStandings" type="button">
         <svg class="i" viewBox="0 0 24 24">
-          <path d="M5 20V10M12 20V4M19 20v-7"/>
+          <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/>
+          <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/>
+          <path d="M4 22h16"/>
+          <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/>
+          <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/>
+          <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
         </svg>
         <span>Jadval</span>
       </button>
 
-      <!-- 2. Natija -->
+      <!-- 2. O'yinlar (Lucide swords) -->
       <button class="pill" data-view="matches" id="tabMatches" type="button">
         <svg class="i" viewBox="0 0 24 24">
-          <rect x="4" y="3" width="16" height="18" rx="2"/>
-          <path d="M8 8h8M8 12h8M8 16h5"/>
+          <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"/>
+          <line x1="13" y1="19" x2="19" y2="13"/>
+          <line x1="16" y1="16" x2="20" y2="20"/>
+          <line x1="19" y1="21" x2="21" y2="19"/>
+          <polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"/>
+          <line x1="5" y1="14" x2="9" y2="18"/>
+          <line x1="7" y1="17" x2="4" y2="20"/>
+          <line x1="3" y1="19" x2="5" y2="21"/>
         </svg>
-        <span>Natija</span>
+        <span>O'yinlar</span>
       </button>
 
-      <!-- 3. Profil -->
+      <!-- 3. Profil (Lucide user) -->
       <button class="pill" data-view="profile" id="tabProfile" type="button">
         <svg class="i" viewBox="0 0 24 24">
-          <circle cx="12" cy="8" r="4"/>
-          <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
+          <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
+          <circle cx="12" cy="7" r="4"/>
         </svg>
         <span>Profil</span>
       </button>
@@ -83,17 +94,18 @@
   </div>
 
   <!-- Scripts with unified Cache Busting -->
-  <script src="js/tg.js?v=20261212_02"></script>
-  <script src="js/ui.js?v=20261212_02"></script>
-  <script src="js/api.js?v=20261212_02"></script>
-  <script src="js/views/standings.js?v=20261212_02"></script>
-  <script src="js/views/matches.js?v=20261212_02"></script>
-  <script src="js/views/profile.js?v=20261212_02"></script>
-  <script src="js/views/register.js?v=20261212_02"></script>
-  <script src="js/views/extras.js?v=20261212_02"></script>
-  <script src="js/views/paymentGate.js?v=20261212_02"></script>
-  <script src="js/views/adminView.js?v=20261212_02"></script>
-  <script src="js/app.js?v=20261212_02"></script>
+  <script src="js/tg.js?v=20261212_05"></script>
+  <script src="js/ui.js?v=20261212_05"></script>
+  <script src="js/api.js?v=20261212_05"></script>
+  <script src="js/views/standings.js?v=20261212_05"></script>
+  <script src="js/views/playoffBracket.js?v=20261212_05"></script>
+  <script src="js/views/matches.js?v=20261212_05"></script>
+  <script src="js/views/profile.js?v=20261212_05"></script>
+  <script src="js/views/register.js?v=20261212_05"></script>
+  <script src="js/views/extras.js?v=20261212_05"></script>
+  <script src="js/views/paymentGate.js?v=20261212_05"></script>
+  <script src="js/views/adminView.js?v=20261212_05"></script>
+  <script src="js/app.js?v=20261212_05"></script>
 
   <script>
     // Safeguard timeout if App failed to initialize

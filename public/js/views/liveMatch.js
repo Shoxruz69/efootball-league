@@ -49,7 +49,7 @@ const LiveMatch = {
           <div class="modal-header">
             <div class="d-flex align-items-center gap-2">
               <span class="live-dot-pulse"></span>
-              <h3>🔴 Jonli Hisob (Live Match)</h3>
+              <h3>Jonli Hisob (Live Match)</h3>
             </div>
             <button class="close-btn" onclick="LiveMatch.close()">✕</button>
           </div>
@@ -88,16 +88,16 @@ const LiveMatch = {
             <!-- Opponent Goal Confirmation Prompt -->
             ${isMyTurnToConfirm ? `
               <div class="live-confirm-alert p-3 mb-3">
-                <div class="font-bold text-cyan">⚽ Gol kiritildi!</div>
+                <div class="font-bold text-cyan">Gol kiritildi!</div>
                 <div class="text-sm mt-1">
                   Raqibingiz <b>${pendingGoal.minute ? pendingGoal.minute + '-daqiqada' : ''} ${pendingGoal.scorer}</b> urgan golni tasdiqlashingizni kutmoqda.
                 </div>
                 <div class="d-flex gap-2 mt-2">
                   <button class="btn btn-sm btn-success flex-1" onclick="LiveMatch.confirmGoal(${pendingGoal.id}, true)">
-                    ✅ Ha, gol bo‘ldi (+1)
+                    Ha, gol bo‘ldi (+1)
                   </button>
                   <button class="btn btn-sm btn-danger flex-1" onclick="LiveMatch.confirmGoal(${pendingGoal.id}, false)">
-                    ❌ Bekor qilish
+                    Bekor qilish
                   </button>
                 </div>
               </div>
@@ -106,7 +106,7 @@ const LiveMatch = {
             <!-- Waiting for opponent prompt -->
             ${pendingGoal && !isMyTurnToConfirm ? `
               <div class="alert-info p-2 mb-3 text-center text-sm">
-                ⏳ Gol kiritildi (${pendingGoal.scorer}). Raqib tasdiqlashi kutilmoqda...
+                Gol kiritildi (${pendingGoal.scorer}). Raqib tasdiqlashi kutilmoqda...
               </div>
             ` : ''}
 
@@ -114,25 +114,25 @@ const LiveMatch = {
             ${isParticipant ? `
               <div class="live-actions-bar mb-3">
                 <button class="btn btn-primary w-100 py-2 font-bold" onclick="LiveMatch.showGoalInputModal('${isHome ? 'home' : 'away'}')">
-                  ⚽ Gol kiritish
+                  Gol kiritish
                 </button>
               </div>
             ` : `
               <div class="text-center text-muted text-xs mb-3">
-                👀 Siz kuzatuvchisiz. Hisob ikkala o‘yinchi tomonidan jonli yangilanmoqda.
+                Siz kuzatuvchisiz. Hisob ikkala o‘yinchi tomonidan jonli yangilanmoqda.
               </div>
             `}
 
             <!-- Goal Timeline / Match Events -->
             <div class="match-events-timeline">
-              <div class="events-header text-xs text-muted font-bold mb-2">⏱️ O‘YIN HODISALARI:</div>
+              <div class="events-header text-xs text-muted font-bold mb-2">O‘YIN HODISALARI:</div>
               ${events.length === 0 ? `
                 <div class="text-center text-muted text-xs py-3">Hozircha gollar yo‘q</div>
               ` : `
                 <div class="events-list">
                   ${events.map(e => `
                     <div class="timeline-event-item ${e.status === 'confirmed' ? 'confirmed' : 'pending'}">
-                      <span class="event-icon">${e.status === 'confirmed' ? '⚽' : '⏳'}</span>
+                      <span class="event-icon">${e.status === 'confirmed' ? UI.icon('check-circle', 14) : UI.icon('clock', 14)}</span>
                       <span class="event-min">${e.minute ? e.minute + "'" : '•'}</span>
                       <span class="event-scorer font-bold">${e.scorer}</span>
                       <span class="event-team text-xs text-muted">(${e.team === 'home' ? match.home_club_name : match.away_club_name})</span>
@@ -146,7 +146,7 @@ const LiveMatch = {
             <!-- Finish Match Button -->
             <div class="live-finish-box mt-3 pt-3 border-top">
               <button class="btn btn-outline-cyan w-100" onclick="LiveMatch.proceedToUpload()">
-                🏁 O‘yin tugadi ➔ Skrinshot yuklash
+                O‘yin tugadi — Skrinshot yuklash
               </button>
             </div>
           </div>
