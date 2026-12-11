@@ -3369,9 +3369,10 @@ select.form-control option {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  border-radius: 7px;
+  border-radius: 8px;
+  padding: 2px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.04);
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .club-logo-wrap img {
@@ -4310,6 +4311,435 @@ select.form-control option {
 .admin-kick-option.is-selected-opt {
   border-color: #fbbf24;
   background: rgba(245, 158, 11, 0.12);
+}
+
+/* ==========================================================================
+   2-STEP FULL-SCREEN DARK REGISTRATION WIZARD (1-VARIANT)
+   ========================================================================== */
+.reg-wizard-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10010;
+  background: rgba(5, 5, 8, 0.96);
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  animation: viewFadeIn 200ms ease-out both;
+}
+
+.reg-wizard-overlay.closing {
+  opacity: 0;
+  transition: opacity 170ms ease;
+}
+
+.reg-wizard-shell {
+  width: 100%;
+  max-width: 480px;
+  height: var(--tg-viewport-stable-height, 100dvh);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.reg-wiz-header {
+  flex-shrink: 0;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px 10px;
+  background: rgba(5, 5, 8, 0.94);
+  border-bottom: 1px solid var(--border);
+}
+
+.reg-wiz-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.reg-wiz-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: #dcdce8;
+  font-size: 15px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.reg-wiz-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: #ffffff;
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 7px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.reg-wiz-step-pill {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cyan);
+  background: rgba(25, 201, 255, 0.12);
+  border: 1px solid rgba(25, 201, 255, 0.3);
+  padding: 5px 11px;
+  border-radius: 999px;
+}
+
+.reg-wiz-progress {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.reg-wiz-progress span {
+  display: block;
+  height: 100%;
+  background: var(--gradient);
+  border-radius: 999px;
+  transition: width 220ms ease;
+}
+
+.reg-wiz-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px 16px 20px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.reg-wiz-body-clubs {
+  padding-top: 12px;
+}
+
+.reg-wiz-footer {
+  flex-shrink: 0;
+  padding: 12px 16px calc(env(safe-area-inset-bottom, 0px) + 14px);
+  background: rgba(10, 10, 14, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid var(--border);
+}
+
+.reg-wiz-cta {
+  width: 100%;
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 700;
+  border-radius: 12px;
+}
+
+/* Step 1: Auto-Detected Telegram Card */
+.reg-tg-card {
+  background: linear-gradient(145deg, rgba(45, 224, 138, 0.09) 0%, var(--surface) 60%);
+  border: 1px solid rgba(45, 224, 138, 0.34);
+  border-radius: 16px;
+  padding: 14px;
+  margin-bottom: 20px;
+}
+
+.reg-tg-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 11px;
+}
+
+.reg-tg-check {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--win);
+}
+
+.reg-tg-ready-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--win);
+  background: rgba(45, 224, 138, 0.16);
+  border: 1px solid rgba(45, 224, 138, 0.36);
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.reg-tg-user-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.reg-tg-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--gradient);
+  color: #ffffff;
+  font-size: 19px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 4px 14px rgba(25, 201, 255, 0.3);
+}
+
+.reg-tg-user-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.reg-tg-user-meta strong {
+  display: block;
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reg-tg-user-meta small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.reg-tg-warn-note {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #ffd166;
+  background: rgba(255, 183, 3, 0.12);
+  border: 1px solid rgba(255, 183, 3, 0.3);
+  border-radius: 8px;
+  padding: 5px 8px;
+  line-height: 1.35;
+}
+
+.reg-wiz-section-head {
+  margin-bottom: 12px;
+}
+
+.reg-wiz-section-head h2 {
+  font-size: 20px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.reg-wiz-section-head p {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-top: 3px;
+}
+
+/* Step 1: 2x2 Large Division Cards */
+.reg-div-grid-2x2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.reg-div-card {
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 16px 14px;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-family);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 150ms ease, background 150ms ease, transform 120ms ease, box-shadow 150ms ease;
+}
+
+.reg-div-card:active {
+  transform: scale(0.975);
+}
+
+.reg-div-card.selected {
+  border-color: var(--cyan);
+  background: linear-gradient(155deg, rgba(21, 105, 255, 0.18) 0%, var(--surface) 75%);
+  box-shadow: 0 0 18px rgba(25, 201, 255, 0.24);
+}
+
+.reg-div-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.reg-div-letter {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.reg-div-card.selected .reg-div-letter {
+  background: var(--gradient);
+  border-color: transparent;
+}
+
+.reg-div-count {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.reg-div-card.selected .reg-div-count {
+  color: var(--cyan);
+  background: rgba(25, 201, 255, 0.15);
+}
+
+.reg-div-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.reg-div-slots {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--win);
+}
+
+.reg-div-slots.is-full {
+  color: var(--warning);
+}
+
+/* Step 2: 3-Column Large Logo Club Grid */
+.reg-club-search-wrap {
+  margin-bottom: 10px;
+}
+
+.reg-club-search-input {
+  padding: 11px 13px;
+  font-size: 14px;
+  border-radius: 12px;
+}
+
+.reg-club-grid-3col {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 9px;
+  padding-bottom: 8px;
+}
+
+.reg-club-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 14px 6px 10px;
+  text-align: center;
+  cursor: pointer;
+  font-family: var(--font-family);
+  min-width: 0;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+}
+
+.reg-club-tile:active:not(.is-taken) {
+  transform: scale(0.96);
+}
+
+.reg-club-tile.is-selected {
+  border-color: var(--cyan);
+  background: rgba(25, 201, 255, 0.14);
+  box-shadow: 0 0 16px rgba(25, 201, 255, 0.28);
+}
+
+.reg-club-tile.is-taken {
+  opacity: 0.56;
+  border-color: rgba(255, 77, 109, 0.42);
+  background: rgba(255, 77, 109, 0.08);
+}
+
+.reg-club-band-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  background: var(--loss);
+  color: #ffffff;
+  padding: 2px 5px;
+  border-radius: 5px;
+  line-height: 1.1;
+}
+
+.reg-club-check-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--cyan);
+  color: #001324;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.reg-club-logo-box {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.reg-club-tile-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #ffffff;
+  line-height: 1.2;
+  max-width: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.reg-club-tile-owner {
+  font-size: 9.5px;
+  color: #ff8ca0;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* --------------------------------------------------------------------------

@@ -90,8 +90,17 @@ const TelegramService = {
   },
 
   openTelegramLink(url) {
-    if (tgApp && tgApp.openTelegramLink) {
-      tgApp.openTelegramLink(url);
+    if (!url || (!url.startsWith('https://t.me/') && !url.startsWith('tg://user?id='))) return;
+    if (tgApp && typeof tgApp.openTelegramLink === 'function') {
+      try {
+        tgApp.openTelegramLink(url);
+        return;
+      } catch (e) {
+        // Fallback for clients where tg://user?id= is rejected by openTelegramLink
+      }
+    }
+    if (url.startsWith('tg://')) {
+      window.location.href = url;
     } else {
       window.open(url, '_blank', 'noopener,noreferrer');
     }

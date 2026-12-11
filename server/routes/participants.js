@@ -188,7 +188,15 @@ router.get('/me', requireAuth, (req, res) => {
   }
 });
 
-// Public Player Profile Modal endpoint (NEVER exposes telegram_id)
+function buildTelegramLink(username, telegramId) {
+  const cleanU = username ? String(username).trim().replace(/^@+/, '') : '';
+  if (cleanU) return `https://t.me/${cleanU}`;
+  const cleanId = telegramId !== undefined && telegramId !== null ? String(telegramId).trim() : '';
+  if (/^\d+$/.test(cleanId)) return `tg://user?id=${cleanId}`;
+  return null;
+}
+
+// Public Player Profile Modal endpoint (NEVER exposes raw telegram_id field)
 router.get('/:id/profile', (req, res) => {
   try {
     const participantId = parseInt(req.params.id, 10);
@@ -198,7 +206,7 @@ router.get('/:id/profile', (req, res) => {
 
     const row = db.prepare(`
       SELECT
-        p.id, p.league_id, p.username, p.first_name, p.player_name,
+        p.id, p.league_id, p.telegram_id, p.username, p.first_name, p.player_name,
         p.club_id, p.club_name, p.club_badge_color, p.avatar_url,
         p.vip_type, p.vip_expires_at, p.tech_losses, p.status, p.registered_at,
         l.code as league_code, l.name as league_name, l.season as league_season
@@ -217,15 +225,17 @@ router.get('/:id/profile', (req, res) => {
     const st = standings.find(s => s.participant_id === row.id);
 
     const enriched = enrichClubFields(row);
-    const cleanUsername = row.username ? String(row.username).replace(/^@+/, '') : null;
+    const cleanUsername = row.username ? String(row.username).trim().replace(/^@+/, '') : null;
+    const telegramLink = buildTelegramLink(cleanUsername, row.telegram_id);
 
     res.json({
       success: true,
       profile: {
         id: enriched.id,
         player_name: enriched.player_name,
+        first_name: row.first_name || null,
         username: cleanUsername,
-        telegram_link: cleanUsername ? `https://t.me/${cleanUsername}` : null,
+        telegram_link: telegramLink,
         club_id: enriched.club_id,
         club_name: enriched.club_name,
         club_short: enriched.club_short,
@@ -257,7 +267,7 @@ router.get('/:id/profile', (req, res) => {
   }
 });
 
-// Register new participant (supports league_code A/B/C/D + unique 32-club lock + conditional paid_entry_enabled)
+// Register new participant: accepts { league_code, club_id } and automatically resolves Telegram @username / ID
 router.post('/register', requireAuth, (req, res) => {
   try {
     const requestedLeague = req.body?.league_code || req.body?.league || 'A';
@@ -270,9 +280,7 @@ router.post('/register', requireAuth, (req, res) => {
       return res.status(403).json({ success: false, message: 'Hozircha ro‘yxatdan o‘tish admin tomonidan yopilgan.' });
     }
 
-    const { rules_accepted, club_id } = req.body || {};
-    const rawNickname = req.body?.nickname || req.body?.player_name || '';
-    const cleanNickname = String(rawNickname).trim();
+    const { club_id } = req.body || {};
 
     const telegramUser = req.telegramUser;
     const telegramId = String(telegramUser?.id || '');
@@ -297,15 +305,15 @@ router.post('/register', requireAuth, (req, res) => {
       }
     }
 
-    if (!rules_accepted) {
-      return res.status(400).json({ success: false, message: 'Turnirda qatnashish uchun qoidalarga rozilik bildirish shart.' });
-    }
+    // Derive player_name & telegram_link automatically from verified Telegram initData
+    const cleanUsername = telegramUser.username ? String(telegramUser.username).trim().replace(/^@+/, '') : '';
+    const cleanFirstName = telegramUser.first_name ? String(telegramUser.first_name).trim().slice(0, 28) : '';
+    let autoPlayerName = cleanUsername
+      ? `@${cleanUsername}`
+      : (cleanFirstName || `ID_${telegramId}`);
+    const telegramLink = buildTelegramLink(cleanUsername, telegramId);
 
-    if (!cleanNickname || cleanNickname.length < 2 || cleanNickname.length > 24) {
-      return res.status(400).json({ success: false, message: 'Nickname 2 dan 24 tagacha belgidan iborat bo‘lishi shart.' });
-    }
-
-    // Resolve & validate club selection (mandatory when club_id provided or unique_clubs enabled)
+    // Resolve & validate club selection (mandatory from 32 Top-5 clubs)
     let chosenClub = null;
     if (club_id) {
       chosenClub = getClubById(club_id);
@@ -314,6 +322,10 @@ router.post('/register', requireAuth, (req, res) => {
       }
     } else if (req.body?.club_name) {
       chosenClub = resolveClub(null, req.body.club_name);
+    }
+
+    if (!chosenClub) {
+      return res.status(400).json({ success: false, message: 'Iltimos, klubni tanlang.' });
     }
 
     // 1. Check if user already registered in this league
@@ -326,42 +338,38 @@ router.post('/register', requireAuth, (req, res) => {
       return res.status(400).json({
         success: false,
         message: existingUser.status === 'active'
-          ? `Siz allaqachon "${existingUser.player_name}" nickname'i bilan ushbu ligada ro‘yxatdan o‘tgansiz!`
+          ? `Siz allaqachon "${existingUser.player_name}" sifatida ushbu ligada ro‘yxatdan o‘tgansiz!`
           : `Siz allaqachon kutish ro‘yxatidasiz (Navbat: #${existingUser.waitlist_order})!`
       });
     }
 
-    // 2. Strict case-insensitive duplicate nickname check
-    const nicknameTaken = db.prepare(`
+    // 2. If auto-generated name (e.g. same first_name without username) collides, disambiguate cleanly
+    const nameCollision = db.prepare(`
       SELECT id FROM participants
       WHERE league_id = ? AND status != 'removed' AND LOWER(TRIM(player_name)) = LOWER(?)
-    `).get(league.id, cleanNickname);
+      LIMIT 1
+    `).get(league.id, autoPlayerName);
 
-    if (nicknameTaken) {
-      return res.status(400).json({
-        success: false,
-        message: 'Bu nickname band, boshqasini tanlang.'
-      });
+    if (nameCollision) {
+      autoPlayerName = `${autoPlayerName} #${String(telegramId).slice(-4)}`;
     }
 
     // 3. Strict Club Uniqueness Check -> HTTP 409 CLUB_TAKEN
-    if (chosenClub) {
-      const clubHolder = db.prepare(`
-        SELECT id, player_name FROM participants
-        WHERE league_id = ? AND status = 'active' AND club_id = ?
-        LIMIT 1
-      `).get(league.id, chosenClub.id);
+    const clubHolder = db.prepare(`
+      SELECT id, player_name FROM participants
+      WHERE league_id = ? AND status = 'active' AND club_id = ?
+      LIMIT 1
+    `).get(league.id, chosenClub.id);
 
-      if (clubHolder) {
-        return res.status(409).json({
-          success: false,
-          code: 'CLUB_TAKEN',
-          clubId: chosenClub.id,
-          clubName: chosenClub.name,
-          takenBy: clubHolder.player_name,
-          message: `Bu klub band! Uni ${clubHolder.player_name} tanlagan — boshqa klub tanlang.`
-        });
-      }
+    if (clubHolder) {
+      return res.status(409).json({
+        success: false,
+        code: 'CLUB_TAKEN',
+        clubId: chosenClub.id,
+        clubName: chosenClub.name,
+        takenBy: clubHolder.player_name,
+        message: `Bu klub band! Uni ${clubHolder.player_name} tanlagan.`
+      });
     }
 
     // 4. Check slots limit
@@ -377,9 +385,9 @@ router.post('/register', requireAuth, (req, res) => {
       waitlistOrder = waitlistCount + 1;
     }
 
-    const clubIdVal = chosenClub ? chosenClub.id : null;
-    const clubNameVal = chosenClub ? chosenClub.name : '';
-    const clubColorVal = chosenClub ? chosenClub.color : '#19c9ff';
+    const clubIdVal = chosenClub.id;
+    const clubNameVal = chosenClub.name;
+    const clubColorVal = chosenClub.color;
 
     const removedRow = db.prepare(`
       SELECT id FROM participants
@@ -403,9 +411,9 @@ router.post('/register', requireAuth, (req, res) => {
               registered_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `).run(
-          telegramUser.username || null,
-          telegramUser.first_name || null,
-          cleanNickname,
+          cleanUsername || null,
+          cleanFirstName || null,
+          autoPlayerName,
           clubIdVal,
           clubNameVal,
           clubColorVal,
@@ -423,9 +431,9 @@ router.post('/register', requireAuth, (req, res) => {
         `).run(
           league.id,
           telegramId,
-          telegramUser.username || null,
-          telegramUser.first_name || null,
-          cleanNickname,
+          cleanUsername || null,
+          cleanFirstName || null,
+          autoPlayerName,
           clubIdVal,
           clubNameVal,
           clubColorVal,
@@ -435,7 +443,7 @@ router.post('/register', requireAuth, (req, res) => {
         participantId = result.lastInsertRowid;
       }
     } catch (dbErr) {
-      if (String(dbErr.message || '').includes('UNIQUE constraint failed') && chosenClub) {
+      if (String(dbErr.message || '').includes('UNIQUE constraint failed')) {
         const holder = db.prepare(
           "SELECT player_name FROM participants WHERE league_id = ? AND status = 'active' AND club_id = ? LIMIT 1"
         ).get(league.id, chosenClub.id);
@@ -445,7 +453,7 @@ router.post('/register', requireAuth, (req, res) => {
           clubId: chosenClub.id,
           clubName: chosenClub.name,
           takenBy: holder?.player_name || 'boshqa o‘yinchi',
-          message: `Bu klub band! Uni ${holder?.player_name || 'boshqa o‘yinchi'} tanlagan — boshqa klub tanlang.`
+          message: `Bu klub band! Uni ${holder?.player_name || 'boshqa o‘yinchi'} tanlagan.`
         });
       }
       throw dbErr;
@@ -460,7 +468,7 @@ router.post('/register', requireAuth, (req, res) => {
       leagueCode: (league.code || 'A').toUpperCase(),
       newParticipant: {
         id: participantId,
-        player_name: cleanNickname,
+        player_name: autoPlayerName,
         club_id: clubIdVal,
         club_name: clubNameVal,
         status,
@@ -470,22 +478,28 @@ router.post('/register', requireAuth, (req, res) => {
     broadcast({ type: 'standings_updated', leagueId: league.id, leagueCode: (league.code || 'A').toUpperCase() });
 
     const leagueLabel = `${(league.code || 'A').toUpperCase()} Liga`;
+    const participantPayload = {
+      ...safeParticipant,
+      telegram_link: telegramLink,
+      league_code: (league.code || 'A').toUpperCase()
+    };
+
     if (status === 'waitlist') {
       return res.json({
         success: true,
         status: 'waitlist',
         message: `${leagueLabel} asosiy joylari to‘lgan. Siz kutish ro‘yxatiga #${waitlistOrder}-raqam bilan qo‘shildingiz!`,
         participantId,
-        participant: { ...safeParticipant, league_code: (league.code || 'A').toUpperCase() }
+        participant: participantPayload
       });
     }
 
     res.json({
       success: true,
       status: 'active',
-      message: `Tabriklaymiz! Siz ${leagueLabel}ga qabul qilindingiz: ${chosenClub ? `${chosenClub.name} (${cleanNickname})` : cleanNickname}`,
+      message: `Tabriklaymiz! ${chosenClub.name} (${autoPlayerName}) bilan ${leagueLabel}ga qo‘shildingiz!`,
       participantId,
-      participant: { ...safeParticipant, league_code: (league.code || 'A').toUpperCase() }
+      participant: participantPayload
     });
   } catch (err) {
     console.error('Ro‘yxatdan o‘tishda xatolik:', err);

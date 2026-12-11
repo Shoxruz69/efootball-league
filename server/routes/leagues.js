@@ -162,20 +162,27 @@ router.get('/:code/contacts', (req, res) => {
     const matches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
     const standings = calculateStandings(participants, matches);
 
-    const contacts = standings.map(s => ({
-      participant_id: s.participant_id,
-      rank: s.rank,
-      points: s.points,
-      player_name: s.player_name,
-      username: s.username || null,
-      telegram_link: s.username ? `https://t.me/${String(s.username).replace(/^@+/, '')}` : null,
-      club_id: s.club_id,
-      club_name: s.club_name,
-      club_logo: s.club_logo,
-      club_badge_color: s.club_badge_color,
-      is_vip: Boolean(s.is_vip),
-      vip_type: s.vip_type || 'none'
-    }));
+    const contacts = standings.map(s => {
+      const cleanU = s.username ? String(s.username).trim().replace(/^@+/, '') : '';
+      const cleanId = s.telegram_id !== undefined && s.telegram_id !== null ? String(s.telegram_id).trim() : '';
+      const tgLink = cleanU
+        ? `https://t.me/${cleanU}`
+        : (/^\d+$/.test(cleanId) ? `tg://user?id=${cleanId}` : null);
+      return {
+        participant_id: s.participant_id,
+        rank: s.rank,
+        points: s.points,
+        player_name: s.player_name,
+        username: cleanU || null,
+        telegram_link: tgLink,
+        club_id: s.club_id,
+        club_name: s.club_name,
+        club_logo: s.club_logo,
+        club_badge_color: s.club_badge_color,
+        is_vip: Boolean(s.is_vip),
+        vip_type: s.vip_type || 'none'
+      };
+    });
 
     res.json({
       success: true,

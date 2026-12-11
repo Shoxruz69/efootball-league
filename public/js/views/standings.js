@@ -369,8 +369,8 @@ const StandingsView = {
             ${pr.is_vip ? '<span class="tag-vip" style="margin-left:6px;vertical-align:middle;">VIP</span>' : ''}
           </h3>
           <div class="pp-player-name">
-            ${this.escape(pr.player_name)}
-            ${pr.username ? `<span class="pp-username">@${this.escape(pr.username)}</span>` : ''}
+            <span>${this.escape(pr.player_name)}</span>
+            ${pr.username && pr.player_name !== '@' + pr.username ? `<span class="pp-username">@${this.escape(pr.username)}</span>` : ''}
           </div>
           ${pr.club_league ? `<div class="pp-club-league">${this.escape(pr.club_league)}</div>` : ''}
         </div>
@@ -403,10 +403,10 @@ const StandingsView = {
             onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))"
           >
             <svg class="i" viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7z"/></svg>
-            <span>Telegram lichkasiga yozish (@${this.escape(pr.username)})</span>
+            <span>Telegram lichkasiga yozish (${this.escape(pr.username ? '@' + pr.username : pr.player_name)})</span>
           </button>
         ` : `
-          <div class="pp-no-username">Ushbu o'yinchi Telegram @username kiritmagan.</div>
+          <div class="pp-no-username">Ushbu o'yinchi uchun Telegram lichka havolasi mavjud emas.</div>
         `}
 
         <button type="button" class="pill" style="width: 100%; margin-top: 10px;" onclick="UI.closeModal('playerProfileModal')">
@@ -420,10 +420,12 @@ const StandingsView = {
   },
 
   openTelegramDm(url) {
-    if (!url || !url.startsWith('https://t.me/')) return;
+    if (!url || (!url.startsWith('https://t.me/') && !url.startsWith('tg://user?id='))) return;
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
     if (window.TelegramService && typeof TelegramService.openTelegramLink === 'function') {
       TelegramService.openTelegramLink(url);
+    } else if (url.startsWith('tg://')) {
+      window.location.href = url;
     } else {
       window.open(url, '_blank', 'noopener,noreferrer');
     }
@@ -499,7 +501,7 @@ const StandingsView = {
           ${UI.clubLogoHtml(c.club_logo, c.club_name || c.player_name, c.club_badge_color, 30)}
           <div class="contact-item-text">
             <strong>${this.escape(c.club_name || c.player_name)} ${c.is_vip ? '<b class="tag-vip">VIP</b>' : ''}</strong>
-            <small>${this.escape(c.player_name)}${c.username ? ' • @' + this.escape(c.username) : ''}</small>
+            <small>${this.escape(c.player_name)}${c.username && c.player_name !== '@' + c.username ? ' • @' + this.escape(c.username) : ''}</small>
           </div>
         </div>
         ${c.telegram_link ? `

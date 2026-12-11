@@ -1,169 +1,300 @@
 /**
- * Registration Modal with 4-League Picker + 32-Club Grid + Taken Club Lock (Shake + Red Toast)
- * eFootball 2026 Dark Mode Mobile UI
+ * 2-Qadamli To'liq Ro'yxatdan O'tish Ekrani (1-Variant)
+ * - Nickname inputi yo'q: Telegram @username / ID avtomatik aniqlanadi
+ * - 1 / 2-Qadam: Telegram tasdiqlash kartasi + 2x2 Liga kartalari (A, B, C, D)
+ * - 2 / 2-Qadam: 3 ustunli 40x40px katta klub logolari + qidiruv + BAND shake/Toast + sticky CTA
  */
 const RegisterModal = {
   state: {
+    step: 1, // 1 | 2
     leagueCode: 'A',
+    divisions: [
+      { code: 'A', name: 'A Liga', active_count: 0, participant_limit: 14 },
+      { code: 'B', name: 'B Liga', active_count: 0, participant_limit: 10 },
+      { code: 'C', name: 'C Liga', active_count: 0, participant_limit: 10 },
+      { code: 'D', name: 'D Liga', active_count: 0, participant_limit: 10 }
+    ],
     clubFilter: 'ALL',
     clubSearch: '',
     selectedClubId: null,
     clubs: [],
-    leaguesList: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1'],
-    nickname: '',
-    rulesAccepted: false
+    loadingClubs: false,
+    submitting: false,
+    leaguesList: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1']
   },
 
   async show(initialLeagueCode = null) {
-    this.close();
-    const user = window.TelegramService?.getUser() || {};
-    this.state.leagueCode = initialLeagueCode || window.App?.activeLeagueCode || 'A';
+    this.closeImmediate();
+    this.state.step = 1;
+    this.state.leagueCode = (initialLeagueCode && ['A', 'B', 'C', 'D'].includes(initialLeagueCode))
+      ? initialLeagueCode
+      : (window.App?.activeLeagueCode || 'A');
     this.state.clubFilter = 'ALL';
     this.state.clubSearch = '';
     this.state.selectedClubId = null;
-    this.state.rulesAccepted = false;
-    this.state.nickname = user.username || user.first_name || '';
+    this.state.submitting = false;
 
-    const modalHtml = `
-      <div class="modal-overlay" id="registerModal" onclick="if(event.target===this) RegisterModal.close()">
-        <div class="modal-dialog reg-club-dialog">
-          <div class="pp-modal-head" style="margin-bottom: 8px;">
-            <span class="admin-badge badge-cyan">RO'YXATDAN O'TISH</span>
-            <button type="button" class="pp-close-btn" onclick="RegisterModal.close()" aria-label="Yopish">✕</button>
-          </div>
-
-          <h3 style="text-align: left; margin-bottom: 4px;">Liga va klubni tanlang</h3>
-          <p style="text-align: left; margin-bottom: 12px;">Har bir ligada bitta klubni faqat 1 nafar o'yinchi tanlashi mumkin.</p>
-
-          <!-- Division Selector -->
-          <div class="reg-league-pills" id="regLeaguePills">
-            ${['A', 'B', 'C', 'D'].map(code => `
-              <button
-                type="button"
-                class="reg-div-pill ${code === this.state.leagueCode ? 'active' : ''}"
-                data-div="${code}"
-                onclick="RegisterModal.switchLeague('${code}')"
-              >${code} Liga</button>
-            `).join('')}
-          </div>
-
-          <!-- Error Alert Box -->
-          <div id="regErrorAlert" class="reg-error-alert" role="alert"></div>
-
-          <form id="regForm" onsubmit="RegisterModal.submit(event)">
-            <!-- Nickname -->
-            <div class="form-group" style="margin-bottom: 10px;">
-              <label class="form-label" for="regNickname">O'yinchi Nickname (2–24 belgi):</label>
-              <input
-                type="text"
-                id="regNickname"
-                class="form-control"
-                placeholder="Masalan: Shox, Ozod, Sardor..."
-                value="${this.escape(this.state.nickname)}"
-                required
-                minlength="2"
-                maxlength="24"
-                autocomplete="off"
-                oninput="RegisterModal.state.nickname = this.value"
-              />
-            </div>
-
-            <!-- 32-Club Picker -->
-            <div class="form-group" style="margin-bottom: 10px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <label class="form-label" style="margin:0;">Klubni tanlang (32 ta Top-5 klub):</label>
-                <span id="regSelectedClubBadge" style="font-size:11.5px;color:var(--cyan);font-weight:700;">Tanlanmagan</span>
-              </div>
-
-              <input
-                type="search"
-                id="regClubSearch"
-                class="form-control"
-                placeholder="Klub qidirish (Real, Man City, PSG...)"
-                style="margin-bottom: 8px; padding: 9px 12px; font-size: 13.5px;"
-                oninput="RegisterModal.onClubSearch(this.value)"
-              />
-
-              <div class="club-filter-chips" id="regClubFilterChips">
-                <button type="button" class="club-filter-chip active" data-filter="ALL" onclick="RegisterModal.setFilter('ALL')">Hammasi (32)</button>
-                ${this.state.leaguesList.map(lg => `
-                  <button type="button" class="club-filter-chip" data-filter="${this.escape(lg)}" onclick="RegisterModal.setFilter('${this.escape(lg)}')">${this.escape(lg)}</button>
-                `).join('')}
-              </div>
-
-              <div class="club-picker-grid" id="regClubGrid">
-                <div style="grid-column: 1 / -1; padding: 20px; text-align: center;">
-                  <div class="spinner"></div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Rules -->
-            <div class="form-group" style="margin-bottom: 10px;">
-              <label class="form-label">Turnir reglament va qoidalari:</label>
-              <div class="rules-box" id="regRulesBox" style="max-height: 110px;">
-                1. O'yin vaqti: 10 daqiqa, Extra/Pen yo'q, kayfiyat yuqori, zamen 6 ta.<br>
-                2. Dedlayn: 24 soat (1 soat qolganda "go" taqiqlangan).<br>
-                3. 3 ta texnik mag'lubiyat (0:3) = chetlatiladi.
-              </div>
-            </div>
-
-            <!-- Mandatory Checkbox -->
-            <label class="checkbox-wrap" style="margin-bottom: 12px;">
-              <input type="checkbox" id="regRulesCheckbox" onchange="RegisterModal.onCheckChange(this)" />
-              <span class="checkbox-label">Turnir shartlari va qoidalari bilan tanishdim, to'liq roziman.</span>
-            </label>
-
-            <div style="display: flex; gap: 10px;">
-              <button type="submit" id="regSubmitBtn" class="pill on" style="flex: 1;" disabled>
-                Ro'yxatdan o'tish
-              </button>
-              <button type="button" class="pill" onclick="RegisterModal.close()">Bekor qilish</button>
-            </div>
-          </form>
-        </div>
+    document.body.insertAdjacentHTML('beforeend', `
+      <div class="reg-wizard-overlay" id="registerModal" role="dialog" aria-modal="true" aria-label="Ro'yxatdan o'tish">
+        <div class="reg-wizard-shell" id="regWizardShell"></div>
       </div>
-    `;
+    `);
 
-    document.body.insertAdjacentHTML('beforeend', modalHtml);
-    await this.loadLeagueClubsAndRules();
+    this.renderCurrentStep();
+    await this.loadDivisions();
   },
 
-  async switchLeague(code) {
+  async loadDivisions() {
+    try {
+      const res = await API.getLeagues();
+      if (res && Array.isArray(res.leagues) && res.leagues.length > 0) {
+        this.state.divisions = res.leagues;
+        if (this.state.step === 1) {
+          this.renderCurrentStep();
+        }
+      }
+    } catch (err) {
+      // Keep default division counts if offline
+    }
+  },
+
+  async loadClubsForLeague() {
+    this.state.loadingClubs = true;
+    this.renderClubGrid();
+    try {
+      const res = await API.getLeagueClubs(this.state.leagueCode);
+      this.state.clubs = res.clubs || [];
+    } catch (err) {
+      UI.toast(err.message || "Klublarni yuklab bo'lmadi", 'error');
+    } finally {
+      this.state.loadingClubs = false;
+      this.renderClubGrid();
+      this.updateStep2Footer();
+    }
+  },
+
+  getTelegramIdentity() {
+    const user = window.TelegramService?.getUser() || {};
+    const cleanUsername = user.username ? String(user.username).trim().replace(/^@+/, '') : '';
+    const firstName = [user.first_name, user.last_name].filter(Boolean).join(' ').trim();
+    const idStr = user.id ? String(user.id) : '';
+    const initialSource = firstName || cleanUsername || 'T';
+    const initial = initialSource.charAt(0).toUpperCase();
+
+    return {
+      hasUsername: Boolean(cleanUsername),
+      username: cleanUsername,
+      firstName,
+      id: idStr,
+      initial,
+      displayHandle: cleanUsername ? `@${cleanUsername}` : (firstName || (idStr ? `ID_${idStr}` : 'Telegram'))
+    };
+  },
+
+  renderCurrentStep() {
+    const shell = document.getElementById('regWizardShell');
+    if (!shell) return;
+    if (this.state.step === 1) {
+      shell.innerHTML = this.renderStep1Html();
+    } else {
+      shell.innerHTML = this.renderStep2Html();
+      this.renderClubGrid();
+      this.updateStep2Footer();
+    }
+  },
+
+  // =========================================================================
+  // STEP 1 / 2: TELEGRAM AUTO-IDENTITY + 2x2 LIGA KARTALARI
+  // =========================================================================
+  renderStep1Html() {
+    const tg = this.getTelegramIdentity();
+    const selectedCode = this.state.leagueCode || 'A';
+
+    const divCardsHtml = ['A', 'B', 'C', 'D'].map(code => {
+      const d = (this.state.divisions || []).find(x => x.code === code) || {
+        code,
+        name: `${code} Liga`,
+        active_count: 0,
+        participant_limit: code === 'A' ? 14 : 10
+      };
+      const active = Number(d.active_count) || 0;
+      const limit = Number(d.participant_limit) || (code === 'A' ? 14 : 10);
+      const freeSlots = Math.max(0, limit - active);
+      const isSelected = selectedCode === code;
+      const isFull = freeSlots === 0;
+
+      return `
+        <button
+          type="button"
+          class="reg-div-card ${isSelected ? 'selected' : ''}"
+          id="regDivCard_${code}"
+          data-div-code="${code}"
+          onclick="RegisterModal.selectDivision('${code}')"
+        >
+          <div class="reg-div-card-top">
+            <span class="reg-div-letter">${code}</span>
+            <span class="reg-div-count">${active}/${limit}</span>
+          </div>
+          <strong class="reg-div-title">${code} Liga</strong>
+          <span class="reg-div-slots ${isFull ? 'is-full' : ''}">
+            ${isFull ? 'Joy to‘lgan (Zaxira)' : `${freeSlots} ta bo‘sh o‘rin`}
+          </span>
+        </button>
+      `;
+    }).join('');
+
+    return `
+      <div class="reg-wiz-header">
+        <div class="reg-wiz-head-row">
+          <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="Yopish">✕</button>
+          <span class="reg-wiz-step-pill">1 / 2-Qadam • Liga</span>
+        </div>
+        <div class="reg-wiz-progress"><span style="width: 50%;"></span></div>
+      </div>
+
+      <div class="reg-wiz-body">
+        <!-- Auto-detected Telegram Identity Card -->
+        <div class="reg-tg-card" id="regTgAutoCard">
+          <div class="reg-tg-card-top">
+            <span class="reg-tg-check">✓ Telegram avtomatik aniqlandi</span>
+            <span class="reg-tg-ready-badge">Lichka tayyor</span>
+          </div>
+
+          <div class="reg-tg-user-row">
+            <div class="reg-tg-avatar" aria-hidden="true">${this.escape(tg.initial)}</div>
+            <div class="reg-tg-user-meta">
+              ${tg.hasUsername ? `
+                <strong>@${this.escape(tg.username)}${tg.firstName ? ` • ${this.escape(tg.firstName)}` : ''}</strong>
+                <small>Jadvalda <b>@${this.escape(tg.username)}</b> ko'rinadi va lichkangiz avtomatik ulanadi.</small>
+              ` : `
+                <strong>${this.escape(tg.firstName || 'Telegram foydalanuvchi')} ${tg.id ? `• ID: ${this.escape(tg.id)}` : ''}</strong>
+                <div class="reg-tg-warn-note">
+                  Username yo'q — o'yinchilar sizga Telegram ID orqali lichkaga yozishadi.
+                </div>
+              `}
+            </div>
+          </div>
+        </div>
+
+        <div class="reg-wiz-section-head">
+          <h2>Ligani tanlang</h2>
+          <p>O'zingiz ishtirok etmoqchi bo'lgan divizionni tanlang</p>
+        </div>
+
+        <!-- 2x2 Division Grid -->
+        <div class="reg-div-grid-2x2" id="regDivGrid">
+          ${divCardsHtml}
+        </div>
+      </div>
+
+      <div class="reg-wiz-footer">
+        <button
+          type="button"
+          class="pill on reg-wiz-cta"
+          id="regStep1NextBtn"
+          onclick="RegisterModal.goToStep2()"
+        >
+          ${this.escape(selectedCode)} Ligada klub tanlash →
+        </button>
+      </div>
+    `;
+  },
+
+  selectDivision(code) {
     if (!['A', 'B', 'C', 'D'].includes(code)) return;
     this.state.leagueCode = code;
     this.state.selectedClubId = null;
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
 
-    document.querySelectorAll('#regLeaguePills .reg-div-pill').forEach(b => {
-      b.classList.toggle('active', b.getAttribute('data-div') === code);
+    document.querySelectorAll('#regDivGrid .reg-div-card').forEach(btn => {
+      btn.classList.toggle('selected', btn.getAttribute('data-div-code') === code);
     });
-    this.updateSelectedBadge();
-    await this.loadLeagueClubsAndRules();
+    const nextBtn = document.getElementById('regStep1NextBtn');
+    if (nextBtn) {
+      nextBtn.textContent = `${code} Ligada klub tanlash →`;
+    }
   },
 
-  async loadLeagueClubsAndRules() {
-    const grid = document.getElementById('regClubGrid');
-    if (grid) {
-      grid.innerHTML = `<div style="grid-column: 1 / -1; padding: 18px; text-align: center;"><div class="spinner"></div></div>`;
-    }
-    try {
-      const [clubsRes, leagueRes] = await Promise.all([
-        API.getLeagueClubs(this.state.leagueCode),
-        API.getLeague(this.state.leagueCode).catch(() => null)
-      ]);
-      this.state.clubs = clubsRes.clubs || [];
-      this.renderClubGrid();
+  async goToStep2() {
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.state.step = 2;
+    this.state.clubFilter = 'ALL';
+    this.state.clubSearch = '';
+    this.state.selectedClubId = null;
+    this.renderCurrentStep();
+    await this.loadClubsForLeague();
+  },
 
-      if (leagueRes?.league?.rules) {
-        const box = document.getElementById('regRulesBox');
-        if (box) box.innerHTML = this.escape(leagueRes.league.rules).replace(/\n/g, '<br>');
-      }
-    } catch (err) {
-      if (grid) {
-        grid.innerHTML = `<div style="grid-column:1/-1;color:var(--loss);font-size:12.5px;padding:12px;">Klublarni yuklab bo'lmadi: ${this.escape(err.message)}</div>`;
-      }
-    }
+  goToStep1() {
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.state.step = 1;
+    this.state.selectedClubId = null;
+    this.renderCurrentStep();
+  },
+
+  // =========================================================================
+  // STEP 2 / 2: 3-USTUNLI KATTA LOGOLAR (32 TOP-5 KLUB) + STICKY CTA
+  // =========================================================================
+  renderStep2Html() {
+    const code = this.state.leagueCode || 'A';
+
+    return `
+      <div class="reg-wiz-header">
+        <div class="reg-wiz-head-row">
+          <button type="button" class="reg-wiz-back-btn" id="regStep2BackBtn" onclick="RegisterModal.goToStep1()">
+            ← ${this.escape(code)} Liga
+          </button>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span class="reg-wiz-step-pill">2 / 2-Qadam • Klub</span>
+            <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="Yopish">✕</button>
+          </div>
+        </div>
+        <div class="reg-wiz-progress"><span style="width: 100%;"></span></div>
+      </div>
+
+      <div class="reg-wiz-body reg-wiz-body-clubs">
+        <div class="reg-club-search-wrap">
+          <input
+            type="search"
+            id="regClubSearch"
+            class="form-control reg-club-search-input"
+            placeholder="Klub qidirish (Arsenal, Real, PSG...)"
+            value="${this.escape(this.state.clubSearch)}"
+            autocomplete="off"
+            oninput="RegisterModal.onClubSearch(this.value)"
+          />
+        </div>
+
+        <div class="club-filter-chips" id="regClubFilterChips">
+          <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="RegisterModal.setFilter('ALL')">
+            Hammasi (32)
+          </button>
+          ${this.state.leaguesList.map(lg => `
+            <button type="button" class="club-filter-chip ${this.state.clubFilter === lg ? 'active' : ''}" data-filter="${this.escape(lg)}" onclick="RegisterModal.setFilter('${this.escape(lg)}')">
+              ${this.escape(lg)}
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="reg-club-grid-3col" id="regClubGrid">
+          <div style="grid-column: 1 / -1; padding: 32px 12px; text-align: center;">
+            <div class="spinner"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="reg-wiz-footer">
+        <button
+          type="button"
+          class="pill on reg-wiz-cta"
+          id="regSubmitBtn"
+          disabled
+          onclick="RegisterModal.submitRegistration()"
+        >
+          Klubni tanlang
+        </button>
+      </div>
+    `;
   },
 
   setFilter(leagueFilter) {
@@ -183,6 +314,11 @@ const RegisterModal = {
     const grid = document.getElementById('regClubGrid');
     if (!grid) return;
 
+    if (this.state.loadingClubs && (!this.state.clubs || this.state.clubs.length === 0)) {
+      grid.innerHTML = `<div style="grid-column: 1 / -1; padding: 32px 12px; text-align: center;"><div class="spinner"></div></div>`;
+      return;
+    }
+
     const filter = this.state.clubFilter;
     const q = this.state.clubSearch;
     const list = (this.state.clubs || []).filter(c => {
@@ -192,7 +328,7 @@ const RegisterModal = {
     });
 
     if (list.length === 0) {
-      grid.innerHTML = `<div style="grid-column: 1 / -1; text-align:center; padding:16px; color:var(--text-secondary); font-size:12.5px;">Mos klub topilmadi.</div>`;
+      grid.innerHTML = `<div style="grid-column: 1 / -1; text-align:center; padding:28px 12px; color:var(--text-secondary); font-size:13px;">Mos klub topilmadi.</div>`;
       return;
     }
 
@@ -202,19 +338,18 @@ const RegisterModal = {
       return `
         <button
           type="button"
-          class="club-pick-card ${cls}"
+          class="reg-club-tile ${cls}"
           id="clubCard_${this.escape(c.id)}"
           data-club-id="${this.escape(c.id)}"
           onclick="RegisterModal.onClickClub('${this.escape(c.id)}')"
         >
-          ${UI.clubLogoHtml(c.logo, c.name, c.color, 32)}
-          <div class="club-pick-meta">
-            <strong>${this.escape(c.name)}</strong>
-            ${c.is_taken
-              ? `<span class="club-taken-badge">BAND • ${this.escape(c.taken_by_name || 'Band')}</span>`
-              : `<small>${this.escape(c.league)}</small>`
-            }
+          ${c.is_taken ? '<span class="reg-club-band-badge">BAND</span>' : ''}
+          ${isSelected ? '<span class="reg-club-check-badge">✓</span>' : ''}
+          <div class="reg-club-logo-box">
+            ${UI.clubLogoHtml(c.logo, c.name, c.color, 40)}
           </div>
+          <span class="reg-club-tile-name">${this.escape(c.name)}</span>
+          ${c.is_taken && c.taken_by_name ? `<small class="reg-club-tile-owner">${this.escape(c.taken_by_name)}</small>` : ''}
         </button>
       `;
     }).join('');
@@ -225,7 +360,6 @@ const RegisterModal = {
     if (!club) return;
 
     if (club.is_taken) {
-      // Shake animation + red Toast!
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       const cardEl = document.getElementById(`clubCard_${clubId}`);
       if (cardEl) {
@@ -233,77 +367,44 @@ const RegisterModal = {
         void cardEl.offsetWidth;
         cardEl.classList.add('club-shake');
       }
-      UI.toast(`Bu klub band! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan — boshqa klub tanlang.`, 'error', 3800);
+      UI.toast(`Bu klub band! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan.`, 'error', 3600);
       return;
     }
 
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
     this.state.selectedClubId = club.id;
-    this.updateSelectedBadge();
     this.renderClubGrid();
-    this.updateSubmitState();
+    this.updateStep2Footer();
   },
 
-  updateSelectedBadge() {
-    const badge = document.getElementById('regSelectedClubBadge');
-    if (!badge) return;
-    const club = (this.state.clubs || []).find(c => c.id === this.state.selectedClubId);
-    badge.textContent = club ? club.name : 'Tanlanmagan';
-  },
-
-  onCheckChange(checkbox) {
-    this.state.rulesAccepted = Boolean(checkbox.checked);
-    this.updateSubmitState();
-  },
-
-  updateSubmitState() {
+  updateStep2Footer() {
     const btn = document.getElementById('regSubmitBtn');
     if (!btn) return;
-    btn.disabled = !(this.state.rulesAccepted && this.state.selectedClubId);
-  },
-
-  close() {
-    const m = document.getElementById('registerModal');
-    if (m) {
-      m.classList.add('closing');
-      setTimeout(() => m.remove(), 180);
+    const club = (this.state.clubs || []).find(c => c.id === this.state.selectedClubId && !c.is_taken);
+    if (!club) {
+      btn.disabled = true;
+      btn.textContent = 'Klubni tanlang';
+    } else if (this.state.submitting) {
+      btn.disabled = true;
+      btn.textContent = "Qo'shilmoqda...";
+    } else {
+      btn.disabled = false;
+      btn.textContent = `${club.name} bilan qo'shilish`;
     }
   },
 
-  async submit(e) {
-    e.preventDefault();
-    const nickInput = document.getElementById('regNickname');
-    const checkbox = document.getElementById('regRulesCheckbox');
-    const submitBtn = document.getElementById('regSubmitBtn');
-
-    if (!checkbox || !checkbox.checked) {
-      this.showError("Turnirda qatnashish uchun qoidalarga rozilik bildirish shart.");
-      return;
-    }
-
-    if (!this.state.selectedClubId) {
-      this.showError("Iltimos, ro'yxatdan o'tish uchun bo'sh klub tanlang.");
-      return;
-    }
-
-    const nickname = (nickInput?.value || this.state.nickname || '').trim();
-    if (nickname.length < 2) {
-      this.showError("Nickname kamida 2 ta belgidan iborat bo'lishi shart.");
-      return;
-    }
-
-    submitBtn.disabled = true;
-    submitBtn.textContent = "Yuborilmoqda...";
+  async submitRegistration() {
+    if (this.state.submitting || !this.state.selectedClubId) return;
+    this.state.submitting = true;
+    this.updateStep2Footer();
 
     try {
       const res = await API.register({
-        nickname,
-        rules_accepted: true,
         league_code: this.state.leagueCode,
         club_id: this.state.selectedClubId
       });
 
-      try { window.TelegramService?.haptic('success'); } catch (err) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) {}
 
       if (window.App) {
         App.setActiveLeague(this.state.leagueCode);
@@ -323,32 +424,35 @@ const RegisterModal = {
 
       UI.toast(res.message || "Muvaffaqiyatli ro'yxatdan o'tdingiz!", 'success', 4200);
     } catch (err) {
-      try { window.TelegramService?.haptic('error'); } catch (e2) {}
-      submitBtn.disabled = false;
-      submitBtn.textContent = "Ro'yxatdan o'tish";
+      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      this.state.submitting = false;
+
       if (err.status === 409) {
-        UI.toast(err.message || "Bu klub band! Boshqa klub tanlang.", 'error', 4200);
+        UI.toast(err.message || "Bu klub band! Boshqa klub tanlang.", 'error', 4000);
         this.state.selectedClubId = null;
-        this.updateSelectedBadge();
-        await this.loadLeagueClubsAndRules();
+        await this.loadClubsForLeague();
       } else {
-        this.showError(err.message || "Ro'yxatdan o'tishda xatolik yuz berdi");
+        UI.toast(err.message || "Ro'yxatdan o'tishda xatolik yuz berdi", 'error', 4000);
+        this.updateStep2Footer();
       }
     }
   },
 
-  showError(msg) {
-    const alertBox = document.getElementById('regErrorAlert');
-    if (alertBox) {
-      alertBox.textContent = msg;
-      alertBox.style.display = 'block';
-    } else {
-      UI.toast(msg, 'error');
+  closeImmediate() {
+    const m = document.getElementById('registerModal');
+    if (m) m.remove();
+  },
+
+  close() {
+    const m = document.getElementById('registerModal');
+    if (m) {
+      m.classList.add('closing');
+      setTimeout(() => m.remove(), 180);
     }
   },
 
   escape(str) {
-    if (!str) return '';
+    if (str === null || str === undefined) return '';
     return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
   }
 };
