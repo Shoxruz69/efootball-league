@@ -55,7 +55,21 @@ const MatchesView = {
     }
   },
 
+  formatDeadlineRemaining(isoStr) {
+    if (!isoStr) return '';
+    const diffMs = new Date(isoStr).getTime() - Date.now();
+    if (!Number.isFinite(diffMs)) return '';
+    if (diffMs <= 0) return 'Dedlayn tugagan';
+    const totalMin = Math.floor(diffMs / 60000);
+    const hrs = Math.floor(totalMin / 60);
+    const mins = totalMin % 60;
+    if (hrs > 0) return `Dedlayngacha: ${hrs}s ${mins}daq`;
+    return `Dedlayngacha: ${mins} daq`;
+  },
+
   async render(container) {
+    const code = (window.App && App.activeLeagueCode) ? App.activeLeagueCode : 'A';
+    const isAdmin = Boolean(window.App?.isAdmin);
     container.innerHTML = `
       <section class="view-section">
         <div class="view-header">
@@ -66,10 +80,18 @@ const MatchesView = {
             </svg>
             <h1>Natija kiritish</h1>
           </div>
-          <p class="view-subtitle">Uchrashuvni tanlang va skrinshot yuboring</p>
+          <p class="view-subtitle" id="matchesSubtitle">${code} Liga • Joriy tur uchrashuvi va skrinshot yuklash</p>
         </div>
 
-        <!-- Round Selector Chips -->
+        ${isAdmin ? `
+          <div class="league-switcher-bar" id="matchesLeagueSwitcher">
+            ${['A', 'B', 'C', 'D'].map(c => `
+              <button type="button" class="league-tab-btn ${c === code ? 'active' : ''}" data-league-code="${c}" onclick="MatchesView.switchLeague('${c}')">${c} Liga</button>
+            `).join('')}
+          </div>
+        ` : ''}
+
+        <!-- Round Selector Chips (shown for Admins or multi-round view) -->
         <div class="chips-scroll-bar" id="roundChipsBar">
           <div style="color: var(--muted); font-size: 13px; padding: 6px;">Turlar yuklanmoqda...</div>
         </div>
@@ -89,17 +111,41 @@ const MatchesView = {
     await this.loadMatches();
   },
 
+  switchLeague(code) {
+    if (!['A', 'B', 'C', 'D'].includes(code)) return;
+    if (window.App) App.setActiveLeague(code);
+    this.currentRound = null;
+    document.querySelectorAll('#matchesLeagueSwitcher .league-tab-btn').forEach(b => {
+      b.classList.toggle('active', b.getAttribute('data-league-code') === code);
+    });
+    this.loadMatches();
+  },
+
   async loadMatches() {
     const listContainer = document.getElementById('matchesList');
     const chipsBar = document.getElementById('roundChipsBar');
+    const subEl = document.getElementById('matchesSubtitle');
+
+    const myLeagueCode = window.App?.currentUser?.league_code;
+    const isAdmin = Boolean(window.App?.isAdmin);
+    const activeCode = isAdmin
+      ? (window.App?.activeLeagueCode || 'A')
+      : (myLeagueCode || window.App?.activeLeagueCode || 'A');
 
     try {
-      const data = await API.getMatches();
+      const data = await API.getLeagueMatches(activeCode);
       const matches = (data && Array.isArray(data.matches)) ? data.matches : [];
       const rounds = (data && Array.isArray(data.rounds)) ? data.rounds : [];
+      const restrictedView = Boolean(data?.restrictedView);
+      const isVip = Boolean(data?.isVip);
+      const deadlineText = this.formatDeadlineRemaining(data?.roundDeadlineAt);
 
       this.allRounds = rounds;
       const currentUser = window.App?.currentUser;
+
+      if (subEl) {
+        subEl.textContent = `${data.leagueCode || activeCode} Liga • ${data.currentRound || 1}-tur${deadlineText ? ' • ' + deadlineText : ''}`;
+      }
 
       if (rounds.length === 0) {
         if (chipsBar) chipsBar.innerHTML = '';
@@ -114,7 +160,7 @@ const MatchesView = {
                   <line x1="3" y1="10" x2="21" y2="10"/>
                 </svg>
                 <h3>Hali taqvim tuzilmagan</h3>
-                <p>Siz turnirga muvaffaqiyatli qabul qilingansiz. Admin tomonidan taqvim/qur'a tuzilishi kutilmoqda.</p>
+                <p>Siz ${this.escape(data.leagueCode || activeCode)} Ligaga muvaffaqiyatli qabul qilingansiz. Admin tomonidan taqvim/qur'a tuzilishi kutilmoqda.</p>
                 <button class="pill on" onclick="MatchesView.loadMatches()" type="button">
                   Qayta tekshirish
                 </button>
@@ -130,8 +176,8 @@ const MatchesView = {
                   <line x1="3" y1="10" x2="21" y2="10"/>
                 </svg>
                 <h3>Hali taqvim tuzilmagan</h3>
-                <p>Turnirda qatnashish va o‘yinlaringizni ko‘rish uchun ro‘yxatdan o‘ting.</p>
-                <button class="pill on" onclick="App.showRegisterModal()" type="button">
+                <p>Turnirda qatnashish va o‘yinlaringizni ko‘rish uchun klub tanlab ro‘yxatdan o‘ting.</p>
+                <button class="pill on" onclick="App.showRegisterModal('${this.escape(activeCode)}')" type="button">
                   Ro'yxatdan o'tish
                 </button>
               </div>
@@ -162,23 +208,32 @@ const MatchesView = {
         this.currentRound = activeRound;
       }
 
-      // Render round chips with locked indicator
+      // Render round chips (for restricted regular players, show compact current-round pill + VIP future button)
       if (chipsBar) {
-        chipsBar.innerHTML = rounds.map(r => {
-          const roundNum = parseInt(r, 10);
-          const isSelected = roundNum === parseInt(this.currentRound, 10);
-          const isLocked = isRoundLockedNum(roundNum);
-          return `
-            <button 
-              class="pill ${isSelected ? 'on' : ''}" 
-              onclick="MatchesView.selectRound(${r})" 
-              type="button"
-              style="${isLocked && !isSelected ? 'opacity: 0.75;' : ''}"
-            >
-              ${r}-tur ${isLocked ? '🔒' : ''}
+        if (restrictedView) {
+          chipsBar.innerHTML = `
+            <span class="pill on" style="cursor:default;pointer-events:none;">${activeRound}-tur (Joriy)</span>
+            <button type="button" class="pill vip-chip-btn" id="btnVipFutureRounds" onclick="if(window.ExtrasView) ${isVip ? `ExtrasView.openVipFutureRoundsModal('${this.escape(data.leagueCode || activeCode)}')` : 'ExtrasView.openVipModal()'}">
+              👑 Kelajak turlar (VIP)
             </button>
           `;
-        }).join('');
+        } else {
+          chipsBar.innerHTML = rounds.map(r => {
+            const roundNum = parseInt(r, 10);
+            const isSelected = roundNum === parseInt(this.currentRound, 10);
+            const isLocked = isRoundLockedNum(roundNum);
+            return `
+              <button 
+                class="pill ${isSelected ? 'on' : ''}" 
+                onclick="MatchesView.selectRound(${r})" 
+                type="button"
+                style="${isLocked && !isSelected ? 'opacity: 0.75;' : ''}"
+              >
+                ${r}-tur ${isLocked ? '🔒' : ''}
+              </button>
+            `;
+          }).join('');
+        }
       }
 
       // Filter matches by current selected round
@@ -188,11 +243,13 @@ const MatchesView = {
         if (listContainer) {
           listContainer.innerHTML = `
             <div class="state-box">
-              <h3>Bu turda o'yinlar yo'q</h3>
-              <p>Boshqa turni tanlang yoki sahifani yangilang.</p>
-              <button class="pill on" onclick="MatchesView.loadMatches()" type="button">
-                Qayta yuklash
-              </button>
+              <h3>${data.isByeRound ? `${activeRound}-turda dam olasiz (BYE)` : "Bu turda sizning o'yiningiz yo'q"}</h3>
+              <p>${this.escape(data.notice || "Boshqa o'yinlar natijalarini rasmiy kanalda ko'rishingiz mumkin.")}</p>
+              ${!currentUser ? `
+                <button class="pill on" onclick="App.showRegisterModal('${this.escape(activeCode)}')" type="button">Ro'yxatdan o'tish</button>
+              ` : `
+                <button class="pill on" onclick="MatchesView.loadMatches()" type="button">Yangilash</button>
+              `}
             </div>
           `;
         }
@@ -206,6 +263,18 @@ const MatchesView = {
       const myParticipantId = currentUser?.id;
 
       if (listContainer) {
+        const restrictedBannerHtml = restrictedView ? `
+          <div class="matches-restricted-notice" id="matchesRestrictedNotice">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong style="color:var(--cyan);font-size:12.5px;">🎯 ${activeRound}-turdagi sizning o'yiningiz</strong>
+              ${deadlineText ? `<span class="admin-badge badge-warn">${this.escape(deadlineText)}</span>` : ''}
+            </div>
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;line-height:1.4;">
+              ${this.escape(data.notice || "Boshqa natijalar rasmiy kanalda e'lon qilinadi. Kuniga maksimal 1 ta o'yin kiritiladi.")}
+            </div>
+          </div>
+        ` : '';
+
         const lockedBannerHtml = isCurrentRoundLocked ? `
           <div style="background: rgba(255, 187, 0, 0.08); border: 1px solid rgba(255, 187, 0, 0.25); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;">
             <div style="display: flex; align-items: center; gap: 6px; font-weight: 700; color: #ffbb00; font-size: 13px;">
@@ -226,7 +295,6 @@ const MatchesView = {
           const isDisputed = m.status === 'disputed';
           const hasScore = isConfirmed || isSubmitted;
 
-          // Status Pill text and class
           let statusText = 'Kutilmoqda';
           let statusClass = '';
           if (isConfirmed) {
@@ -240,7 +308,6 @@ const MatchesView = {
             statusClass = 'status-disputed';
           }
 
-          // Center Score
           let scoreText = '-  :  -';
           let scoreClass = '';
           if (hasScore && m.home_score !== null && m.away_score !== null) {
@@ -248,7 +315,6 @@ const MatchesView = {
             scoreClass = 'score-final';
           }
 
-          // Footer Action Hint
           let actionHint = "Tafsilot >";
           if (isConfirmed) {
             actionHint = "Ko'rish >";
@@ -266,47 +332,74 @@ const MatchesView = {
 
           const hasScreenshot = Boolean(m.screenshot_url);
           const isJustConfirmed = this.lastConfirmedMatchId === m.id;
-
-          // Staggered animation delay
           const animDelay = idx * 60;
 
+          const homeTitle = m.home_club_name || m.home_player_name || 'Mezbon';
+          const awayTitle = m.away_club_name || m.away_player_name || 'Mehmon';
+          const homeLogo = UI.clubLogoHtml(m.home_club_logo, homeTitle, m.home_badge_color, 26);
+          const awayLogo = UI.clubLogoHtml(m.away_club_logo, awayTitle, m.away_badge_color, 26);
+
+          const oppUsername = isHome ? m.away_username : (isAway ? m.home_username : null);
+          const oppTgLink = oppUsername ? `https://t.me/${String(oppUsername).replace(/^@+/, '')}` : '';
+
+          const extrasRowHtml = (restrictedView && isMyMatch && !isConfirmed) ? `
+            <div class="match-extra-actions">
+              ${oppTgLink ? `
+                <button type="button" class="pill" style="flex:1;min-height:36px;font-size:12px;" data-tg-link="${this.escape(oppTgLink)}" onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))">
+                  💬 Raqib lichkasi (@${this.escape(oppUsername)})
+                </button>
+              ` : ''}
+              <button type="button" class="pill vip-chip-btn" style="flex:1;min-height:36px;font-size:12px;" onclick="if(window.ExtrasView) ${isVip ? `ExtrasView.openPostponeModal(${m.id}, '${this.escape(homeTitle + ' vs ' + awayTitle)}')` : 'ExtrasView.openVipModal()'}">
+                ⏰ O'yinni ko'chirish (VIP)
+              </button>
+            </div>
+          ` : '';
+
           return `
-            <button 
-              class="match-card ${isJustConfirmed ? 'card-success-pulse' : ''}" 
-              onclick="MatchesView.openMatchModal(${m.id})" 
-              type="button"
-              style="animation: viewFadeIn 280ms ease-out ${animDelay}ms both;"
-            >
-              <div class="match-header">
-                <span class="match-round-text">${m.round}-tur</span>
-                <span class="status-pill ${statusClass}">${statusText}</span>
-              </div>
-
-              <div class="match-body">
-                <div class="match-team" style="text-align: left;">
-                  <p>${this.escape(m.home_player_name || 'Mezbon')}</p>
-                  <small>Mezbon${isHome ? ' (Siz)' : ''}</small>
+            <div style="display:flex;flex-direction:column;gap:8px;animation: viewFadeIn 280ms ease-out ${animDelay}ms both;">
+              <button 
+                class="match-card ${isJustConfirmed ? 'card-success-pulse' : ''}" 
+                onclick="MatchesView.openMatchModal(${m.id})" 
+                type="button"
+              >
+                <div class="match-header">
+                  <span class="match-round-text">${m.round}-tur • ${this.escape(data.leagueCode || activeCode)} Liga</span>
+                  <span class="status-pill ${statusClass}">${statusText}</span>
                 </div>
 
-                <div class="match-score-badge ${scoreClass}">
-                  ${scoreText}
+                <div class="match-body">
+                  <div class="match-team match-team-with-logo" style="text-align: left;">
+                    ${homeLogo}
+                    <div style="min-width:0;">
+                      <p>${this.escape(homeTitle)}</p>
+                      <small>${this.escape(m.home_player_name || 'Mezbon')}${isHome ? ' (Siz)' : ''}</small>
+                    </div>
+                  </div>
+
+                  <div class="match-score-badge ${scoreClass}">
+                    ${scoreText}
+                  </div>
+
+                  <div class="match-team match-team-with-logo right" style="text-align: right;">
+                    <div style="min-width:0;">
+                      <p>${this.escape(awayTitle)}</p>
+                      <small>${this.escape(m.away_player_name || 'Mehmon')}${isAway ? ' (Siz)' : ''}</small>
+                    </div>
+                    ${awayLogo}
+                  </div>
                 </div>
 
-                <div class="match-team" style="text-align: right;">
-                  <p>${this.escape(m.away_player_name || 'Mehmon')}</p>
-                  <small>Mehmon${isAway ? ' (Siz)' : ''}</small>
+                <div class="match-footer">
+                  <span>Skrinshot ${hasScreenshot ? 'yuklangan' : 'kutilmoqda'}</span>
+                  <i class="match-footer-action">${actionHint}</i>
                 </div>
-              </div>
-
-              <div class="match-footer">
-                <span>Skrinshot ${hasScreenshot ? 'yuklangan' : 'kutilmoqda'}</span>
-                <i class="match-footer-action">${actionHint}</i>
-              </div>
-            </button>
+              </button>
+              ${extrasRowHtml}
+            </div>
           `;
         }).join('');
 
-        listContainer.innerHTML = lockedBannerHtml + cardsHtml;
+        listContainer.innerHTML = restrictedBannerHtml + lockedBannerHtml + cardsHtml;
       }
 
     } catch (err) {

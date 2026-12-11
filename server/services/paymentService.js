@@ -2,6 +2,7 @@ const db = require('../db');
 const config = require('../config');
 const { broadcast } = require('./websocket');
 const { sendTelegramNotification, createAppButton, escapeHtml } = require('./botNotifier');
+const { getClubById } = require('../../data/clubs');
 
 function formatCurrencyAmount(amount, currency) {
   const num = Number(amount) || 0;
@@ -78,16 +79,85 @@ async function approvePaymentRequest(requestId) {
   }
 
   const telegramId = String(payment.telegram_id);
+  const requestType = payment.request_type || 'entry';
+  const amountText = formatCurrencyAmount(payment.amount, payment.currency);
+
+  // Branch A: VIP upgrade payment (29 000 so'm = 1 tournament, 49 000 so'm = permanent)
+  if (requestType === 'vip_tournament' || requestType === 'vip_permanent') {
+    const vipType = requestType === 'vip_permanent' ? 'permanent' : 'tournament';
+    const vipExpiresAt = vipType === 'tournament'
+      ? new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString()
+      : null;
+
+    try {
+      const vipTx = db.transaction(() => {
+        db.prepare(`
+          UPDATE participants
+          SET vip_type = ?, vip_expires_at = ?
+          WHERE telegram_id = ? AND status != 'removed'
+        `).run(vipType, vipExpiresAt, telegramId);
+
+        db.prepare(`
+          UPDATE payment_requests
+          SET status = 'approved', reject_reason = NULL, reviewed_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(id);
+      });
+      vipTx();
+    } catch (err) {
+      return { success: false, statusCode: 500, message: "VIP tasdiqlashda xatolik: " + err.message };
+    }
+
+    const updatedPayment = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(id);
+    broadcast({ type: 'standings_updated', leagueId: league.id });
+    broadcast({ type: 'payment_updated', leagueId: league.id, paymentId: id, status: 'approved', requestType });
+
+    if (/^\d+$/.test(telegramId)) {
+      const planTxt = vipType === 'permanent' ? 'Doimiy VIP' : '1 turnirlik VIP';
+      await sendTelegramNotification(
+        telegramId,
+        `👑 <b>Tabriklaymiz! ${planTxt} maqomingiz faollashtirildi!</b>\n\n` +
+        `Endi siz kelajak turlarni himoyalangan tarzda oldindan ko‘rishingiz va o‘yin ko‘chirish so‘rovini yuborishingiz mumkin.`,
+        { inline_keyboard: [[createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]] }
+      ).catch(() => {});
+    }
+
+    return {
+      success: true,
+      statusCode: 200,
+      payment: updatedPayment,
+      vipType,
+      message: `${payment.nickname} uchun ${vipType === 'permanent' ? 'Doimiy VIP' : '1 turnirlik VIP'} faollashtirildi!`
+    };
+  }
+
+  // Branch B: Paid Tournament Entry approval
   let participant = null;
   let assignedStatus = 'active';
   let waitlistOrder = 0;
 
   try {
     const approveTx = db.transaction(() => {
-      // Check if user already has a participant row in this league (active, waitlist, or previously removed)
       const existingByTg = db.prepare('SELECT * FROM participants WHERE league_id = ? AND telegram_id = ? LIMIT 1').get(league.id, telegramId);
 
-      // Ensure nickname is unique among OTHER active/waitlist participants
+      // Validate requested club is still free (if club_id was chosen)
+      const chosenClub = payment.club_id ? getClubById(payment.club_id) : null;
+      let clubIdVal = chosenClub ? chosenClub.id : null;
+      let clubNameVal = chosenClub ? chosenClub.name : '';
+      let clubColorVal = chosenClub ? chosenClub.color : '#19c9ff';
+
+      if (clubIdVal) {
+        const clubConflict = db.prepare(`
+          SELECT id FROM participants
+          WHERE league_id = ? AND status = 'active' AND club_id = ? AND telegram_id != ?
+          LIMIT 1
+        `).get(league.id, clubIdVal, telegramId);
+        if (clubConflict) {
+          clubIdVal = null;
+          clubNameVal = '';
+        }
+      }
+
       let finalNickname = String(payment.nickname || '').trim();
       const nickConflict = db.prepare(`
         SELECT id FROM participants
@@ -113,20 +183,23 @@ async function approvePaymentRequest(requestId) {
         }
 
         if (existingByTg) {
-          // Revive previously removed row
           db.prepare(`
             UPDATE participants
-            SET player_name = ?, username = COALESCE(?, username), status = ?, waitlist_order = ?, registered_at = CURRENT_TIMESTAMP
+            SET player_name = ?, username = COALESCE(?, username),
+                club_id = COALESCE(?, club_id),
+                club_name = CASE WHEN ? != '' THEN ? ELSE club_name END,
+                club_badge_color = ?,
+                status = ?, waitlist_order = ?, registered_at = CURRENT_TIMESTAMP
             WHERE id = ?
-          `).run(finalNickname, payment.username || null, assignedStatus, waitlistOrder, existingByTg.id);
+          `).run(finalNickname, payment.username || null, clubIdVal, clubNameVal, clubNameVal, clubColorVal, assignedStatus, waitlistOrder, existingByTg.id);
           participant = db.prepare('SELECT * FROM participants WHERE id = ?').get(existingByTg.id);
         } else {
           const info = db.prepare(`
             INSERT INTO participants (
               league_id, telegram_id, username, first_name, player_name,
-              club_name, club_badge_color, avatar_url, status, waitlist_order
-            ) VALUES (?, ?, ?, ?, ?, '', '#19c9ff', NULL, ?, ?)
-          `).run(league.id, telegramId, payment.username || null, finalNickname, finalNickname, assignedStatus, waitlistOrder);
+              club_id, club_name, club_badge_color, avatar_url, status, waitlist_order
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+          `).run(league.id, telegramId, payment.username || null, finalNickname, finalNickname, clubIdVal, clubNameVal, clubColorVal, assignedStatus, waitlistOrder);
           participant = db.prepare('SELECT * FROM participants WHERE id = ?').get(info.lastInsertRowid);
         }
       }
@@ -147,7 +220,6 @@ async function approvePaymentRequest(requestId) {
   }
 
   const updatedPayment = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(id);
-  const amountText = formatCurrencyAmount(payment.amount, payment.currency);
 
   broadcast({ type: 'standings_updated', leagueId: league.id });
   broadcast({ type: 'participants_updated', leagueId: league.id });

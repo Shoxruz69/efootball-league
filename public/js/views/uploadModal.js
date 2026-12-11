@@ -18,7 +18,7 @@ const UploadModal = {
       const res = await API.getMatch(matchId);
       match = res.match;
     } catch (e) {
-      alert("Uchrashuv ma'lumotini yuklab bo'lmadi.");
+      UI.toast("Uchrashuv ma'lumotini yuklab bo'lmadi.", 'error');
       return;
     }
 
@@ -209,7 +209,7 @@ const UploadModal = {
     } catch (err) {
       loadingContent.style.display = 'none';
       dropContent.style.display = 'block';
-      alert(err.message || 'Skrinshotni yuklashda xatolik yuz berdi. Iltimos, qayta urinib ko‘ring yoki hisobni qo‘lda kiriting.');
+      UI.toast(err.message || 'Skrinshotni yuklashda xatolik yuz berdi. Iltimos, qayta urinib ko‘ring yoki hisobni qo‘lda kiriting.', 'error');
       // Still show manual entry
       ocrArea.style.display = 'block';
     }
@@ -220,7 +220,7 @@ const UploadModal = {
     const awayScore = parseInt(document.getElementById('verifyAwayScore').value, 10);
 
     if (isNaN(homeScore) || isNaN(awayScore) || homeScore < 0 || awayScore < 0) {
-      alert("Iltimos, hisobni to‘g‘ri raqamlarda kiriting.");
+      UI.toast("Iltimos, hisobni to‘g‘ri raqamlarda kiriting.", 'warning');
       return;
     }
 
@@ -251,12 +251,12 @@ const UploadModal = {
       });
 
       window.TelegramService?.haptic('success');
-      alert(res.message);
+      UI.toast(res.message, 'success');
       this.close();
       App.refreshMatches();
     } catch (err) {
       window.TelegramService?.haptic('error');
-      alert(err.message || 'Xatolik yuz berdi');
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
       btn.disabled = false;
       btn.textContent = "📤 Raqibga tasdiqlash uchun yuborish";
     }

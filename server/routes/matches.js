@@ -5,32 +5,36 @@ const { generateRoundRobinFixtures, calculateStandings } = require('../services/
 const { broadcast } = require('../services/websocket');
 const { notifyMatchReminder } = require('../services/botNotifier');
 const { parseRoundLocks, isRoundLockedForLeague } = require('../services/roundManager');
+const { resolveLeague, getUserVipStatus } = require('../services/leagueHelper');
+const { formatMatchRow } = require('./leagues');
 
-// Get all matches for current league
+// Get matches for selected league (?league=A|B|C|D) with strict non-admin visibility filter
 router.get('/', (req, res) => {
   try {
-    let league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-    if (!league) {
-      league = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
-    }
+    const league = resolveLeague(req.query.league || req.query.code);
     if (!league) {
       return res.json({ success: true, matches: [], rounds: [], currentRound: 1, totalRounds: 1 });
     }
 
-    const { round, status } = req.query;
+    const curRound = league.current_round || 1;
+    const roundLocks = parseRoundLocks(league);
 
-    let query = `
+    const baseSelect = `
       SELECT 
         m.*,
         h.player_name as home_player_name,
+        h.club_id as home_club_id,
         h.club_name as home_club_name,
         h.club_badge_color as home_badge_color,
         h.avatar_url as home_avatar_url,
+        h.username as home_username,
         h.telegram_id as home_telegram_id,
         a.player_name as away_player_name,
+        a.club_id as away_club_id,
         a.club_name as away_club_name,
         a.club_badge_color as away_badge_color,
         a.avatar_url as away_avatar_url,
+        a.username as away_username,
         a.telegram_id as away_telegram_id
       FROM matches m
       LEFT JOIN participants h ON m.home_participant_id = h.id
@@ -38,57 +42,110 @@ router.get('/', (req, res) => {
       WHERE m.league_id = ?
     `;
 
-    const params = [league.id];
+    if (req.isAdmin) {
+      const { round, status } = req.query;
+      let query = baseSelect;
+      const params = [league.id];
+      if (round) {
+        query += ' AND m.round = ?';
+        params.push(parseInt(round, 10));
+      }
+      if (status) {
+        query += ' AND m.status = ?';
+        params.push(status);
+      }
+      query += ' ORDER BY m.round ASC, m.id ASC';
 
-    if (round) {
-      query += ` AND m.round = ?`;
-      params.push(parseInt(round, 10));
+      const matches = db.prepare(query).all(...params);
+      const rounds = db.prepare('SELECT DISTINCT round FROM matches WHERE league_id = ? ORDER BY round ASC').all(league.id).map(r => r.round);
+      const roundsInfo = rounds.map(r => ({
+        round: r,
+        isCurrent: r === curRound,
+        isCompleted: r < curRound,
+        isLocked: isRoundLockedForLeague(league, r)
+      }));
+
+      return res.json({
+        success: true,
+        leagueId: league.id,
+        leagueCode: (league.code || 'A').toUpperCase(),
+        restrictedView: false,
+        currentRound: curRound,
+        totalRounds: league.total_rounds || 1,
+        roundDeadlineAt: league.round_deadline_at || null,
+        roundLocks,
+        rounds,
+        roundsInfo,
+        matches: matches.map(m => formatMatchRow(m, league, true))
+      });
     }
 
-    if (status) {
-      query += ` AND m.status = ?`;
-      params.push(status);
+    // NON-ADMIN: Strictly current_round AND own single match only!
+    const telegramId = req.isAuthenticated ? String(req.telegramUser?.id || '') : '';
+    const vipInfo = getUserVipStatus(telegramId);
+    const hasSchedule = db.prepare('SELECT COUNT(*) as c FROM matches WHERE league_id = ?').get(league.id).c > 0;
+
+    if (!telegramId) {
+      return res.json({
+        success: true,
+        leagueId: league.id,
+        leagueCode: (league.code || 'A').toUpperCase(),
+        restrictedView: true,
+        isVip: false,
+        currentRound: curRound,
+        totalRounds: league.total_rounds || 1,
+        roundDeadlineAt: league.round_deadline_at || null,
+        hasSchedule,
+        rounds: hasSchedule ? [curRound] : [],
+        roundsInfo: hasSchedule ? [{ round: curRound, isCurrent: true, isCompleted: false, isLocked: isRoundLockedForLeague(league, curRound) }] : [],
+        matches: []
+      });
     }
 
-    query += ` ORDER BY m.round ASC, m.id ASC`;
+    const myParticipant = db.prepare(
+      "SELECT * FROM participants WHERE league_id = ? AND telegram_id = ? AND status = 'active' LIMIT 1"
+    ).get(league.id, telegramId);
 
-    const matches = db.prepare(query).all(...params);
+    if (!myParticipant) {
+      return res.json({
+        success: true,
+        leagueId: league.id,
+        leagueCode: (league.code || 'A').toUpperCase(),
+        restrictedView: true,
+        isVip: vipInfo.isVip,
+        currentRound: curRound,
+        totalRounds: league.total_rounds || 1,
+        roundDeadlineAt: league.round_deadline_at || null,
+        hasSchedule,
+        rounds: hasSchedule ? [curRound] : [],
+        roundsInfo: hasSchedule ? [{ round: curRound, isCurrent: true, isCompleted: false, isLocked: isRoundLockedForLeague(league, curRound) }] : [],
+        matches: []
+      });
+    }
 
-    // Get list of distinct rounds
-    const rounds = db.prepare(`SELECT DISTINCT round FROM matches WHERE league_id = ? ORDER BY round ASC`).all(league.id).map(r => r.round);
-
-    // Round lock metadata respecting explicit admin locks/unlocks
-    const curRound = league.current_round || 1;
-    const roundLocks = parseRoundLocks(league);
-    const roundsInfo = rounds.map(r => ({
-      round: r,
-      isCurrent: r === curRound,
-      isCompleted: r < curRound,
-      isLocked: isRoundLockedForLeague(league, r)
-    }));
+    const ownMatches = db.prepare(`
+      ${baseSelect}
+      AND m.round = ?
+      AND (m.home_participant_id = ? OR m.away_participant_id = ?)
+      ORDER BY m.id ASC
+      LIMIT 1
+    `).all(league.id, curRound, myParticipant.id, myParticipant.id);
 
     res.json({
       success: true,
       leagueId: league.id,
+      leagueCode: (league.code || 'A').toUpperCase(),
+      restrictedView: true,
+      isVip: vipInfo.isVip,
+      vipType: vipInfo.vipType,
       currentRound: curRound,
       totalRounds: league.total_rounds || 1,
-      roundLocks,
-      rounds,
-      roundsInfo,
-      matches: matches.map(m => {
-        let stats = null;
-        let liveState = null;
-        try { if (m.stats_json) stats = JSON.parse(m.stats_json); } catch (e) {}
-        try { if (m.live_state_json) liveState = JSON.parse(m.live_state_json); } catch (e) {}
-        const { home_telegram_id, away_telegram_id, ...safeMatch } = m;
-        return {
-          ...safeMatch,
-          ...(req.isAdmin ? { home_telegram_id, away_telegram_id } : {}),
-          isLocked: isRoundLockedForLeague(league, m.round),
-          stats,
-          live_state: liveState
-        };
-      })
+      roundDeadlineAt: league.round_deadline_at || null,
+      hasSchedule,
+      isByeRound: hasSchedule && ownMatches.length === 0,
+      rounds: hasSchedule ? [curRound] : [],
+      roundsInfo: hasSchedule ? [{ round: curRound, isCurrent: true, isCompleted: false, isLocked: isRoundLockedForLeague(league, curRound) }] : [],
+      matches: ownMatches.map(m => formatMatchRow(m, league, false))
     });
   } catch (err) {
     console.error('Uchrashuvlarni olishda xatolik:', err);
@@ -96,27 +153,27 @@ router.get('/', (req, res) => {
   }
 });
 
-// Get all matches & results of a specific round (Public for Profil "Tur natijalari")
+// Get matches of a specific round (Admin: all; Regular user: strictly own matches in round <= current_round)
 router.get('/round/:round', (req, res) => {
   try {
     const roundNum = parseInt(req.params.round, 10);
-    let league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-    if (!league) {
-      league = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
-    }
+    const league = resolveLeague(req.query.league || req.query.code);
     if (!league) {
       return res.json({ success: true, matches: [], round: roundNum });
     }
 
-    const matches = db.prepare(`
+    const curRound = league.current_round || 1;
+    let query = `
       SELECT 
         m.*,
         h.player_name as home_player_name,
+        h.club_id as home_club_id,
         h.club_name as home_club_name,
         h.club_badge_color as home_badge_color,
         h.avatar_url as home_avatar_url,
         h.telegram_id as home_telegram_id,
         a.player_name as away_player_name,
+        a.club_id as away_club_id,
         a.club_name as away_club_name,
         a.club_badge_color as away_badge_color,
         a.avatar_url as away_avatar_url,
@@ -125,25 +182,48 @@ router.get('/round/:round', (req, res) => {
       LEFT JOIN participants h ON m.home_participant_id = h.id
       LEFT JOIN participants a ON m.away_participant_id = a.id
       WHERE m.league_id = ? AND m.round = ?
-      ORDER BY m.id ASC
-    `).all(league.id, roundNum);
+    `;
+    const params = [league.id, roundNum];
+
+    if (!req.isAdmin) {
+      if (roundNum > curRound) {
+        return res.json({
+          success: true,
+          leagueId: league.id,
+          currentRound: curRound,
+          totalRounds: league.total_rounds || 1,
+          round: roundNum,
+          matches: []
+        });
+      }
+      const telegramId = req.isAuthenticated ? String(req.telegramUser?.id || '') : '';
+      const myP = telegramId
+        ? db.prepare("SELECT id FROM participants WHERE league_id = ? AND telegram_id = ? AND status != 'removed' LIMIT 1").get(league.id, telegramId)
+        : null;
+      if (!myP) {
+        return res.json({
+          success: true,
+          leagueId: league.id,
+          currentRound: curRound,
+          totalRounds: league.total_rounds || 1,
+          round: roundNum,
+          matches: []
+        });
+      }
+      query += ' AND (m.home_participant_id = ? OR m.away_participant_id = ?)';
+      params.push(myP.id, myP.id);
+    }
+
+    query += ' ORDER BY m.id ASC';
+    const matches = db.prepare(query).all(...params);
 
     res.json({
       success: true,
       leagueId: league.id,
-      currentRound: league.current_round || 1,
+      currentRound: curRound,
       totalRounds: league.total_rounds || 1,
       round: roundNum,
-      matches: matches.map(m => {
-        let stats = null;
-        try { if (m.stats_json) stats = JSON.parse(m.stats_json); } catch (e) {}
-        const { home_telegram_id, away_telegram_id, ...safeMatch } = m;
-        return {
-          ...safeMatch,
-          ...(req.isAdmin ? { home_telegram_id, away_telegram_id } : {}),
-          stats
-        };
-      })
+      matches: matches.map(m => formatMatchRow(m, league, req.isAdmin))
     });
   } catch (err) {
     console.error('Tur o‘yinlarini olishda xatolik:', err);
@@ -151,7 +231,7 @@ router.get('/round/:round', (req, res) => {
   }
 });
 
-// Get single match by ID
+// Get single match by ID (non-admin can only inspect own match in round <= current_round)
 router.get('/:id', (req, res) => {
   try {
     const matchId = parseInt(req.params.id, 10);
@@ -159,14 +239,18 @@ router.get('/:id', (req, res) => {
       SELECT 
         m.*,
         h.player_name as home_player_name,
+        h.club_id as home_club_id,
         h.club_name as home_club_name,
         h.club_badge_color as home_badge_color,
         h.avatar_url as home_avatar_url,
+        h.username as home_username,
         h.telegram_id as home_telegram_id,
         a.player_name as away_player_name,
+        a.club_id as away_club_id,
         a.club_name as away_club_name,
         a.club_badge_color as away_badge_color,
         a.avatar_url as away_avatar_url,
+        a.username as away_username,
         a.telegram_id as away_telegram_id
       FROM matches m
       JOIN participants h ON m.home_participant_id = h.id
@@ -178,15 +262,22 @@ router.get('/:id', (req, res) => {
       return res.status(404).json({ success: false, message: 'Uchrashuv topilmadi.' });
     }
 
-    const { home_telegram_id, away_telegram_id, ...safeMatch } = match;
+    const league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(match.league_id);
+    if (!req.isAdmin) {
+      const telegramId = req.isAuthenticated ? String(req.telegramUser?.id || '') : '';
+      const isParticipant = Boolean(telegramId && (String(match.home_telegram_id) === telegramId || String(match.away_telegram_id) === telegramId));
+      const curRound = league?.current_round || 1;
+      if (!isParticipant || match.round > curRound) {
+        return res.status(403).json({
+          success: false,
+          message: 'Ushbu uchrashuv tafsilotlarini faqat unda qatnashuvchi o‘yinchilar (joriy turda) yoki admin ko‘ra oladi.'
+        });
+      }
+    }
+
     res.json({
       success: true,
-      match: {
-        ...safeMatch,
-        ...(req.isAdmin ? { home_telegram_id, away_telegram_id } : {}),
-        stats: match.stats_json ? JSON.parse(match.stats_json) : null,
-        live_state: match.live_state_json ? JSON.parse(match.live_state_json) : null
-      }
+      match: formatMatchRow(match, league, req.isAdmin)
     });
   } catch (err) {
     console.error('Uchrashuv ma\'lumotlarini olishda xatolik:', err);
@@ -305,13 +396,10 @@ router.post('/:id/remind', async (req, res) => {
   }
 });
 
-// Get Standings Table (Turnir jadvali)
+// Get Standings Table (Turnir jadvali) — supports ?league=A|B|C|D
 router.get('/table/standings', (req, res) => {
   try {
-    let league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-    if (!league) {
-      league = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
-    }
+    const league = resolveLeague(req.query.league || req.query.code);
     if (!league) {
       return res.json({ success: true, standings: [] });
     }
@@ -319,14 +407,25 @@ router.get('/table/standings', (req, res) => {
     const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(league.id);
     const matches = db.prepare("SELECT * FROM matches WHERE league_id = ?").all(league.id);
 
-    const standings = calculateStandings(participants, matches).map(({ telegram_id, ...safeRow }) => safeRow);
+    const standings = calculateStandings(participants, matches).map(({ telegram_id, ...safeRow }) => ({
+      ...safeRow,
+      zone: safeRow.rank <= 4 ? 'ucl' : (safeRow.rank <= 8 ? 'challenge' : 'normal')
+    }));
 
     res.json({
       success: true,
       league: {
         id: league.id,
+        code: (league.code || 'A').toUpperCase(),
         name: league.name,
-        season: league.season
+        season: league.season,
+        participant_limit: league.participant_limit,
+        current_round: league.current_round || 1,
+        total_rounds: league.total_rounds || 1,
+        registration_open: league.registration_open !== 0,
+        paid_entry_enabled: league.paid_entry_enabled === 1,
+        match_duration: league.match_duration || 10,
+        round_deadline_at: league.round_deadline_at || null
       },
       standings
     });

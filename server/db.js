@@ -1,6 +1,7 @@
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
+const { resolveClub } = require('../data/clubs');
 
 const dataDir = path.join(__dirname, '..', 'data');
 if (!fs.existsSync(dataDir)) {
@@ -14,20 +15,46 @@ const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
+const DEFAULT_LEAGUE_RULES = `1. O‘yinlar eFootball do‘stlik o‘yini (Friend Match) rejimida o‘tkaziladi.
+2. O‘yin vaqti: 10 daqiqa, qo‘shimcha vaqt (Extra Time) va penaltilar yo‘q (durang bo‘lishi mumkin).
+3. Kayfiyat/Forma: Yuqori (Excellent), zamenlar soni: 6 ta.
+4. Har bir tur uchun dedlayn: 24 soat. Dedlaynga 1 soat qolganda "go" tashlash taqiqlangan.
+5. 3 ta texnik mag‘lubiyat (0:3) olgan o‘yinchi turnirdan chetlatiladi.
+6. O‘yin yakunlangach, hisob ko‘ringan skrinshot majburiy yuklanadi va raqib tomonidan tasdiqlanadi.
+7. Halol va sportcha hurmat bilan o‘ynang!`;
+
+const DEFAULT_DIVISIONS = [
+  { code: 'A', name: 'A Liga', limit: 14, status: 'active' },
+  { code: 'B', name: 'B Liga', limit: 10, status: 'registration' },
+  { code: 'C', name: 'C Liga', limit: 10, status: 'registration' },
+  { code: 'D', name: 'D Liga', limit: 10, status: 'registration' }
+];
+
+function addColumnIfMissing(table, colName, colDef) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map(c => c.name);
+  if (!cols.includes(colName)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${colName} ${colDef}`);
+  }
+}
+
 // Initialize database schema
 function initSchema() {
   db.exec(`
     CREATE TABLE IF NOT EXISTS leagues (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT DEFAULT 'A',
       name TEXT NOT NULL,
       season TEXT NOT NULL,
-      participant_limit INTEGER NOT NULL DEFAULT 12,
-      unique_clubs INTEGER NOT NULL DEFAULT 0,
+      participant_limit INTEGER NOT NULL DEFAULT 14,
+      unique_clubs INTEGER NOT NULL DEFAULT 1,
       rules TEXT,
       status TEXT NOT NULL DEFAULT 'registration', -- 'registration', 'active', 'completed'
       current_round INTEGER NOT NULL DEFAULT 1,
       total_rounds INTEGER NOT NULL DEFAULT 1,
       registration_open INTEGER NOT NULL DEFAULT 1,
+      paid_entry_enabled INTEGER NOT NULL DEFAULT 0,
+      match_duration INTEGER NOT NULL DEFAULT 10,
+      round_deadline_at TEXT DEFAULT NULL,
       round_locks_json TEXT DEFAULT '{}',
       entry_fee_uzs INTEGER NOT NULL DEFAULT 20000,
       entry_fee_kgs INTEGER NOT NULL DEFAULT 150,
@@ -46,9 +73,20 @@ function initSchema() {
       username TEXT,
       first_name TEXT,
       player_name TEXT NOT NULL,
-      club_name TEXT NOT NULL,
-      club_badge_color TEXT DEFAULT '#00e5ff',
+      club_id TEXT DEFAULT NULL,
+      club_name TEXT NOT NULL DEFAULT '',
+      club_badge_color TEXT DEFAULT '#19c9ff',
       avatar_url TEXT,
+      vip_type TEXT NOT NULL DEFAULT 'none', -- 'none', 'tournament', 'permanent'
+      vip_expires_at DATETIME DEFAULT NULL,
+      tech_losses INTEGER NOT NULL DEFAULT 0,
+      base_played INTEGER NOT NULL DEFAULT 0,
+      base_won INTEGER NOT NULL DEFAULT 0,
+      base_drawn INTEGER NOT NULL DEFAULT 0,
+      base_lost INTEGER NOT NULL DEFAULT 0,
+      base_gf INTEGER NOT NULL DEFAULT 0,
+      base_ga INTEGER NOT NULL DEFAULT 0,
+      base_points INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'active', -- 'active', 'waitlist', 'removed'
       waitlist_order INTEGER DEFAULT 0,
       registered_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -68,12 +106,12 @@ function initSchema() {
       scheduled_date TEXT,
       uploader_participant_id INTEGER DEFAULT NULL,
       screenshot_url TEXT DEFAULT NULL,
-      stats_json TEXT DEFAULT NULL, -- possession, shots, on_target, corners, fouls
+      stats_json TEXT DEFAULT NULL,
       ai_summary TEXT DEFAULT NULL,
       home_confirmed INTEGER NOT NULL DEFAULT 0,
       away_confirmed INTEGER NOT NULL DEFAULT 0,
       dispute_reason TEXT DEFAULT NULL,
-      live_state_json TEXT DEFAULT NULL, -- live score events, authors, minutes
+      live_state_json TEXT DEFAULT NULL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (league_id) REFERENCES leagues(id) ON DELETE CASCADE,
@@ -130,6 +168,8 @@ function initSchema() {
       telegram_id TEXT NOT NULL,
       username TEXT,
       nickname TEXT NOT NULL,
+      club_id TEXT DEFAULT NULL,
+      request_type TEXT NOT NULL DEFAULT 'entry', -- 'entry', 'vip_tournament', 'vip_permanent'
       currency TEXT NOT NULL CHECK (currency IN ('UZS', 'KGS')),
       amount INTEGER NOT NULL,
       receipt_url TEXT NOT NULL,
@@ -139,64 +179,200 @@ function initSchema() {
       reviewed_at DATETIME DEFAULT NULL,
       FOREIGN KEY (league_id) REFERENCES leagues(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS cup_tournaments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      type TEXT NOT NULL CHECK (type IN ('ucl', 'challenge')),
+      name TEXT NOT NULL,
+      season TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active', -- 'active', 'completed'
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS cup_matches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      cup_id INTEGER NOT NULL,
+      stage TEXT NOT NULL DEFAULT 'group', -- 'group', 'quarter', 'semi', 'final'
+      group_name TEXT DEFAULT NULL,
+      match_order INTEGER NOT NULL DEFAULT 1,
+      home_participant_id INTEGER NOT NULL,
+      away_participant_id INTEGER NOT NULL,
+      home_score INTEGER DEFAULT NULL,
+      away_score INTEGER DEFAULT NULL,
+      status TEXT NOT NULL DEFAULT 'scheduled', -- 'scheduled', 'finished'
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (cup_id) REFERENCES cup_tournaments(id) ON DELETE CASCADE,
+      FOREIGN KEY (home_participant_id) REFERENCES participants(id) ON DELETE CASCADE,
+      FOREIGN KEY (away_participant_id) REFERENCES participants(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS postpone_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      league_id INTEGER NOT NULL,
+      match_id INTEGER NOT NULL,
+      participant_id INTEGER NOT NULL,
+      telegram_id TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      proposed_time TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending', -- 'pending', 'approved', 'rejected'
+      admin_note TEXT DEFAULT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      reviewed_at DATETIME DEFAULT NULL,
+      FOREIGN KEY (league_id) REFERENCES leagues(id) ON DELETE CASCADE,
+      FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE,
+      FOREIGN KEY (participant_id) REFERENCES participants(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS puskas_goals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      league_id INTEGER DEFAULT NULL,
+      participant_id INTEGER DEFAULT NULL,
+      telegram_id TEXT NOT NULL,
+      player_name TEXT NOT NULL,
+      club_id TEXT DEFAULT NULL,
+      club_name TEXT DEFAULT '',
+      title TEXT NOT NULL,
+      video_url TEXT NOT NULL,
+      duration_sec INTEGER DEFAULT 15,
+      status TEXT NOT NULL DEFAULT 'pending', -- 'pending', 'approved', 'rejected'
+      votes_count INTEGER NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      reviewed_at DATETIME DEFAULT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS puskas_votes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      goal_id INTEGER NOT NULL,
+      telegram_id TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (goal_id) REFERENCES puskas_goals(id) ON DELETE CASCADE,
+      UNIQUE (goal_id, telegram_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS reminder_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      league_id INTEGER NOT NULL,
+      round INTEGER NOT NULL,
+      match_id INTEGER NOT NULL,
+      telegram_id TEXT NOT NULL,
+      reminder_type TEXT NOT NULL, -- 'round_open', 'deadline_6h', 'deadline_1h'
+      sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE (league_id, round, match_id, telegram_id, reminder_type)
+    );
   `);
 
   // Safe additive column migrations for existing databases
   try {
-    const leagueCols = db.prepare("PRAGMA table_info(leagues)").all().map(c => c.name);
-    if (!leagueCols.includes('registration_open')) {
-      db.exec("ALTER TABLE leagues ADD COLUMN registration_open INTEGER NOT NULL DEFAULT 1");
-    }
-    if (!leagueCols.includes('round_locks_json')) {
-      db.exec("ALTER TABLE leagues ADD COLUMN round_locks_json TEXT DEFAULT '{}'");
-    }
-    if (!leagueCols.includes('entry_fee_uzs')) {
-      db.exec("ALTER TABLE leagues ADD COLUMN entry_fee_uzs INTEGER NOT NULL DEFAULT 20000");
-    }
-    if (!leagueCols.includes('entry_fee_kgs')) {
-      db.exec("ALTER TABLE leagues ADD COLUMN entry_fee_kgs INTEGER NOT NULL DEFAULT 150");
-    }
-    if (!leagueCols.includes('uzs_card_number')) {
-      db.exec("ALTER TABLE leagues ADD COLUMN uzs_card_number TEXT DEFAULT ''");
-    }
-    if (!leagueCols.includes('uzs_card_owner')) {
-      db.exec("ALTER TABLE leagues ADD COLUMN uzs_card_owner TEXT DEFAULT ''");
-    }
-    if (!leagueCols.includes('kgs_card_number')) {
-      db.exec("ALTER TABLE leagues ADD COLUMN kgs_card_number TEXT DEFAULT ''");
-    }
-    if (!leagueCols.includes('kgs_card_owner')) {
-      db.exec("ALTER TABLE leagues ADD COLUMN kgs_card_owner TEXT DEFAULT ''");
-    }
+    addColumnIfMissing('leagues', 'code', "TEXT DEFAULT 'A'");
+    addColumnIfMissing('leagues', 'registration_open', 'INTEGER NOT NULL DEFAULT 1');
+    addColumnIfMissing('leagues', 'paid_entry_enabled', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('leagues', 'match_duration', 'INTEGER NOT NULL DEFAULT 10');
+    addColumnIfMissing('leagues', 'round_deadline_at', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('leagues', 'round_locks_json', "TEXT DEFAULT '{}'");
+    addColumnIfMissing('leagues', 'entry_fee_uzs', 'INTEGER NOT NULL DEFAULT 20000');
+    addColumnIfMissing('leagues', 'entry_fee_kgs', 'INTEGER NOT NULL DEFAULT 150');
+    addColumnIfMissing('leagues', 'uzs_card_number', "TEXT DEFAULT ''");
+    addColumnIfMissing('leagues', 'uzs_card_owner', "TEXT DEFAULT ''");
+    addColumnIfMissing('leagues', 'kgs_card_number', "TEXT DEFAULT ''");
+    addColumnIfMissing('leagues', 'kgs_card_owner', "TEXT DEFAULT ''");
+
+    addColumnIfMissing('participants', 'club_id', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('participants', 'vip_type', "TEXT NOT NULL DEFAULT 'none'");
+    addColumnIfMissing('participants', 'vip_expires_at', 'DATETIME DEFAULT NULL');
+    addColumnIfMissing('participants', 'tech_losses', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'base_played', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'base_won', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'base_drawn', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'base_lost', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'base_gf', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'base_ga', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'base_points', 'INTEGER NOT NULL DEFAULT 0');
+
+    addColumnIfMissing('payment_requests', 'club_id', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('payment_requests', 'request_type', "TEXT NOT NULL DEFAULT 'entry'");
   } catch (err) {
-    console.warn('League migration warning:', err.message);
+    console.warn('Database column migration warning:', err.message);
   }
 
-  // Create default active league if none exists
-  const existingLeague = db.prepare('SELECT id FROM leagues LIMIT 1').get();
-  if (!existingLeague) {
-    const defaultRules = `1. O‘yinlar eFootball do‘stlik o‘yini (Friend Match) rejimida o‘tkaziladi.
-2. Har bir o‘yin vaqti: 10 daqiqa, qo‘shimcha vaqt va penaltilar yo‘q (durang bo‘lishi mumkin).
-3. Internet uzilib qolsa yoki o‘yin to‘xtasa, ikkala o‘yinchi qolgan daqiqani qaytadan o‘ynab hisobni qo‘shib hisoblaydi.
-4. O‘yin yakunlangach, statistika ekrani skrinshoti majburiy yuklanadi va raqib tomonidan tasdiqlanadi.
-5. Soxta natija yoki nizo yuzaga kelsa, yakuniy qarorni Admin qabul qiladi.
-6. Halol va sportcha hurmat bilan o‘ynang!`;
+  // Backfill club_id for any existing participants whose club_name matches catalog
+  try {
+    const missingClubIds = db.prepare(
+      "SELECT id, league_id, club_name FROM participants WHERE status = 'active' AND (club_id IS NULL OR club_id = '') AND club_name IS NOT NULL AND club_name != ''"
+    ).all();
+    const updClub = db.prepare('UPDATE participants SET club_id = ?, club_badge_color = ? WHERE id = ?');
+    for (const row of missingClubIds) {
+      const matched = resolveClub(null, row.club_name);
+      if (matched) {
+        const conflict = db.prepare(
+          "SELECT id FROM participants WHERE league_id = ? AND status = 'active' AND club_id = ? AND id != ?"
+        ).get(row.league_id, matched.id, row.id);
+        if (!conflict) {
+          updClub.run(matched.id, matched.color, row.id);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Club backfill warning:', err.message);
+  }
 
-    const insertLeague = db.prepare(`
-      INSERT INTO leagues (name, season, participant_limit, unique_clubs, rules, status)
-      VALUES (?, ?, ?, ?, ?, ?)
+  // Enforce unique active club per league at DB level
+  try {
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_league_club
+      ON participants(league_id, club_id)
+      WHERE status = 'active' AND club_id IS NOT NULL AND club_id != '';
     `);
-    insertLeague.run(
-      'eFootball Uzbekistan Masters',
-      '1-Mavsum (2026)',
-      12,
-      0, // duplicate clubs allowed by default
-      defaultRules,
-      'registration'
-    );
+  } catch (err) {
+    console.warn('Unique club index warning:', err.message);
+  }
+
+  // Ensure all 4 divisions (A, B, C, D) exist as active/registration leagues
+  ensureFourLeagues();
+}
+
+function ensureFourLeagues() {
+  // Normalize first existing active league to code 'A' if missing code
+  const existingLeagues = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id ASC").all();
+
+  if (existingLeagues.length > 0) {
+    const first = existingLeagues[0];
+    if (!first.code || !['A', 'B', 'C', 'D'].includes(String(first.code).toUpperCase())) {
+      db.prepare("UPDATE leagues SET code = 'A', unique_clubs = 1, participant_limit = CASE WHEN participant_limit < 14 THEN 14 ELSE participant_limit END WHERE id = ?").run(first.id);
+    }
+  }
+
+  const seasonRef = existingLeagues[0]?.season || '1-Mavsum (2026)';
+  const baseDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+  for (const div of DEFAULT_DIVISIONS) {
+    const found = db.prepare(
+      "SELECT id FROM leagues WHERE UPPER(COALESCE(code, '')) = ? AND status != 'completed' ORDER BY id DESC LIMIT 1"
+    ).get(div.code);
+
+    if (!found) {
+      db.prepare(`
+        INSERT INTO leagues (
+          code, name, season, participant_limit, unique_clubs, rules,
+          status, current_round, total_rounds, registration_open, paid_entry_enabled,
+          match_duration, round_deadline_at
+        ) VALUES (?, ?, ?, ?, 1, ?, ?, 1, 1, 1, 0, 10, ?)
+      `).run(
+        div.code,
+        `eFootball ${div.name}`,
+        seasonRef,
+        div.limit,
+        DEFAULT_LEAGUE_RULES,
+        div.status,
+        div.code === 'A' ? baseDeadline : null
+      );
+    }
   }
 }
 
 initSchema();
+
+db.DEFAULT_LEAGUE_RULES = DEFAULT_LEAGUE_RULES;
+db.DEFAULT_DIVISIONS = DEFAULT_DIVISIONS;
+db.ensureFourLeagues = ensureFourLeagues;
 
 module.exports = db;

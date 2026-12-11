@@ -27,24 +27,25 @@ function createAppButton(text, url) {
 }
 
 /**
- * Send a notification to a specific Telegram user ID
+ * Send a notification to a specific Telegram user ID.
+ * Supports extra Telegram options such as { protect_content: true } for VIP screenshot protection.
  */
-async function sendTelegramNotification(telegramId, message, replyMarkup = null) {
+async function sendTelegramNotification(telegramId, message, replyMarkup = null, extraOptions = {}) {
   if (!botInstance || !config.botToken) {
-    console.log(`[Bot Notification (Simulation)] To: ${telegramId}\nMsg: ${message}`);
-    return false;
+    console.log(`[Bot Notification (Simulation)] To: ${telegramId}${extraOptions?.protect_content ? ' [PROTECT_CONTENT=true]' : ''}\nMsg: ${message}`);
+    return { sent: false, simulated: true, protect_content: Boolean(extraOptions?.protect_content) };
   }
 
   try {
-    const extra = { parse_mode: 'HTML' };
+    const extra = { parse_mode: 'HTML', ...extraOptions };
     if (replyMarkup) {
       extra.reply_markup = replyMarkup;
     }
     await botInstance.telegram.sendMessage(telegramId, message, extra);
-    return true;
+    return { sent: true, simulated: false, protect_content: Boolean(extra.protect_content) };
   } catch (err) {
     console.error(`Telegram xabar yuborishda xatolik (${telegramId}):`, err.message);
-    return false;
+    return { sent: false, error: err.message, protect_content: Boolean(extraOptions?.protect_content) };
   }
 }
 
@@ -125,22 +126,8 @@ async function notifyBothPlayersOfResult(match, uploaderTg, scoreText, screensho
     ]
   };
 
-  // Send ONLY to the opponent (submitter is excluded)
+  // Send ONLY private DM to the opponent (no channel auto-posts)
   await sendTelegramPhoto(opponentTg, screenshotUrl, oppCaption, oppMarkup);
-
-  // Group channel/topic notification if TELEGRAM_GROUP_ID configured
-  const groupId = process.env.TELEGRAM_GROUP_ID;
-  if (groupId && botInstance) {
-    try {
-      const groupCaption = `📢 <b>${match.round}-Tur natijasi yuborildi:</b>\n` +
-        `⚔️ <b>${homeName}</b> ${scoreText} <b>${awayName}</b>\n` +
-        `Kirituvchi: ${uploaderName} (Raqib tasdig‘i kutilmoqda)`;
-
-      await sendTelegramPhoto(groupId, screenshotUrl, groupCaption);
-    } catch (gErr) {
-      console.warn(`[Telegram Group] Guruhga yuborishda xatolik (${groupId}):`, gErr.message);
-    }
-  }
 }
 
 /**
@@ -180,14 +167,6 @@ async function notifyResultConfirmed(homeTg, awayTg, homeName, awayName, scoreTe
 
   await sendTelegramNotification(homeTg, message, markup);
   await sendTelegramNotification(awayTg, message, markup);
-
-  // Group notification if configured
-  const groupId = process.env.TELEGRAM_GROUP_ID;
-  if (groupId && botInstance) {
-    try {
-      await botInstance.telegram.sendMessage(groupId, `✅ <b>Natija tasdiqlandi:</b>\n⚔️ <b>${homeName}</b> ${scoreText} <b>${awayName}</b>\nJadval yangilandi!`, { parse_mode: 'HTML' });
-    } catch (e) {}
-  }
 }
 
 /**
@@ -230,17 +209,6 @@ async function notifyAdminSubmissionForConfirmation(match, scoreText, screenshot
   for (const tgId of recipients) {
     await sendTelegramPhoto(tgId, screenshotUrl, caption, markup);
   }
-
-  // Group notification if configured
-  const groupId = process.env.TELEGRAM_GROUP_ID;
-  if (groupId && botInstance) {
-    try {
-      const groupCaption = `📢 <b>${match.round}-Tur natijasi kiritildi:</b>\n` +
-        `⚔️ <b>${homeName}</b> ${scoreText} <b>${awayName}</b>\n` +
-        `⏳ <i>Tasdiqlash kutilmoqda</i>`;
-      await sendTelegramPhoto(groupId, screenshotUrl, groupCaption);
-    } catch (gErr) {}
-  }
 }
 
 /**
@@ -258,7 +226,14 @@ async function notifyAdminsOfPaymentRequest(payment, league) {
   const safeUsername = payment.username ? `@${escapeHtml(payment.username)}` : 'yo‘q';
   const safeLeague = escapeHtml(league?.name || 'eFootball Liga');
 
+  const typeLabel = payment.request_type === 'vip_permanent'
+    ? '👑 VIP (Doimiy — 49 000 so‘m)'
+    : payment.request_type === 'vip_tournament'
+      ? '⭐ VIP (1 turnir — 29 000 so‘m)'
+      : '⚽ Turnirga kirish to‘lovi';
+
   const caption = `💳 <b>Yangi to‘lov cheki yuborildi! (#${payment.id})</b>\n\n` +
+    `📌 Turi: <b>${typeLabel}</b>\n` +
     `🏆 Turnir: <b>${safeLeague}</b>\n` +
     `👤 Nickname: <b>${safeNick}</b>\n` +
     `📱 Username: ${safeUsername}\n` +

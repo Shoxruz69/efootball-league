@@ -129,13 +129,20 @@ function checkAndAdvanceRound(leagueId) {
         return { advanced: false, currentRound: league.current_round };
       }
 
+      const nextDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
       db.prepare(`
         UPDATE leagues 
-        SET current_round = ?, updated_at = CURRENT_TIMESTAMP 
+        SET current_round = ?, round_deadline_at = ?, updated_at = CURRENT_TIMESTAMP 
         WHERE id = ?
-      `).run(nextRound, league.id);
+      `).run(nextRound, nextDeadline, league.id);
 
       console.log(`⚡ [AUTO ROUND ADVANCE] Liga #${league.id}: ${league.current_round}-tur to‘liq yakunlandi. ${nextRound}-tur avtomatik ochildi!`);
+
+      // Send private DM reminders to players for the newly opened round (no channel auto-posts)
+      try {
+        const { sendRoundOpenReminders } = require('./reminderService');
+        sendRoundOpenReminders(league.id, nextRound).catch(() => {});
+      } catch (e) {}
 
       broadcast({
         type: 'round_advanced',

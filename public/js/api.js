@@ -122,17 +122,39 @@ const API = {
     }
   },
 
-  // League
-  getLeague() {
-    return this.request('/api/league/current');
+  // League & 4 Divisions (A, B, C, D)
+  getLeague(leagueCode = null) {
+    const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
+    return this.request(`/api/league/current${q}`);
+  },
+  getLeagues() {
+    return this.request('/api/leagues');
+  },
+  getLeagueClubs(code = 'A') {
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/clubs`);
+  },
+  getLeagueStandings(code = 'A') {
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/standings`);
+  },
+  getLeagueContacts(code = 'A') {
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/contacts`);
+  },
+  getLeagueMatches(code = 'A', params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/matches${query ? '?' + query : ''}`);
   },
 
-  // Participants
-  getParticipants() {
-    return this.request('/api/participants');
+  // Participants & Player Profile
+  getParticipants(leagueCode = null) {
+    const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
+    return this.request(`/api/participants${q}`);
   },
-  getMyProfile() {
-    return this.request('/api/participants/me');
+  getPlayerProfile(participantId) {
+    return this.request(`/api/participants/${participantId}/profile`);
+  },
+  getMyProfile(leagueCode = null) {
+    const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
+    return this.request(`/api/participants/me${q}`);
   },
   register(data) {
     return this.request('/api/participants/register', {
@@ -155,8 +177,53 @@ const API = {
   getMatch(id) {
     return this.request(`/api/matches/${id}`);
   },
-  getStandings() {
+  getStandings(leagueCode = null) {
+    if (leagueCode) {
+      return this.getLeagueStandings(leagueCode);
+    }
     return this.request('/api/matches/table/standings');
+  },
+
+  // Cups (ChL & Challenge League)
+  getCups() {
+    return this.request('/api/cups');
+  },
+
+  // VIP System (protect_content future rounds, upgrades, postpone requests)
+  getVipInfo() {
+    return this.request('/api/vip/info');
+  },
+  submitVipRequest(formData) {
+    return this.request('/api/vip/request', {
+      method: 'POST',
+      body: formData
+    }, 0);
+  },
+  getVipFutureRounds(leagueCode = null) {
+    return this.request('/api/vip/future-rounds', {
+      method: 'POST',
+      body: JSON.stringify({ league_code: leagueCode })
+    });
+  },
+  submitPostpone(data) {
+    return this.request('/api/vip/postpone', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  // Puskas Goals (max 20s replay videos)
+  getPuskas() {
+    return this.request('/api/puskas');
+  },
+  submitPuskas(formData) {
+    return this.request('/api/puskas/submit', {
+      method: 'POST',
+      body: formData
+    }, 0);
+  },
+  votePuskas(goalId) {
+    return this.request(`/api/puskas/${goalId}/vote`, { method: 'POST' });
   },
 
   // Results & Screenshot OCR
@@ -242,8 +309,9 @@ const API = {
   },
 
   // Payments (Paid Tournament Entry)
-  getPaymentInfo() {
-    return this.request('/api/payments/info');
+  getPaymentInfo(leagueCode = null) {
+    const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
+    return this.request(`/api/payments/info${q}`);
   },
   submitPayment(formData) {
     return this.request('/api/payments/submit', {
@@ -265,8 +333,47 @@ const API = {
   checkAdminAuth() {
     return this.request('/api/admin/auth/check');
   },
-  adminGetOverview() {
-    return this.request('/api/admin/overview');
+  adminGetOverview(leagueCode = 'A') {
+    return this.request(`/api/admin/overview?league=${encodeURIComponent(leagueCode || 'A')}`);
+  },
+  adminImportBulk(data) {
+    return this.request('/api/admin/participants/import-bulk', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+  adminSetVip(participantId, vipType) {
+    return this.request(`/api/admin/participants/${participantId}/vip`, {
+      method: 'PATCH',
+      body: JSON.stringify({ vip_type: vipType })
+    });
+  },
+  adminGenerateCup(type) {
+    return this.request('/api/admin/cups/generate', {
+      method: 'POST',
+      body: JSON.stringify({ type })
+    });
+  },
+  adminUpdateCupMatch(matchId, data) {
+    return this.request(`/api/admin/cups/matches/${matchId}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  },
+  adminAdvanceCupPlayoffs(cupId) {
+    return this.request(`/api/admin/cups/${cupId}/advance-playoffs`, { method: 'POST' });
+  },
+  adminResolvePostpone(id, action, adminNote = '') {
+    return this.request(`/api/admin/postpones/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ action, admin_note: adminNote })
+    });
+  },
+  adminResolvePuskas(id, action) {
+    return this.request(`/api/admin/puskas/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ action })
+    });
   },
   adminTriggerDraw(optionsOrForce = false) {
     const payload = (typeof optionsOrForce === 'object' && optionsOrForce !== null)
@@ -289,8 +396,8 @@ const API = {
       body: JSON.stringify(data)
     });
   },
-  adminDeleteRound(roundNumber) {
-    return this.request(`/api/admin/rounds/${roundNumber}`, {
+  adminDeleteRound(roundNumber, leagueCode = 'A') {
+    return this.request(`/api/admin/rounds/${roundNumber}?league=${encodeURIComponent(leagueCode || 'A')}`, {
       method: 'DELETE'
     });
   },

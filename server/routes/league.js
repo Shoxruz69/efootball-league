@@ -1,16 +1,13 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
+const { resolveLeague, listActiveDivisions } = require('../services/leagueHelper');
 
-// Get current active league details with slots info
+// Get current active league details with slots info (supports ?league=A|B|C|D)
 router.get('/current', (req, res) => {
   try {
-    let league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-    let isCompleted = false;
-    if (!league) {
-      league = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
-      isCompleted = true;
-    }
+    const league = resolveLeague(req.query.league || req.query.code);
+    const isCompleted = Boolean(league && league.status === 'completed');
 
     if (!league) {
       return res.status(404).json({ success: false, message: 'Liga topilmadi.' });
@@ -23,9 +20,12 @@ router.get('/current', (req, res) => {
 
     res.json({
       success: true,
+      divisions: listActiveDivisions(),
       league: {
         ...league,
+        code: (league.code || 'A').toUpperCase(),
         registration_open: league.registration_open !== 0,
+        paid_entry_enabled: league.paid_entry_enabled === 1,
         isCompleted,
         slots: {
           occupied: activeCount,

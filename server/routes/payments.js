@@ -9,6 +9,8 @@ const { requireAuth } = require('../middleware/auth');
 const { broadcast } = require('../services/websocket');
 const { getPaymentConfig } = require('../services/paymentService');
 const { notifyAdminsOfPaymentRequest } = require('../services/botNotifier');
+const { resolveLeague, listActiveDivisions } = require('../services/leagueHelper');
+const { getClubById } = require('../../data/clubs');
 
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024; // 5MB
 const ALLOWED_MIMES = new Map([
@@ -93,22 +95,18 @@ function handleReceiptUpload(req, res, next) {
   });
 }
 
-function getCurrentLeague() {
-  let league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-  if (!league) {
-    league = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
-  }
-  return league;
+function getCurrentLeague(codeOrId = null) {
+  return resolveLeague(codeOrId || 'A');
 }
 
 /**
  * GET /api/payments/info
- * Returns payment card numbers, amounts (20 000 so'm / 150 KGS), and current user's payment status.
+ * Returns payment card numbers, amounts (20 000 so'm / 150 KGS), paid_entry_enabled flag, and current user's status.
  */
 router.get('/info', requireAuth, (req, res) => {
   try {
     const telegramId = String(req.telegramUser?.id || '');
-    const league = getCurrentLeague();
+    const league = getCurrentLeague(req.query.league || req.query.code);
 
     if (!league) {
       return res.status(404).json({
@@ -123,19 +121,20 @@ router.get('/info', requireAuth, (req, res) => {
     ).get(league.id).count;
 
     const participant = db.prepare(`
-      SELECT id, player_name, username, status, waitlist_order
+      SELECT id, league_id, player_name, username, club_id, club_name, status, waitlist_order
       FROM participants
-      WHERE league_id = ? AND telegram_id = ? AND status != 'removed'
-      LIMIT 1
-    `).get(league.id, telegramId);
-
-    const latestPayment = db.prepare(`
-      SELECT id, league_id, nickname, currency, amount, receipt_url, status, reject_reason, created_at, reviewed_at
-      FROM payment_requests
-      WHERE league_id = ? AND telegram_id = ?
+      WHERE telegram_id = ? AND status != 'removed'
       ORDER BY id DESC
       LIMIT 1
-    `).get(league.id, telegramId);
+    `).get(telegramId);
+
+    const latestPayment = db.prepare(`
+      SELECT id, league_id, nickname, club_id, request_type, currency, amount, receipt_url, status, reject_reason, created_at, reviewed_at
+      FROM payment_requests
+      WHERE telegram_id = ? AND request_type = 'entry'
+      ORDER BY id DESC
+      LIMIT 1
+    `).get(telegramId);
 
     let status = 'none';
     if (participant) {
@@ -146,12 +145,15 @@ router.get('/info', requireAuth, (req, res) => {
 
     res.json({
       success: true,
+      divisions: listActiveDivisions(),
       league: {
         id: league.id,
+        code: (league.code || 'A').toUpperCase(),
         name: league.name,
         season: league.season,
         status: league.status,
         registration_open: league.registration_open !== 0,
+        paid_entry_enabled: league.paid_entry_enabled === 1,
         participant_limit: league.participant_limit,
         active_count: activeCount,
         is_full: activeCount >= league.participant_limit
@@ -188,8 +190,9 @@ router.post('/submit', requireAuth, handleReceiptUpload, async (req, res) => {
       });
     }
 
-    const league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-    if (!league) {
+    const requestedCode = req.body?.league_code || req.body?.league || 'A';
+    const league = getCurrentLeague(requestedCode);
+    if (!league || league.status === 'completed') {
       unlinkSafely(uploadedPath);
       return res.status(400).json({
         success: false,
@@ -292,6 +295,30 @@ router.post('/submit', requireAuth, handleReceiptUpload, async (req, res) => {
       });
     }
 
+    const clubIdRaw = req.body?.club_id ? String(req.body.club_id).trim() : null;
+    const chosenClub = clubIdRaw ? getClubById(clubIdRaw) : null;
+    if (clubIdRaw && !chosenClub) {
+      unlinkSafely(uploadedPath);
+      return res.status(400).json({ success: false, message: 'Noto‘g‘ri klub tanlandi.' });
+    }
+    if (chosenClub) {
+      const clubHolder = db.prepare(`
+        SELECT id, player_name FROM participants
+        WHERE league_id = ? AND status = 'active' AND club_id = ?
+        LIMIT 1
+      `).get(league.id, chosenClub.id);
+      if (clubHolder) {
+        unlinkSafely(uploadedPath);
+        return res.status(409).json({
+          success: false,
+          code: 'CLUB_TAKEN',
+          takenBy: clubHolder.player_name,
+          clubName: chosenClub.name,
+          message: `Bu klub band! Uni ${clubHolder.player_name} tanlagan — boshqa klub tanlang.`
+        });
+      }
+    }
+
     const paymentConfig = getPaymentConfig(league);
     const feeObj = paymentConfig.fees[currency];
     const amount = feeObj.amount;
@@ -299,13 +326,14 @@ router.post('/submit', requireAuth, handleReceiptUpload, async (req, res) => {
 
     const info = db.prepare(`
       INSERT INTO payment_requests (
-        league_id, telegram_id, username, nickname, currency, amount, receipt_url, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')
+        league_id, telegram_id, username, nickname, club_id, request_type, currency, amount, receipt_url, status
+      ) VALUES (?, ?, ?, ?, ?, 'entry', ?, ?, ?, 'pending')
     `).run(
       league.id,
       telegramId,
       telegramUser.username || null,
       nickname,
+      chosenClub ? chosenClub.id : null,
       currency,
       amount,
       receiptUrl

@@ -73,9 +73,18 @@ const ProfileView = {
     try {
       const data = await API.getMyProfile();
       const p = data.participant;
+      const vip = data.vip || { isVip: false, vipType: 'none' };
+      const isVip = Boolean(vip.isVip || data.isAdmin);
       if (window.App) {
         window.App.currentUser = p || null;
-        try { localStorage.setItem('efootball_current_user', JSON.stringify(p || null)); } catch(e) {}
+        window.App.isAdmin = Boolean(data.isAdmin);
+        if (typeof data.paidEntryEnabled === 'boolean') {
+          window.App.paidEntryEnabled = data.paidEntryEnabled;
+        }
+        try {
+          localStorage.setItem('efootball_current_user', JSON.stringify(p || null));
+          localStorage.setItem('efootball_is_admin', window.App.isAdmin ? '1' : '0');
+        } catch(e) {}
         window.App.renderHeaderUser();
       }
       const stats = data.stats || {
@@ -103,6 +112,23 @@ const ProfileView = {
         </div>
       ` : '';
 
+      const quickShortcutsHtml = `
+        <div class="quick-tools-row" style="margin: 12px 0;">
+          <button type="button" class="quick-tool-chip" onclick="if(window.StandingsView) StandingsView.openContactsModal('${this.escape(p?.league_code || App.activeLeagueCode || 'A')}')">
+            <svg class="i" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>Lichkalar</span>
+          </button>
+          <button type="button" class="quick-tool-chip" onclick="if(window.ExtrasView) ExtrasView.openCupsModal()">
+            <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="8" r="6"/><path d="M8.5 13.5 7 22l5-3 5 3-1.5-8.5"/></svg>
+            <span>ChL / Chellenj</span>
+          </button>
+          <button type="button" class="quick-tool-chip" onclick="if(window.ExtrasView) ExtrasView.openPuskasModal()">
+            <svg class="i" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            <span>Puskas</span>
+          </button>
+        </div>
+      `;
+
       if (!p) {
         area.innerHTML = `
           <div class="state-box">
@@ -111,11 +137,12 @@ const ProfileView = {
               <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
             </svg>
             <h3>Siz hali ro'yxatdan o'tmadingiz</h3>
-            <p>Turnirda bepul qatnashish uchun qoidalarga rozi bo'ling va nickname kiriting.</p>
+            <p>Turnirda qatnashish uchun liga va 32 ta Top-5 klubdan birini tanlang.</p>
             <button class="pill on" onclick="App.showRegisterModal()" type="button">
               Ro'yxatdan o'tish
             </button>
           </div>
+          ${quickShortcutsHtml}
           ${adminEntryCardHtml}
         `;
         return;
@@ -126,16 +153,50 @@ const ProfileView = {
       const dClass = stats.drawn === 0 ? 'wdl-d dimmed-zero' : 'wdl-d';
       const lClass = stats.lost === 0 ? 'wdl-l dimmed-zero' : 'wdl-l';
       const bestSeasonText = stats.best_season || '—';
+      const clubLogoHtml = UI.clubLogoHtml(p.club_logo, p.club_name || p.player_name, p.club_badge_color, 52);
+      const divCode = p.league_code || 'A';
 
       area.innerHTML = `
-        <!-- Card 1: NIKNEYM -->
-        <div class="white-card">
-          <div style="flex: 1;">
-            <small>NIKNEYM</small>
-            <b class="big">${this.escape(p.player_name || "Noma'lum")}</b>
-            ${p.team ? `<div style="font-size: 12.5px; color: var(--cyan); margin-top: 2px; font-weight: 600;">${this.escape(p.team)}</div>` : ''}
+        <!-- Card 1: CLUB & NIKNEYM -->
+        <div class="white-card profile-hero-card">
+          <div style="display:flex;align-items:center;gap:12px;width:100%;">
+            ${clubLogoHtml}
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="admin-badge badge-cyan">${this.escape(divCode)} Liga</span>
+                ${isVip ? '<span class="tag-vip">👑 VIP</span>' : ''}
+              </div>
+              <b class="big" style="margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(p.club_name || p.player_name || "Noma'lum")}</b>
+              <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">
+                ${this.escape(p.player_name || '')}${p.username ? ` • @${this.escape(p.username)}` : ''}
+              </div>
+            </div>
           </div>
         </div>
+
+        <!-- VIP Card -->
+        <div class="white-card vip-profile-card">
+          <div style="flex:1;min-width:0;">
+            <small style="color:#ffd166;font-weight:700;letter-spacing:0.6px;">👑 VIP STATUS</small>
+            <b style="font-size:14px;color:#fff;margin-top:2px;">
+              ${isVip ? (vip.vipType === 'permanent' ? 'Doimiy VIP faol' : '1 turnir VIP faol') : "Kelajak turlar + O'yin ko'chirish"}
+            </b>
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
+              ${isVip ? "Skrinshot himoyali jadval va ko'chirish ochiq" : "29 000 so'm (1 turnir) • 49 000 so'm (doimiy)"}
+            </div>
+          </div>
+          ${isVip ? `
+            <button type="button" class="pill on" style="padding:7px 12px;font-size:12px;min-height:36px;" onclick="if(window.ExtrasView) ExtrasView.openVipFutureRoundsModal('${this.escape(divCode)}')">
+              Kelajak turlar
+            </button>
+          ` : `
+            <button type="button" class="pill vip-chip-btn" style="padding:7px 12px;font-size:12px;min-height:36px;" onclick="if(window.ExtrasView) ExtrasView.openVipModal()">
+              VIP olish
+            </button>
+          `}
+        </div>
+
+        ${quickShortcutsHtml}
 
         <!-- Card 2: HOZIRGI HOLAT -->
         <div class="white-card">
@@ -266,16 +327,19 @@ const ProfileView = {
   async initRoundResults() {
     const chipsContainer = document.getElementById('profileRoundChips');
     const indicator = document.getElementById('currentRoundIndicator');
+    const divCode = window.App?.currentUser?.league_code || window.App?.activeLeagueCode || 'A';
     try {
-      const matchData = await API.getMatches();
+      const matchData = await API.getLeagueMatches(divCode);
       const rounds = (matchData && Array.isArray(matchData.rounds)) ? matchData.rounds : [];
       const currentRound = parseInt(matchData.currentRound, 10) || 1;
 
       this.allRounds = rounds;
       this.selectedRound = rounds.includes(currentRound) ? currentRound : (rounds[0] || 1);
+      this._cachedMatches = Array.isArray(matchData.matches) ? matchData.matches : [];
+      this._restrictedMatches = Boolean(matchData.restrictedView);
 
       if (indicator) {
-        indicator.textContent = `Joriy tur: ${currentRound}`;
+        indicator.textContent = `${matchData.leagueCode || divCode} Liga • ${currentRound}-tur`;
       }
 
       if (rounds.length === 0) {
@@ -303,7 +367,7 @@ const ProfileView = {
         `).join('');
       }
 
-      await this.loadRoundMatches(this.selectedRound);
+      this.renderRoundMatchesList(this.selectedRound);
     } catch (err) {
       console.error('Init round results error:', err);
       const list = document.getElementById('profileRoundMatchesList');
@@ -322,102 +386,86 @@ const ProfileView = {
       btn.classList.toggle('active', btn.textContent.trim() === `${roundNum}-tur`);
     });
 
-    await this.loadRoundMatches(this.selectedRound);
+    this.renderRoundMatchesList(this.selectedRound);
   },
 
-  async loadRoundMatches(roundNum) {
+  renderRoundMatchesList(roundNum) {
     const list = document.getElementById('profileRoundMatchesList');
     if (!list) return;
 
-    list.innerHTML = `
-      <div style="padding: 16px; text-align: center;">
-        <div class="spinner"></div>
-      </div>
-    `;
+    const matches = (this._cachedMatches || []).filter(m => parseInt(m.round, 10) === parseInt(roundNum, 10));
 
-    try {
-      const data = await API.getRoundMatches(roundNum);
-      const matches = (data && Array.isArray(data.matches)) ? data.matches : [];
-
-      if (matches.length === 0) {
-        list.innerHTML = `
-          <div style="padding: 16px; text-align: center; color: var(--muted); font-size: 13px;">
-            ${roundNum}-turda o'yinlar topilmadi.
-          </div>
-        `;
-        return;
-      }
-
-      list.innerHTML = matches.map(m => {
-        const isConfirmed = m.status === 'finished';
-        const isSubmitted = m.status === 'submitted';
-        const isDisputed = m.status === 'disputed';
-
-        let statusBadge = '<span style="color: var(--cyan); background: rgba(25, 201, 255, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Kutilmoqda</span>';
-        if (isConfirmed) {
-          statusBadge = '<span style="color: var(--win); background: rgba(45, 224, 138, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Tasdiqlangan</span>';
-        } else if (isSubmitted) {
-          statusBadge = '<span style="color: #ffbb00; background: rgba(255, 187, 0, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Kiritildi</span>';
-        } else if (isDisputed) {
-          statusBadge = '<span style="color: var(--loss); background: rgba(255, 77, 109, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">E\'tirozli</span>';
-        }
-
-        const scoreText = (isConfirmed || isSubmitted) && m.home_score !== null && m.away_score !== null
-          ? `${m.home_score} : ${m.away_score}`
-          : '- : -';
-
-        const hasScreenshot = Boolean(m.screenshot_url);
-
-        return `
-          <div class="round-match-row" style="cursor: pointer;" onclick="if(window.MatchesView) MatchesView.openMatchModal(${m.id})">
-            <div class="round-match-header">
-              <span style="color: var(--muted); font-weight: 500;">${m.round}-tur uchrashuvi</span>
-              ${statusBadge}
-            </div>
-
-            <div class="round-match-content">
-              <div class="round-match-team" style="text-align: right;">
-                <div style="color: var(--white); font-weight: 600;">${this.escape(m.home_player_name || 'Mezbon')}</div>
-              </div>
-
-              <div class="round-match-score">${scoreText}</div>
-
-              <div class="round-match-team" style="text-align: left;">
-                <div style="color: var(--white); font-weight: 600;">${this.escape(m.away_player_name || 'Mehmon')}</div>
-              </div>
-            </div>
-
-            ${hasScreenshot ? `
-              <div style="margin-top: 4px; display: flex; align-items: center; justify-content: space-between;">
-                <button 
-                  class="round-screenshot-link" 
-                  type="button"
-                  data-url="${this.escape(m.screenshot_url)}"
-                  data-title="${this.escape((m.home_player_name || 'Mezbon') + ' vs ' + (m.away_player_name || 'Mehmon'))}"
-                  onclick="event.stopPropagation(); ProfileView.openScreenshotFromBtn(this)"
-                >
-                  <svg class="i" viewBox="0 0 24 24" style="width: 14px; height: 14px;">
-                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
-                    <circle cx="8.5" cy="8.5" r="1.5"/>
-                    <polyline points="21 15 16 10 5 21"/>
-                  </svg>
-                  Skrinshotni ko'rish
-                </button>
-                <span style="font-size: 11px; color: var(--muted);">Tasdiqlangan rasm</span>
-              </div>
-            ` : ''}
-          </div>
-        `;
-      }).join('');
-
-    } catch (err) {
-      console.error('Load round matches error:', err);
+    if (matches.length === 0) {
       list.innerHTML = `
-        <div style="padding: 12px; text-align: center; color: var(--loss); font-size: 12px;">
-          Natijalarni yuklab bo'lmadi: ${this.escape(err.message)}
+        <div style="padding: 16px; text-align: center; color: var(--muted); font-size: 13px;">
+          ${roundNum}-turda o'yin topilmadi.
         </div>
       `;
+      return;
     }
+
+    list.innerHTML = matches.map(m => {
+      const isConfirmed = m.status === 'finished';
+      const isSubmitted = m.status === 'submitted';
+      const isDisputed = m.status === 'disputed';
+
+      let statusBadge = '<span style="color: var(--cyan); background: rgba(25, 201, 255, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Kutilmoqda</span>';
+      if (isConfirmed) {
+        statusBadge = '<span style="color: var(--win); background: rgba(45, 224, 138, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Tasdiqlangan</span>';
+      } else if (isSubmitted) {
+        statusBadge = '<span style="color: #ffbb00; background: rgba(255, 187, 0, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Kiritildi</span>';
+      } else if (isDisputed) {
+        statusBadge = '<span style="color: var(--loss); background: rgba(255, 77, 109, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">E\'tirozli</span>';
+      }
+
+      const scoreText = (isConfirmed || isSubmitted) && m.home_score !== null && m.away_score !== null
+        ? `${m.home_score} : ${m.away_score}`
+        : '- : -';
+      const hasScreenshot = Boolean(m.screenshot_url);
+      const homeLabel = m.home_club_name || m.home_player_name || 'Mezbon';
+      const awayLabel = m.away_club_name || m.away_player_name || 'Mehmon';
+
+      return `
+        <div class="round-match-row" style="cursor: pointer;" onclick="if(window.MatchesView) MatchesView.openMatchModal(${m.id})">
+          <div class="round-match-header">
+            <span style="color: var(--muted); font-weight: 500;">${m.round}-tur uchrashuvi</span>
+            ${statusBadge}
+          </div>
+
+          <div class="round-match-content">
+            <div class="round-match-team" style="text-align: right;">
+              <div style="color: var(--white); font-weight: 600;">${this.escape(homeLabel)}</div>
+            </div>
+
+            <div class="round-match-score">${scoreText}</div>
+
+            <div class="round-match-team" style="text-align: left;">
+              <div style="color: var(--white); font-weight: 600;">${this.escape(awayLabel)}</div>
+            </div>
+          </div>
+
+          ${hasScreenshot ? `
+            <div style="margin-top: 4px; display: flex; align-items: center; justify-content: space-between;">
+              <button 
+                class="round-screenshot-link" 
+                type="button"
+                data-url="${this.escape(m.screenshot_url)}"
+                data-title="${this.escape(homeLabel + ' vs ' + awayLabel)}"
+                onclick="event.stopPropagation(); ProfileView.openScreenshotFromBtn(this)"
+              >
+                <svg class="i" viewBox="0 0 24 24" style="width: 14px; height: 14px;">
+                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+                  <circle cx="8.5" cy="8.5" r="1.5"/>
+                  <polyline points="21 15 16 10 5 21"/>
+                </svg>
+                Skrinshotni ko'rish
+              </button>
+              <span style="font-size: 11px; color: var(--muted);">Tasdiqlangan rasm</span>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }).join('');
   },
 
   async loadSeasonHistory() {

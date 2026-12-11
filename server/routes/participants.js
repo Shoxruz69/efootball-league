@@ -5,31 +5,45 @@ const { broadcast } = require('../services/websocket');
 const { sendTelegramNotification } = require('../services/botNotifier');
 const { requireAuth } = require('../middleware/auth');
 const config = require('../config');
+const { getClubById, resolveClub } = require('../../data/clubs');
+const { calculateStandings } = require('../services/fixtureGenerator');
+const {
+  resolveLeague,
+  listActiveDivisions,
+  enrichClubFields,
+  findUserParticipant,
+  getUserVipStatus
+} = require('../services/leagueHelper');
 
-// Get all participants of current league (Public: never exposes telegram_id)
+// Get all participants of selected league (Public: NEVER exposes telegram_id)
 router.get('/', (req, res) => {
   try {
-    const league = db.prepare("SELECT id FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
+    const league = resolveLeague(req.query.league || req.query.code);
     if (!league) {
       return res.json({ success: true, active: [], waitlist: [] });
     }
 
     const active = db.prepare(`
-      SELECT id, username, first_name, player_name, club_name, club_badge_color, avatar_url, registered_at
+      SELECT id, username, first_name, player_name, club_id, club_name, club_badge_color, avatar_url, vip_type, vip_expires_at, registered_at
       FROM participants
       WHERE league_id = ? AND status = 'active'
       ORDER BY registered_at ASC
-    `).all(league.id);
+    `).all(league.id).map(enrichClubFields);
 
     const waitlist = db.prepare(`
-      SELECT id, username, first_name, player_name, club_name, club_badge_color, waitlist_order, registered_at
+      SELECT id, username, first_name, player_name, club_id, club_name, club_badge_color, vip_type, vip_expires_at, waitlist_order, registered_at
       FROM participants
       WHERE league_id = ? AND status = 'waitlist'
       ORDER BY waitlist_order ASC
-    `).all(league.id);
+    `).all(league.id).map(enrichClubFields);
 
     res.json({
       success: true,
+      league: {
+        id: league.id,
+        code: (league.code || 'A').toUpperCase(),
+        name: league.name
+      },
       active,
       waitlist,
       slots: {
@@ -43,7 +57,7 @@ router.get('/', (req, res) => {
   }
 });
 
-// Check current user status and computed profile stats (Requires verified Telegram initData or Admin session)
+// Check current user status, club, VIP, league & stats (Requires verified Telegram initData or Admin session)
 router.get('/me', requireAuth, (req, res) => {
   try {
     const telegramId = String(req.telegramUser?.id || '');
@@ -51,102 +65,75 @@ router.get('/me', requireAuth, (req, res) => {
       return res.status(401).json({ success: false, message: 'Autentifikatsiya talab qilinadi.' });
     }
 
-    let league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-    if (!league) {
-      league = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
-    }
-    if (!league) {
-      return res.json({ success: true, participant: null, stats: null });
-    }
+    const preferredCode = req.query.league || req.query.code || null;
+    const divisions = listActiveDivisions();
+    const defaultLeague = resolveLeague(preferredCode || 'A');
+    const paidEntryEnabled = Boolean(defaultLeague && defaultLeague.paid_entry_enabled === 1);
+    const vipInfo = getUserVipStatus(telegramId);
 
-    let participant = db.prepare(`
-      SELECT * FROM participants 
-      WHERE league_id = ? AND telegram_id = ? AND status != 'removed'
+    // Find user's participant across active leagues (preferring requested league if specified)
+    let participant = findUserParticipant(telegramId, preferredCode);
+    let league = participant
+      ? db.prepare('SELECT * FROM leagues WHERE id = ?').get(participant.league_id)
+      : defaultLeague;
+
+    const latestPayment = league ? db.prepare(`
+      SELECT id, league_id, nickname, club_id, request_type, currency, amount, receipt_url, status, reject_reason, created_at, reviewed_at
+      FROM payment_requests
+      WHERE telegram_id = ? AND request_type = 'entry'
+      ORDER BY id DESC
       LIMIT 1
-    `).get(league.id, telegramId);
+    `).get(telegramId) : null;
 
-    // If player registered in previous seasons, automatically preserve them into current season!
-    if (!participant) {
-      const anyPrevious = db.prepare(`
-        SELECT * FROM participants 
-        WHERE telegram_id = ? AND status != 'removed'
-        ORDER BY id DESC LIMIT 1
-      `).get(telegramId);
+    const latestVipPayment = db.prepare(`
+      SELECT id, request_type, currency, amount, status, reject_reason, created_at
+      FROM payment_requests
+      WHERE telegram_id = ? AND request_type IN ('vip_tournament', 'vip_permanent')
+      ORDER BY id DESC
+      LIMIT 1
+    `).get(telegramId);
 
-      if (anyPrevious) {
-        try {
-          const insertStmt = db.prepare(`
-            INSERT INTO participants (
-              league_id, telegram_id, username, first_name, player_name, 
-              club_name, club_badge_color, avatar_url, status, waitlist_order
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
-          `);
-          const info = insertStmt.run(
-            league.id, anyPrevious.telegram_id, anyPrevious.username, anyPrevious.first_name,
-            anyPrevious.player_name, anyPrevious.club_name, anyPrevious.club_badge_color, anyPrevious.avatar_url
-          );
-          participant = db.prepare('SELECT * FROM participants WHERE id = ?').get(info.lastInsertRowid);
-        } catch (e) {
-          participant = anyPrevious;
-        }
-      }
-    }
-
-    if (!participant) {
+    if (!participant || !league) {
       return res.json({
         success: true,
         participant: null,
         stats: null,
-        isAdmin: req.isAdmin
+        isAdmin: req.isAdmin,
+        isVip: vipInfo.isVip,
+        vipType: vipInfo.vipType,
+        paidEntryEnabled,
+        paymentStatus: latestPayment ? latestPayment.status : 'none',
+        payment: latestPayment || null,
+        vipPayment: latestVipPayment || null,
+        divisions
       });
     }
 
-    // 1. O‘ynagan sezonlari soni (arxivlar + joriy ligalar)
+    // 1. Played seasons count
     const totalSeasonsRow = db.prepare(`
-      SELECT COUNT(DISTINCT league_id) as count 
-      FROM participants 
+      SELECT COUNT(DISTINCT league_id) as count
+      FROM participants
       WHERE telegram_id = ? AND status != 'removed'
     `).get(telegramId);
     const totalSeasons = Math.max(totalSeasonsRow?.count || 1, 1);
 
-    // 2. Joriy mavsum statistikasi (Yangi mavsumda 0 dan boshlanadi)
-    const currentSeasonMatches = db.prepare(`
-      SELECT m.* 
-      FROM matches m
-      JOIN participants p ON (p.id = m.home_participant_id OR p.id = m.away_participant_id)
-      WHERE m.league_id = ? AND p.telegram_id = ? AND m.status = 'finished' AND m.home_score IS NOT NULL AND m.away_score IS NOT NULL
-    `).all(league.id, telegramId);
-
-    const uniqueMatchMap = new Map();
-    currentSeasonMatches.forEach(m => uniqueMatchMap.set(m.id, m));
-
-    let won = 0, drawn = 0, lost = 0, goalsFor = 0, goalsAgainst = 0;
-    uniqueMatchMap.forEach(m => {
-      const isHome = m.home_participant_id === participant.id;
-      const myScore = isHome ? m.home_score : m.away_score;
-      const oppScore = isHome ? m.away_score : m.home_score;
-
-      goalsFor += myScore;
-      goalsAgainst += oppScore;
-
-      if (myScore > oppScore) won++;
-      else if (myScore < oppScore) lost++;
-      else drawn++;
-    });
-
-    // 3. Hozirgi turnirdagi ochko va o‘rni (Standings hisoblash)
+    // 2. Current season standings & stats (includes base_* imported stats + played matches)
     const activeParticipants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(league.id);
-    const activeMatches = db.prepare("SELECT * FROM matches WHERE league_id = ?").all(league.id);
-    const { calculateStandings } = require('../services/fixtureGenerator');
+    const activeMatches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
     const standings = calculateStandings(activeParticipants, activeMatches);
     const myStanding = standings.find(s => s.participant_id === participant.id);
 
+    const won = myStanding ? myStanding.won : 0;
+    const drawn = myStanding ? myStanding.drawn : 0;
+    const lost = myStanding ? myStanding.lost : 0;
+    const goalsFor = myStanding ? myStanding.goals_for : 0;
+    const goalsAgainst = myStanding ? myStanding.goals_against : 0;
     const currentPoints = myStanding ? myStanding.points : 0;
     const currentRank = myStanding ? myStanding.rank : '-';
 
-    // 4. Eng yaxshi mavsum (arxivlangan mavsumlar va yakunlangan ligalar orasidan)
+    // 3. Best archived season
     let bestSeason = 'Hali yakunlanmagan';
-    const archives = db.prepare("SELECT * FROM season_archives ORDER BY id ASC").all();
+    const archives = db.prepare('SELECT * FROM season_archives ORDER BY id ASC').all();
     if (archives.length > 0) {
       let bestRank = 9999;
       let bestPts = -1;
@@ -167,31 +154,115 @@ router.get('/me', requireAuth, (req, res) => {
 
     res.json({
       success: true,
-      participant,
+      participant: {
+        ...participant,
+        league_code: (league.code || 'A').toUpperCase(),
+        league_name: league.name
+      },
       isAdmin: req.isAdmin,
+      isVip: vipInfo.isVip || Boolean(participant.is_vip),
+      vipType: vipInfo.vipType || participant.vip_type || 'none',
+      paidEntryEnabled,
+      paymentStatus: 'approved',
+      payment: latestPayment || null,
+      vipPayment: latestVipPayment || null,
+      divisions,
       stats: {
         total_seasons: totalSeasons,
         best_season: bestSeason,
+        played: myStanding ? myStanding.played : (won + drawn + lost),
         won,
         drawn,
         lost,
         goals_for: goalsFor,
         goals_against: goalsAgainst,
+        goal_diff: goalsFor - goalsAgainst,
         current_points: currentPoints,
-        current_rank: currentRank
+        current_rank: currentRank,
+        tech_losses: participant.tech_losses || 0
       }
     });
   } catch (err) {
-    console.error('Foydalanuvchi ma\'lumotini tekshirishda xatolik:', err);
+    console.error("Foydalanuvchi ma'lumotini tekshirishda xatolik:", err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// Register new participant (only terms agreement and nickname)
+// Public Player Profile Modal endpoint (NEVER exposes telegram_id)
+router.get('/:id/profile', (req, res) => {
+  try {
+    const participantId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(participantId)) {
+      return res.status(400).json({ success: false, message: 'Noto‘g‘ri ishtirokchi ID.' });
+    }
+
+    const row = db.prepare(`
+      SELECT
+        p.id, p.league_id, p.username, p.first_name, p.player_name,
+        p.club_id, p.club_name, p.club_badge_color, p.avatar_url,
+        p.vip_type, p.vip_expires_at, p.tech_losses, p.status, p.registered_at,
+        l.code as league_code, l.name as league_name, l.season as league_season
+      FROM participants p
+      JOIN leagues l ON p.league_id = l.id
+      WHERE p.id = ? AND p.status != 'removed'
+    `).get(participantId);
+
+    if (!row) {
+      return res.status(404).json({ success: false, message: 'O‘yinchi topilmadi.' });
+    }
+
+    const activeParticipants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(row.league_id);
+    const leagueMatches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(row.league_id);
+    const standings = calculateStandings(activeParticipants, leagueMatches);
+    const st = standings.find(s => s.participant_id === row.id);
+
+    const enriched = enrichClubFields(row);
+    const cleanUsername = row.username ? String(row.username).replace(/^@+/, '') : null;
+
+    res.json({
+      success: true,
+      profile: {
+        id: enriched.id,
+        player_name: enriched.player_name,
+        username: cleanUsername,
+        telegram_link: cleanUsername ? `https://t.me/${cleanUsername}` : null,
+        club_id: enriched.club_id,
+        club_name: enriched.club_name,
+        club_short: enriched.club_short,
+        club_league: enriched.club_league,
+        club_logo: enriched.club_logo,
+        club_badge_color: enriched.club_badge_color,
+        is_vip: enriched.is_vip,
+        vip_type: enriched.vip_type,
+        league_code: (row.league_code || 'A').toUpperCase(),
+        league_name: row.league_name,
+        league_season: row.league_season,
+        stats: {
+          rank: st ? st.rank : '—',
+          points: st ? st.points : 0,
+          played: st ? st.played : 0,
+          won: st ? st.won : 0,
+          drawn: st ? st.drawn : 0,
+          lost: st ? st.lost : 0,
+          goals_for: st ? st.goals_for : 0,
+          goals_against: st ? st.goals_against : 0,
+          goal_diff: st ? st.goal_diff : 0,
+          form: st ? st.form : []
+        }
+      }
+    });
+  } catch (err) {
+    console.error('O‘yinchi profilini olishda xatolik:', err);
+    res.status(500).json({ success: false, message: 'Profilni yuklashda xatolik' });
+  }
+});
+
+// Register new participant (supports league_code A/B/C/D + unique 32-club lock + conditional paid_entry_enabled)
 router.post('/register', requireAuth, (req, res) => {
   try {
-    const league = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-    if (!league) {
+    const requestedLeague = req.body?.league_code || req.body?.league || 'A';
+    const league = resolveLeague(requestedLeague);
+    if (!league || league.status === 'completed') {
       return res.status(400).json({ success: false, message: 'Hozirda ro‘yxatdan o‘tish uchun faol liga mavjud emas.' });
     }
 
@@ -199,54 +270,101 @@ router.post('/register', requireAuth, (req, res) => {
       return res.status(403).json({ success: false, message: 'Hozircha ro‘yxatdan o‘tish admin tomonidan yopilgan.' });
     }
 
-    const { rules_accepted } = req.body;
-    const rawNickname = req.body.nickname || req.body.player_name || '';
+    const { rules_accepted, club_id } = req.body || {};
+    const rawNickname = req.body?.nickname || req.body?.player_name || '';
     const cleanNickname = String(rawNickname).trim();
 
     const telegramUser = req.telegramUser;
     const telegramId = String(telegramUser?.id || '');
 
     if (!telegramId || req.isAdminSession) {
-      return res.status(401).json({ success: false, message: 'Telegram foydalanuvchi ma\'lumotlari tasdiqlanmadi.' });
+      return res.status(401).json({ success: false, message: "Telegram foydalanuvchi ma'lumotlari tasdiqlanmadi." });
+    }
+
+    // Paid Entry Gate (active ONLY when Admin turns on paid_entry_enabled)
+    if (league.paid_entry_enabled === 1 && !req.isAdmin) {
+      const approvedPay = db.prepare(`
+        SELECT id FROM payment_requests
+        WHERE league_id = ? AND telegram_id = ? AND request_type = 'entry' AND status = 'approved'
+        LIMIT 1
+      `).get(league.id, telegramId);
+      if (!approvedPay) {
+        return res.status(403).json({
+          success: false,
+          code: 'PAYMENT_REQUIRED',
+          message: 'Ushbu ligaga kirish pullik. Avval kirish to‘lovini amalga oshirib, chekni yuboring.'
+        });
+      }
     }
 
     if (!rules_accepted) {
       return res.status(400).json({ success: false, message: 'Turnirda qatnashish uchun qoidalarga rozilik bildirish shart.' });
     }
 
-    if (!cleanNickname || cleanNickname.length < 2) {
-      return res.status(400).json({ success: false, message: 'Nickname kamida 2 ta belgidan iborat bo‘lishi shart.' });
+    if (!cleanNickname || cleanNickname.length < 2 || cleanNickname.length > 24) {
+      return res.status(400).json({ success: false, message: 'Nickname 2 dan 24 tagacha belgidan iborat bo‘lishi shart.' });
+    }
+
+    // Resolve & validate club selection (mandatory when club_id provided or unique_clubs enabled)
+    let chosenClub = null;
+    if (club_id) {
+      chosenClub = getClubById(club_id);
+      if (!chosenClub) {
+        return res.status(400).json({ success: false, message: 'Noto‘g‘ri klub tanlandi. Iltimos, 32 ta klubdan birini tanlang.' });
+      }
+    } else if (req.body?.club_name) {
+      chosenClub = resolveClub(null, req.body.club_name);
     }
 
     // 1. Check if user already registered in this league
     const existingUser = db.prepare(`
-      SELECT * FROM participants 
+      SELECT * FROM participants
       WHERE league_id = ? AND telegram_id = ? AND status != 'removed'
     `).get(league.id, telegramId);
 
     if (existingUser) {
       return res.status(400).json({
         success: false,
-        message: existingUser.status === 'active' 
-          ? `Siz allaqachon "${existingUser.player_name}" nickname'i bilan ro‘yxatdan o‘tgansiz!`
+        message: existingUser.status === 'active'
+          ? `Siz allaqachon "${existingUser.player_name}" nickname'i bilan ushbu ligada ro‘yxatdan o‘tgansiz!`
           : `Siz allaqachon kutish ro‘yxatidasiz (Navbat: #${existingUser.waitlist_order})!`
       });
     }
 
-    // 2. Strict case-insensitive trimmed duplicate nickname check
+    // 2. Strict case-insensitive duplicate nickname check
     const nicknameTaken = db.prepare(`
-      SELECT id, player_name FROM participants 
+      SELECT id FROM participants
       WHERE league_id = ? AND status != 'removed' AND LOWER(TRIM(player_name)) = LOWER(?)
     `).get(league.id, cleanNickname);
 
     if (nicknameTaken) {
       return res.status(400).json({
         success: false,
-        message: 'Bu nickname band, boshqasini tanlang'
+        message: 'Bu nickname band, boshqasini tanlang.'
       });
     }
 
-    // 3. Check slots limit
+    // 3. Strict Club Uniqueness Check -> HTTP 409 CLUB_TAKEN
+    if (chosenClub) {
+      const clubHolder = db.prepare(`
+        SELECT id, player_name FROM participants
+        WHERE league_id = ? AND status = 'active' AND club_id = ?
+        LIMIT 1
+      `).get(league.id, chosenClub.id);
+
+      if (clubHolder) {
+        return res.status(409).json({
+          success: false,
+          code: 'CLUB_TAKEN',
+          clubId: chosenClub.id,
+          clubName: chosenClub.name,
+          takenBy: clubHolder.player_name,
+          message: `Bu klub band! Uni ${clubHolder.player_name} tanlagan — boshqa klub tanlang.`
+        });
+      }
+    }
+
+    // 4. Check slots limit
     const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'active'").get(league.id).count;
     const isFull = activeCount >= league.participant_limit;
 
@@ -259,7 +377,10 @@ router.post('/register', requireAuth, (req, res) => {
       waitlistOrder = waitlistCount + 1;
     }
 
-    // Check if user had a previously removed row in this league (revive instead of UNIQUE conflict)
+    const clubIdVal = chosenClub ? chosenClub.id : null;
+    const clubNameVal = chosenClub ? chosenClub.name : '';
+    const clubColorVal = chosenClub ? chosenClub.color : '#19c9ff';
+
     const removedRow = db.prepare(`
       SELECT id FROM participants
       WHERE league_id = ? AND telegram_id = ? AND status = 'removed'
@@ -267,96 +388,110 @@ router.post('/register', requireAuth, (req, res) => {
     `).get(league.id, telegramId);
 
     let participantId;
-    if (removedRow) {
-      db.prepare(`
-        UPDATE participants
-        SET username = ?,
-            first_name = ?,
-            player_name = ?,
-            status = ?,
-            waitlist_order = ?,
-            registered_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(
-        telegramUser.username || null,
-        telegramUser.first_name || null,
-        cleanNickname,
-        status,
-        waitlistOrder,
-        removedRow.id
-      );
-      participantId = removedRow.id;
-    } else {
-      const stmt = db.prepare(`
-        INSERT INTO participants (
-          league_id, telegram_id, username, first_name, player_name, 
-          club_name, club_badge_color, avatar_url, status, waitlist_order
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      const result = stmt.run(
-        league.id,
-        telegramId,
-        telegramUser.username || null,
-        telegramUser.first_name || null,
-        cleanNickname,
-        '', // No club required
-        '#19c9ff',
-        null,
-        status,
-        waitlistOrder
-      );
-      participantId = result.lastInsertRowid;
+    try {
+      if (removedRow) {
+        db.prepare(`
+          UPDATE participants
+          SET username = ?,
+              first_name = ?,
+              player_name = ?,
+              club_id = ?,
+              club_name = ?,
+              club_badge_color = ?,
+              status = ?,
+              waitlist_order = ?,
+              registered_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(
+          telegramUser.username || null,
+          telegramUser.first_name || null,
+          cleanNickname,
+          clubIdVal,
+          clubNameVal,
+          clubColorVal,
+          status,
+          waitlistOrder,
+          removedRow.id
+        );
+        participantId = removedRow.id;
+      } else {
+        const result = db.prepare(`
+          INSERT INTO participants (
+            league_id, telegram_id, username, first_name, player_name,
+            club_id, club_name, club_badge_color, avatar_url, status, waitlist_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+        `).run(
+          league.id,
+          telegramId,
+          telegramUser.username || null,
+          telegramUser.first_name || null,
+          cleanNickname,
+          clubIdVal,
+          clubNameVal,
+          clubColorVal,
+          status,
+          waitlistOrder
+        );
+        participantId = result.lastInsertRowid;
+      }
+    } catch (dbErr) {
+      if (String(dbErr.message || '').includes('UNIQUE constraint failed') && chosenClub) {
+        const holder = db.prepare(
+          "SELECT player_name FROM participants WHERE league_id = ? AND status = 'active' AND club_id = ? LIMIT 1"
+        ).get(league.id, chosenClub.id);
+        return res.status(409).json({
+          success: false,
+          code: 'CLUB_TAKEN',
+          clubId: chosenClub.id,
+          clubName: chosenClub.name,
+          takenBy: holder?.player_name || 'boshqa o‘yinchi',
+          message: `Bu klub band! Uni ${holder?.player_name || 'boshqa o‘yinchi'} tanlagan — boshqa klub tanlang.`
+        });
+      }
+      throw dbErr;
     }
 
-    // Broadcast update to open clients
+    const created = enrichClubFields(db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId));
+    const { telegram_id: _tg, ...safeParticipant } = created;
+
     broadcast({
       type: 'participants_updated',
       leagueId: league.id,
+      leagueCode: (league.code || 'A').toUpperCase(),
       newParticipant: {
         id: participantId,
         player_name: cleanNickname,
-        club_name: '',
+        club_id: clubIdVal,
+        club_name: clubNameVal,
         status,
         waitlistOrder
       }
     });
-    broadcast({ type: 'standings_updated', leagueId: league.id });
+    broadcast({ type: 'standings_updated', leagueId: league.id, leagueCode: (league.code || 'A').toUpperCase() });
 
+    const leagueLabel = `${(league.code || 'A').toUpperCase()} Liga`;
     if (status === 'waitlist') {
       return res.json({
         success: true,
         status: 'waitlist',
-        message: `Asosiy joylar to‘lgan. Siz kutish ro‘yxatiga #${waitlistOrder}-raqam bilan qo‘shildingiz! Joy bo‘shashi bilan sizga xabar beriladi.`,
+        message: `${leagueLabel} asosiy joylari to‘lgan. Siz kutish ro‘yxatiga #${waitlistOrder}-raqam bilan qo‘shildingiz!`,
         participantId,
-        participant: {
-          id: participantId,
-          player_name: cleanNickname,
-          status,
-          waitlist_order: waitlistOrder
-        }
+        participant: { ...safeParticipant, league_code: (league.code || 'A').toUpperCase() }
       });
     }
 
     res.json({
       success: true,
       status: 'active',
-      message: `Tabriklaymiz! Siz ligaga muvaffaqiyatli qabul qilindingiz: ${cleanNickname}`,
+      message: `Tabriklaymiz! Siz ${leagueLabel}ga qabul qilindingiz: ${chosenClub ? `${chosenClub.name} (${cleanNickname})` : cleanNickname}`,
       participantId,
-      participant: {
-        id: participantId,
-        player_name: cleanNickname,
-        status,
-        waitlist_order: 0
-      }
+      participant: { ...safeParticipant, league_code: (league.code || 'A').toUpperCase() }
     });
   } catch (err) {
     console.error('Ro‘yxatdan o‘tishda xatolik:', err);
     res.status(500).json({ success: false, message: 'Server xatosi: ' + err.message });
   }
 });
-
-
 
 // Admin remove participant or user leaves
 router.post('/remove', requireAuth, (req, res) => {
@@ -369,7 +504,6 @@ router.post('/remove', requireAuth, (req, res) => {
       return res.status(404).json({ success: false, message: 'Ishtirokchi topilmadi.' });
     }
 
-    // Permission check: admin or own participant
     if (!req.isAdmin && participant.telegram_id !== telegramId) {
       return res.status(403).json({ success: false, message: 'Ruxsat berilmadi.' });
     }
@@ -377,14 +511,12 @@ router.post('/remove', requireAuth, (req, res) => {
     const wasActive = participant.status === 'active';
     const leagueId = participant.league_id;
 
-    // Mark as removed
     db.prepare("UPDATE participants SET status = 'removed' WHERE id = ?").run(participant.id);
 
-    // If an active participant was removed, automatically promote next from waitlist!
     let promoted = null;
     if (wasActive) {
       const nextInLine = db.prepare(`
-        SELECT * FROM participants 
+        SELECT * FROM participants
         WHERE league_id = ? AND status = 'waitlist'
         ORDER BY waitlist_order ASC
         LIMIT 1
@@ -394,29 +526,28 @@ router.post('/remove', requireAuth, (req, res) => {
         db.prepare("UPDATE participants SET status = 'active', waitlist_order = 0 WHERE id = ?").run(nextInLine.id);
         promoted = nextInLine;
 
-        // Re-order remaining waitlist
         const remainingWaitlist = db.prepare(`
-          SELECT id FROM participants 
+          SELECT id FROM participants
           WHERE league_id = ? AND status = 'waitlist'
           ORDER BY waitlist_order ASC
         `).all(leagueId);
 
         const updateOrder = db.prepare('UPDATE participants SET waitlist_order = ? WHERE id = ?');
-        remainingWaitlist.forEach((w, idx) => {
-          updateOrder.run(idx + 1, w.id);
-        });
+        remainingWaitlist.forEach((w, idx) => updateOrder.run(idx + 1, w.id));
 
-        // Notify promoted user via Telegram Bot
-        sendTelegramNotification(
-          nextInLine.telegram_id,
-          `🎉 <b>Xushxabar!</b>\n\neFootball ligasida joy bo‘shadi va siz kutish ro‘yxatidan asosiy tarkibga qabul qilindingiz!\n` +
-          `Jadvalda: <b>${nextInLine.player_name} — ${nextInLine.club_name}</b>`,
-          { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
-        );
+        if (/^\d+$/.test(String(nextInLine.telegram_id))) {
+          sendTelegramNotification(
+            nextInLine.telegram_id,
+            `🎉 <b>Xushxabar!</b>\n\neFootball ligasida joy bo‘shadi va siz kutish ro‘yxatidan asosiy tarkibga qabul qilindingiz!\n` +
+            `O‘yinchi: <b>${nextInLine.player_name}</b>`,
+            { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
+          ).catch(() => {});
+        }
       }
     }
 
     broadcast({ type: 'participants_updated', leagueId });
+    broadcast({ type: 'standings_updated', leagueId });
 
     res.json({
       success: true,

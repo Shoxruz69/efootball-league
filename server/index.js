@@ -10,6 +10,7 @@ const { initWebSocket } = require('./services/websocket');
 const { initBot, getBot } = require('./bot');
 const { startPublicTunnel } = require('./services/tunnelService');
 const { startKeepAlive, getKeepAliveStatus, pingTarget } = require('./services/keepAlive');
+const { startReminderScheduler } = require('./services/reminderService');
 
 // Create logs directory if it doesn't exist
 const logsDir = path.join(__dirname, '..', 'logs');
@@ -126,12 +127,17 @@ app.use('/api', authMiddleware);
 
 // API Routes
 app.use('/api/league', require('./routes/league'));
+app.use('/api/leagues', require('./routes/leagues'));
 app.use('/api/participants', require('./routes/participants'));
 app.use('/api/matches', require('./routes/matches'));
 app.use('/api/results', require('./routes/results'));
 app.use('/api/live', require('./routes/live'));
 app.use('/api/taxmin', require('./routes/taxmin'));
 app.use('/api/stats', require('./routes/stats'));
+app.use('/api/payments', require('./routes/payments'));
+app.use('/api/cups', require('./routes/cups'));
+app.use('/api/vip', require('./routes/vip'));
+app.use('/api/puskas', require('./routes/puskas'));
 app.use('/api/admin', require('./routes/admin'));
 
 // Route Aliases
@@ -275,8 +281,9 @@ server.listen(config.port, '0.0.0.0', () => {
   console.log(`📱 Mini App URL: ${config.miniAppUrl}`);
   console.log(`======================================================\n`);
 
-  // Start 24/7 Keep-Alive watchdog to keep Render awake continuously
+  // Start 24/7 Keep-Alive watchdog and private DM deadline reminder scheduler
   startKeepAlive();
+  startReminderScheduler();
 
   // Start Telegram Bot
   const bot = initBot();

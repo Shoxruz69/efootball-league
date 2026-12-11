@@ -8,6 +8,8 @@
  * - Appending a single round to an existing schedule
  */
 
+const { resolveClub } = require('../../data/clubs');
+
 function shuffleArray(array) {
   const arr = [...array];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -193,23 +195,44 @@ function calculateStandings(participants, matches) {
   const stats = {};
 
   participants.forEach(p => {
+    const club = resolveClub(p.club_id, p.club_name);
+    const isVip = p.vip_type === 'permanent' || (
+      p.vip_type === 'tournament' && (!p.vip_expires_at || new Date(p.vip_expires_at).getTime() > Date.now())
+    );
+    const basePlayed = Number(p.base_played) || 0;
+    const baseWon = Number(p.base_won) || 0;
+    const baseDrawn = Number(p.base_drawn) || 0;
+    const baseLost = Number(p.base_lost) || 0;
+    const baseGf = Number(p.base_gf) || 0;
+    const baseGa = Number(p.base_ga) || 0;
+    const basePoints = (p.base_points !== undefined && p.base_points !== null && Number(p.base_points) > 0)
+      ? Number(p.base_points)
+      : (baseWon * 3 + baseDrawn);
+
     stats[p.id] = {
       id: p.id,
       participant_id: p.id,
       player_name: p.player_name,
-      club_name: p.club_name,
-      club_badge_color: p.club_badge_color,
+      club_id: club ? club.id : (p.club_id || null),
+      club_name: club ? club.name : (p.club_name || ''),
+      club_short: club ? club.shortName : (p.club_name ? String(p.club_name).slice(0, 3).toUpperCase() : ''),
+      club_logo: club ? club.logo : null,
+      club_league: club ? club.league : '',
+      club_badge_color: club ? club.color : (p.club_badge_color || '#19c9ff'),
       avatar_url: p.avatar_url,
       telegram_id: p.telegram_id,
       username: p.username,
-      played: 0,
-      won: 0,
-      drawn: 0,
-      lost: 0,
-      goals_for: 0,
-      goals_against: 0,
-      goal_diff: 0,
-      points: 0,
+      is_vip: isVip,
+      vip_type: isVip ? p.vip_type : 'none',
+      tech_losses: Number(p.tech_losses) || 0,
+      played: basePlayed,
+      won: baseWon,
+      drawn: baseDrawn,
+      lost: baseLost,
+      goals_for: baseGf,
+      goals_against: baseGa,
+      goal_diff: baseGf - baseGa,
+      points: basePoints,
       form: [] // last 5 results: ['W', 'D', 'L']
     };
   });

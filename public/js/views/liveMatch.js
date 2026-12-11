@@ -27,7 +27,7 @@ const LiveMatch = {
       const res = await API.getMatch(this.currentMatchId);
       match = res.match;
     } catch (e) {
-      alert("Uchrashuv yuklanmadi");
+      UI.toast("Uchrashuv yuklanmadi", 'error');
       return;
     }
 
@@ -160,13 +160,13 @@ const LiveMatch = {
     document.body.insertAdjacentHTML('beforeend', modalHtml);
   },
 
-  showGoalInputModal(defaultTeam) {
-    const minute = prompt("Gol qaysi daqiqada urildi? (masalan: 34):", "35");
+  async showGoalInputModal(defaultTeam) {
+    const minute = await UI.prompt("Gol qaysi daqiqada urildi? (masalan: 34):", "35", { title: "Gol daqiqasi", inputType: "number" });
     if (minute === null) return;
 
-    const scorer = prompt("Gol muallifi (o‘yinchi ismi):", "");
+    const scorer = await UI.prompt("Gol muallifi (o‘yinchi ismi):", "", { title: "Gol muallifi" });
     if (!scorer || !scorer.trim()) {
-      alert("Iltimos, gol muallifini kiriting.");
+      UI.toast("Iltimos, gol muallifini kiriting.", 'warning');
       return;
     }
 
@@ -179,7 +179,7 @@ const LiveMatch = {
       window.TelegramService?.haptic('success');
       await this.renderModal();
     } catch (err) {
-      alert(err.message || 'Xatolik yuz berdi');
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
     }
   },
 
@@ -189,7 +189,7 @@ const LiveMatch = {
       window.TelegramService?.haptic(approved ? 'success' : 'warning');
       await this.renderModal();
     } catch (err) {
-      alert(err.message || 'Xatolik yuz berdi');
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
     }
   },
 

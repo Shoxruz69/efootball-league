@@ -1,0 +1,714 @@
+/**
+ * ExtrasView: Chempionlar Ligasi / Chellenj Liga, VIP Tizimi (protect_content + watermark + postpone),
+ * va Puskas (max 20s eng chiroyli gollar) modallari.
+ * To'liq dark-mode, 100% O'zbekcha, native alert/confirm/prompt'siz.
+ */
+const ExtrasView = {
+  _vipReceiptFile: null,
+  _vipReceiptUrl: null,
+  _vipPlan: 'tournament',
+  _vipData: null,
+
+  _puskasVideoFile: null,
+  _puskasVideoDuration: 0,
+  _puskasVideoUrl: null,
+
+  _cupsData: null,
+  _activeCupTab: 'ucl',
+
+  revokeVipUrl() {
+    if (this._vipReceiptUrl) {
+      try { URL.revokeObjectURL(this._vipReceiptUrl); } catch (e) {}
+      this._vipReceiptUrl = null;
+    }
+  },
+
+  revokePuskasUrl() {
+    if (this._puskasVideoUrl) {
+      try { URL.revokeObjectURL(this._puskasVideoUrl); } catch (e) {}
+      this._puskasVideoUrl = null;
+    }
+  },
+
+  // =========================================================================
+  // 1. CHEMPIONLAR LIGASI (ChL) & CHELLENJ LIGA
+  // =========================================================================
+  async openCupsModal(initialTab = 'ucl') {
+    this._activeCupTab = initialTab === 'challenge' ? 'challenge' : 'ucl';
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+
+    UI.modal('cupsModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-cyan">YEVROKUBOKLAR</span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cupsModal')" aria-label="Yopish">✕</button>
+      </div>
+      <h3 style="text-align:left;margin-bottom:8px;">ChL va Chellenj Liga</h3>
+      <div style="padding:24px;text-align:center;"><div class="spinner"></div></div>
+    `, { maxWidth: '460px' });
+
+    try {
+      const data = await API.getCups();
+      this._cupsData = data;
+      this.renderCupsModalBody();
+    } catch (err) {
+      UI.closeModal('cupsModal');
+      UI.toast(err.message || "Kubok ma'lumotlarini yuklab bo'lmadi", 'error');
+    }
+  },
+
+  switchCupTab(tab) {
+    this._activeCupTab = tab === 'challenge' ? 'challenge' : 'ucl';
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.renderCupsModalBody();
+  },
+
+  renderCupsModalBody() {
+    const cup = this._activeCupTab === 'challenge' ? this._cupsData?.challenge : this._cupsData?.ucl;
+    const stageLabels = {
+      group: 'Guruh bosqichi',
+      quarter: 'Chorak final',
+      semi: 'Yarim final',
+      final: 'FINAL 🏆'
+    };
+
+    let contentHtml = '';
+    if (!cup) {
+      contentHtml = `
+        <div class="cup-empty-box">
+          <div style="font-size:28px;margin-bottom:6px;">${this._activeCupTab === 'ucl' ? '🏆' : '⚡'}</div>
+          <strong>${this._activeCupTab === 'ucl' ? 'Chempionlar Ligasi' : 'Chellenj Liga'} hali boshlanmagan</strong>
+          <p>${this._activeCupTab === 'ucl'
+            ? "A, B, C, D ligalarning Top 1–4 jamoalaridan Admin 1 bosishda Chempionlar Ligasini yaratadi."
+            : "A, B, C, D ligalarning 5–8-o'rin jamoalaridan Admin 1 bosishda Chellenj Ligani yaratadi."
+          }</p>
+        </div>
+      `;
+    } else {
+      const groupKeys = Object.keys(cup.groups || {}).sort();
+      const groupsHtml = groupKeys.map(gName => {
+        const rows = cup.groups[gName] || [];
+        return `
+          <div class="cup-group-card">
+            <div class="cup-group-title">${this.escape(gName)}-guruh</div>
+            <div class="cup-mini-table">
+              <div class="cup-mini-head">
+                <span>#</span>
+                <span style="text-align:left;">Klub</span>
+                <span>O'</span>
+                <span>+/-</span>
+                <span>O</span>
+              </div>
+              ${rows.map(r => {
+                const gd = r.goal_diff > 0 ? `+${r.goal_diff}` : String(r.goal_diff || 0);
+                return `
+                  <div class="cup-mini-row ${r.rank <= 2 ? 'cup-qualify' : ''}">
+                    <span>${r.rank}</span>
+                    <span class="cup-mini-team">
+                      ${UI.clubLogoHtml(r.club_logo, r.club_name || r.player_name, r.club_badge_color, 20)}
+                      <span>${this.escape(r.club_name || r.player_name)}</span>
+                    </span>
+                    <span>${r.played || 0}</span>
+                    <span>${gd}</span>
+                    <strong class="text-cyan">${r.points || 0}</strong>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const renderCupMatchList = (list, label) => {
+        if (!list || list.length === 0) return '';
+        return `
+          <div class="cup-matches-block">
+            <div class="cup-section-label">${this.escape(label)}</div>
+            ${list.map(m => {
+              const score = m.status === 'finished' && m.home_score !== null && m.away_score !== null
+                ? `${m.home_score} : ${m.away_score}`
+                : 'vs';
+              const stLbl = m.stage === 'group' ? `${m.group_name || 'A'}-guruh` : (stageLabels[m.stage] || m.stage);
+              return `
+                <div class="cup-match-item">
+                  <div class="cup-match-stage">${this.escape(stLbl)}</div>
+                  <div class="cup-match-teams">
+                    <span class="cup-m-side">
+                      ${UI.clubLogoHtml(m.home_club_logo, m.home_club_name || m.home_player_name, m.home_badge_color, 20)}
+                      <b>${this.escape(m.home_club_name || m.home_player_name)}</b>
+                    </span>
+                    <span class="cup-m-score ${m.status === 'finished' ? 'done' : ''}">${score}</span>
+                    <span class="cup-m-side right">
+                      <b>${this.escape(m.away_club_name || m.away_player_name)}</b>
+                      ${UI.clubLogoHtml(m.away_club_logo, m.away_club_name || m.away_player_name, m.away_badge_color, 20)}
+                    </span>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `;
+      };
+
+      contentHtml = `
+        <div class="cup-header-info">
+          <strong>${this.escape(cup.name)}</strong>
+          <span class="admin-badge badge-win">${this.escape(cup.season || '1-Mavsum')}</span>
+        </div>
+        ${groupsHtml}
+        ${renderCupMatchList(cup.playoffMatches, 'Pley-off bosqichi')}
+        ${renderCupMatchList(cup.groupMatches, "Guruh o'yinlari")}
+      `;
+    }
+
+    UI.modal('cupsModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-cyan">YEVROKUBOKLAR</span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cupsModal')" aria-label="Yopish">✕</button>
+      </div>
+      <div class="cup-tab-bar">
+        <button type="button" class="cup-tab-btn ${this._activeCupTab === 'ucl' ? 'active' : ''}" onclick="ExtrasView.switchCupTab('ucl')">
+          Chempionlar Ligasi
+        </button>
+        <button type="button" class="cup-tab-btn ${this._activeCupTab === 'challenge' ? 'active' : ''}" onclick="ExtrasView.switchCupTab('challenge')">
+          Chellenj Liga
+        </button>
+      </div>
+      <div class="cup-scroll-body">
+        ${contentHtml}
+      </div>
+      <button type="button" class="pill" style="width:100%;margin-top:12px;" onclick="UI.closeModal('cupsModal')">Yopish</button>
+    `, { maxWidth: '460px' });
+  },
+
+  // =========================================================================
+  // 2. VIP TIZIMI (29 000 so'm / 49 000 so'm) + SKRINSHOT HIMOYASI + POSTPONE
+  // =========================================================================
+  async openVipModal() {
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.revokeVipUrl();
+    this._vipReceiptFile = null;
+
+    UI.modal('vipModal', `
+      <div class="pp-modal-head">
+        <span class="tag-vip" style="font-size:11px;padding:3px 9px;">👑 VIP TIZIMI</span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closeVipModal()" aria-label="Yopish">✕</button>
+      </div>
+      <div style="padding:24px;text-align:center;"><div class="spinner"></div></div>
+    `, { maxWidth: '450px' });
+
+    try {
+      const data = await API.getVipInfo();
+      this._vipData = data;
+      this.renderVipModalBody();
+    } catch (err) {
+      this.closeVipModal();
+      UI.toast(err.message || "VIP ma'lumotlarini yuklash uchun Telegram bot orqali kiring", 'warning');
+    }
+  },
+
+  closeVipModal() {
+    this.revokeVipUrl();
+    this._vipReceiptFile = null;
+    UI.closeModal('vipModal');
+  },
+
+  selectVipPlan(plan) {
+    this._vipPlan = plan === 'permanent' ? 'permanent' : 'tournament';
+    this.renderVipModalBody();
+  },
+
+  onVipReceiptSelect(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      UI.toast("Chek rasmi 5 MB dan kichik bo'lishi kerak.", 'error');
+      event.target.value = '';
+      return;
+    }
+    this.revokeVipUrl();
+    this._vipReceiptFile = file;
+    this._vipReceiptUrl = URL.createObjectURL(file);
+    const img = document.getElementById('vipReceiptPreview');
+    const ph = document.getElementById('vipReceiptPlaceholder');
+    if (img) { img.src = this._vipReceiptUrl; img.style.display = 'block'; }
+    if (ph) ph.style.display = 'none';
+  },
+
+  async copyVipCard(cardNum) {
+    const clean = String(cardNum || '').replace(/\s+/g, '');
+    if (!clean) return;
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(clean);
+      UI.toast(`Karta nusxalandi: ${cardNum}`, 'success');
+    } catch (e) {
+      UI.toast(`Karta: ${cardNum}`, 'info');
+    }
+  },
+
+  renderVipModalBody() {
+    const d = this._vipData || {};
+    const isVip = Boolean(d.isVip);
+    const req = d.latestRequest;
+    const cardNum = d.card?.uzs_card_number || '';
+    const cardOwner = d.card?.uzs_card_owner || 'Liga Admini';
+    const selectedAmount = this._vipPlan === 'permanent' ? "49 000 so'm" : "29 000 so'm";
+    const vipTypeText = d.vipType === 'permanent' ? 'Doimiy VIP' : '1 turnir uchun VIP';
+
+    UI.modal('vipModal', `
+      <div class="pp-modal-head">
+        <span class="tag-vip" style="font-size:11px;padding:3px 9px;">👑 VIP TIZIMI</span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closeVipModal()" aria-label="Yopish">✕</button>
+      </div>
+
+      <h3 style="text-align:left;margin-bottom:4px;">${isVip ? `Sizda ${vipTypeText} faol!` : 'VIP imkoniyatlarini oching'}</h3>
+      <p style="text-align:left;margin-bottom:10px;">
+        Kelajak turlarni oldindan ko'ring (botdan skrinshot himoyasi bilan) va kerak bo'lsa o'yiningizni ko'chirish so'rovini yuboring.
+      </p>
+
+      <div class="vip-perks-box">
+        <div>✓ <b>Kelajak turlar:</b> Telegram botdan <code>protect_content</code> (skrinshot bloklangan) jadval + watermark ko'rinish</div>
+        <div>✓ <b>O'yinni ko'chirish:</b> Band bo'lsangiz o'yiningizni qoldirish so'rovini yuborish</div>
+        <div>✓ <b>VIP nishoni:</b> Turnir jadvali va profilda oltin VIP belgisi</div>
+      </div>
+
+      ${isVip ? `
+        <button type="button" class="pill on" style="width:100%;margin-bottom:10px;" onclick="ExtrasView.closeVipModal(); ExtrasView.openVipFutureRoundsModal();">
+          👑 Kelajak turlarni ko'rish (Himoyalangan)
+        </button>
+      ` : ''}
+
+      ${req && req.status === 'pending' ? `
+        <div class="pg-alert-warn" style="margin-bottom:10px;">
+          <strong>VIP to'lov cheki tekshiruvda</strong>
+          <p>Admin tasdiqlashi bilan VIP avtomatik faollashadi.</p>
+        </div>
+      ` : ''}
+
+      ${req && req.status === 'rejected' && req.reject_reason ? `
+        <div class="pg-alert-danger" style="margin-bottom:10px;">
+          <strong>Oldingi VIP chek rad etilgan</strong>
+          <p>${this.escape(req.reject_reason)}</p>
+        </div>
+      ` : ''}
+
+      ${(!isVip || d.vipType !== 'permanent') && (!req || req.status !== 'pending') ? `
+        <div class="vip-plans-grid">
+          <button type="button" class="vip-plan-card ${this._vipPlan === 'tournament' ? 'selected' : ''}" onclick="ExtrasView.selectVipPlan('tournament')">
+            <small>1 TURNIR</small>
+            <strong>29 000 so'm</strong>
+            <span>Joriy turnir oxirigacha</span>
+          </button>
+          <button type="button" class="vip-plan-card ${this._vipPlan === 'permanent' ? 'selected' : ''}" onclick="ExtrasView.selectVipPlan('permanent')">
+            <small>DOIMIY VIP</small>
+            <strong>49 000 so'm</strong>
+            <span>Barcha mavsumlar uchun</span>
+          </button>
+        </div>
+
+        <div class="vip-card-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div>
+              <small style="color:var(--text-secondary);font-size:10.5px;">TO'LOV KARTASI (${this.escape(cardOwner)})</small>
+              <div style="font-size:15px;font-weight:700;color:#fff;margin-top:2px;">${this.escape(cardNum || 'Admin bilan bog‘laning')}</div>
+            </div>
+            ${cardNum ? `<button type="button" class="pg-copy-btn" onclick="ExtrasView.copyVipCard('${this.escape(cardNum)}')">Nusxalash</button>` : ''}
+          </div>
+          <div style="font-size:12px;color:var(--cyan);margin-top:6px;">To'lov summasi: <b>${selectedAmount}</b></div>
+        </div>
+
+        <form onsubmit="ExtrasView.submitVipPayment(event)" style="text-align:left;">
+          <div class="pg-upload-zone" style="padding:12px;margin-bottom:10px;" onclick="document.getElementById('vipReceiptInput').click()">
+            <input type="file" id="vipReceiptInput" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="ExtrasView.onVipReceiptSelect(event)" />
+            <div id="vipReceiptPlaceholder" style="${this._vipReceiptUrl ? 'display:none;' : ''}">
+              <div class="pg-upload-title" style="font-size:13px;">VIP to'lov chekini yuklang</div>
+              <div class="pg-upload-sub">JPG, PNG yoki WebP • 5 MB gacha</div>
+            </div>
+            <img id="vipReceiptPreview" class="pg-receipt-preview" src="${this._vipReceiptUrl ? this.escape(this._vipReceiptUrl) : ''}" style="${this._vipReceiptUrl ? 'display:block;max-height:140px;' : 'display:none;max-height:140px;'}" alt="VIP chek" />
+          </div>
+          <button type="submit" id="vipSubmitBtn" class="pill on" style="width:100%;">VIP chekni yuborish</button>
+        </form>
+      ` : ''}
+
+      <button type="button" class="pill" style="width:100%;margin-top:10px;" onclick="ExtrasView.closeVipModal()">Yopish</button>
+    `, { maxWidth: '450px' });
+  },
+
+  async submitVipPayment(e) {
+    e.preventDefault();
+    if (!this._vipReceiptFile) {
+      UI.toast("Iltimos, avval VIP to'lov cheki rasmini tanlang.", 'warning');
+      return;
+    }
+    const btn = document.getElementById('vipSubmitBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Yuborilmoqda...'; }
+    try {
+      const fd = new FormData();
+      fd.append('plan', this._vipPlan);
+      fd.append('receipt', this._vipReceiptFile);
+      const res = await API.submitVipRequest(fd);
+      UI.toast(res.message || 'VIP chek yuborildi!', 'success', 4200);
+      this.closeVipModal();
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = 'VIP chekni yuborish'; }
+      UI.toast(err.message || 'VIP chekni yuborishda xatolik', 'error');
+    }
+  },
+
+  /**
+   * VIP Future Rounds: triggers Bot protect_content:true DM + renders diagonal @username watermarked modal!
+   */
+  async openVipFutureRoundsModal(leagueCode = null) {
+    const code = leagueCode || window.App?.activeLeagueCode || 'A';
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+
+    UI.modal('vipFutureModal', `
+      <div class="pp-modal-head">
+        <span class="tag-vip" style="font-size:11px;padding:3px 9px;">👑 VIP KELAJAK TURLAR</span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('vipFutureModal')" aria-label="Yopish">✕</button>
+      </div>
+      <div style="padding:24px;text-align:center;"><div class="spinner"></div></div>
+    `, { maxWidth: '450px' });
+
+    try {
+      const res = await API.getVipFutureRounds(code);
+      const wm = res.watermark || '@vip';
+      const matches = res.futureMatches || [];
+
+      UI.toast(res.message || "Kelajak turlar botga himoyalangan (protect_content) holda yuborildi!", 'success', 4000);
+
+      // Build diagonal watermark tile items
+      const wmItems = Array.from({ length: 18 }).map(() => `<span>${this.escape(wm)}</span>`).join('');
+
+      UI.modal('vipFutureModal', `
+        <div class="pp-modal-head">
+          <span class="tag-vip" style="font-size:11px;padding:3px 9px;">👑 VIP • ${this.escape(res.leagueCode || code)} LIGA</span>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('vipFutureModal')" aria-label="Yopish">✕</button>
+        </div>
+
+        <div class="vip-protect-banner">
+          🔒 Telegram botga <b>skrinshot va forward bloklangan</b> (<code>protect_content</code>) nusxa yuborildi.
+        </div>
+
+        <div class="vip-protected-sheet" id="vipProtectedSheet">
+          <div class="vip-watermark-overlay" aria-hidden="true">${wmItems}</div>
+          <div class="vip-protected-content">
+            ${matches.length === 0 ? `
+              <div class="admin-empty-text">Hozircha ${res.currentRound || 1}-turdan keyingi kelajak turlar yo'q.</div>
+            ` : matches.map(m => `
+              <div class="vip-future-row">
+                <span class="vip-future-round">${m.round}-tur</span>
+                <div class="vip-future-teams">
+                  <span>${UI.clubLogoHtml(m.home_club_logo, m.home_club_name, '#19c9ff', 18)} <b>${this.escape(m.home_club_name)}</b></span>
+                  <small>vs</small>
+                  <span>${UI.clubLogoHtml(m.away_club_logo, m.away_club_name, '#19c9ff', 18)} <b>${this.escape(m.away_club_name)}</b></span>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <button type="button" class="pill on" style="width:100%;margin-top:12px;" onclick="UI.closeModal('vipFutureModal')">Yopish</button>
+      `, { maxWidth: '450px' });
+    } catch (err) {
+      UI.closeModal('vipFutureModal');
+      if (err.status === 403) {
+        UI.toast(err.message || 'Kelajak turlar faqat VIP o‘yinchilar uchun!', 'warning', 3800);
+        this.openVipModal();
+      } else {
+        UI.toast(err.message || "Kelajak turlarni yuklab bo'lmadi", 'error');
+      }
+    }
+  },
+
+  /**
+   * VIP Match Postpone / Reschedule Request Modal
+   */
+  openPostponeModal(matchId, matchTitle = '') {
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    UI.modal('vipPostponeModal', `
+      <div class="pp-modal-head">
+        <span class="tag-vip" style="font-size:11px;padding:3px 9px;">⏰ VIP O'YIN KO'CHIRISH</span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('vipPostponeModal')" aria-label="Yopish">✕</button>
+      </div>
+      <h3 style="text-align:left;margin-bottom:4px;">O'yinni qoldirish so'rovi</h3>
+      <p style="text-align:left;margin-bottom:12px;">${this.escape(matchTitle || 'Joriy tur uchrashuvi')}</p>
+
+      <form onsubmit="ExtrasView.submitPostpone(event, ${matchId})" style="text-align:left;">
+        <div class="form-group">
+          <label class="form-label" for="postponeReason">Sabab (majburiy):</label>
+          <textarea id="postponeReason" class="form-control" rows="3" placeholder="Masalan: Ish / safardaman, kechqurun o'ynayman..." minlength="3" maxlength="300" required></textarea>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="postponeProposed">Taklif qilinayotgan vaqt (ixtiyoriy):</label>
+          <input type="text" id="postponeProposed" class="form-control" placeholder="Masalan: Ertaga soat 21:00" maxlength="100" />
+        </div>
+        <div style="display:flex;gap:10px;">
+          <button type="submit" id="postponeSubmitBtn" class="pill on" style="flex:1;">Adminga yuborish</button>
+          <button type="button" class="pill" onclick="UI.closeModal('vipPostponeModal')">Bekor qilish</button>
+        </div>
+      </form>
+    `);
+  },
+
+  async submitPostpone(e, matchId) {
+    e.preventDefault();
+    const reason = (document.getElementById('postponeReason')?.value || '').trim();
+    const proposed_time = (document.getElementById('postponeProposed')?.value || '').trim();
+    if (reason.length < 3) {
+      UI.toast('Sabab kamida 3 ta belgidan iborat bo‘lishi kerak.', 'warning');
+      return;
+    }
+    const btn = document.getElementById('postponeSubmitBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Yuborilmoqda...'; }
+    try {
+      const res = await API.submitPostpone({ match_id: matchId, reason, proposed_time });
+      UI.toast(res.message || "O'yinni ko'chirish so'rovi yuborildi!", 'success', 4200);
+      UI.closeModal('vipPostponeModal');
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Adminga yuborish'; }
+      if (err.status === 403) {
+        UI.closeModal('vipPostponeModal');
+        UI.toast(err.message || "Bu funksiya faqat VIP o'yinchilar uchun.", 'warning');
+        this.openVipModal();
+      } else {
+        UI.toast(err.message || 'So‘rov yuborishda xatolik', 'error');
+      }
+    }
+  },
+
+  // =========================================================================
+  // 3. PUSKAS BO'LIMI (MAX 20 SONIYALIK ENG CHIROYLI GOL VIDEOLARI)
+  // =========================================================================
+  async openPuskasModal() {
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.revokePuskasUrl();
+    this._puskasVideoFile = null;
+    this._puskasVideoDuration = 0;
+
+    UI.modal('puskasModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-cyan">🎬 PUSKAS MUKOFOTI</span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closePuskasModal()" aria-label="Yopish">✕</button>
+      </div>
+      <div style="padding:24px;text-align:center;"><div class="spinner"></div></div>
+    `, { maxWidth: '460px' });
+
+    try {
+      const data = await API.getPuskas();
+      this.renderPuskasList(data);
+    } catch (err) {
+      this.closePuskasModal();
+      UI.toast(err.message || "Puskas bo'limini yuklab bo'lmadi", 'error');
+    }
+  },
+
+  closePuskasModal() {
+    this.revokePuskasUrl();
+    this._puskasVideoFile = null;
+    UI.closeModal('puskasModal');
+  },
+
+  renderPuskasList(data) {
+    const goals = data?.goals || [];
+    const pending = data?.myPending || [];
+
+    UI.modal('puskasModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-cyan">🎬 PUSKAS • ENG CHIROYLI GOLLAR</span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closePuskasModal()" aria-label="Yopish">✕</button>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+        <p style="margin:0;text-align:left;font-size:12.5px;">Takroriy efirdan olingan max 20 soniyalik gollar.</p>
+        <button type="button" class="pill on" style="padding:7px 12px;font-size:12px;min-height:34px;flex-shrink:0;" onclick="ExtrasView.openPuskasUploadModal()">
+          + Gol yuklash
+        </button>
+      </div>
+
+      ${pending.length > 0 ? `
+        <div class="pg-alert-warn" style="margin-bottom:10px;padding:8px 10px;font-size:12px;">
+          ⏳ Sizning <b>${pending.length} ta</b> Puskas golingiz admin tasdiqlashini kutmoqda.
+        </div>
+      ` : ''}
+
+      <div class="puskas-list-scroll">
+        ${goals.length === 0 ? `
+          <div class="cup-empty-box">
+            <div style="font-size:28px;margin-bottom:6px;">⚽</div>
+            <strong>Hali tasdiqlangan Puskas goli yo'q</strong>
+            <p>Eng chiroyli golingiz takroriy efirini (max 20s) birinchi bo'lib yuklang!</p>
+          </div>
+        ` : goals.map(g => {
+          const safeVid = (g.video_url && g.video_url.startsWith('/uploads/')) ? g.video_url : '';
+          return `
+            <div class="puskas-card">
+              <div class="puskas-card-head">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+                  ${UI.clubLogoHtml(g.club_logo, g.club_name || g.player_name, g.club_badge_color, 26)}
+                  <div style="min-width:0;text-align:left;">
+                    <strong style="display:block;font-size:13.5px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(g.title)}</strong>
+                    <small style="color:var(--text-secondary);font-size:11.5px;">${this.escape(g.player_name)}${g.club_name ? ' • ' + this.escape(g.club_name) : ''}</small>
+                  </div>
+                </div>
+                <span class="admin-badge badge-muted">${g.duration_sec || 15}s</span>
+              </div>
+              ${safeVid ? `
+                <video class="puskas-video" controls playsinline preload="metadata" src="${this.escape(safeVid)}"></video>
+              ` : ''}
+              <div class="puskas-card-foot">
+                <span style="font-size:12px;color:var(--text-secondary);">Ovozlar: <b style="color:#fff;" id="puskasVotes_${g.id}">${g.votes_count || 0}</b></span>
+                <button type="button" class="pill ${g.has_voted ? 'on' : ''}" id="puskasVoteBtn_${g.id}" style="min-height:32px;padding:4px 12px;font-size:12px;" onclick="ExtrasView.votePuskas(${g.id})">
+                  ${g.has_voted ? '★ Ovoz berildi' : '☆ Ovoz berish'}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <button type="button" class="pill" style="width:100%;margin-top:12px;" onclick="ExtrasView.closePuskasModal()">Yopish</button>
+    `, { maxWidth: '460px' });
+  },
+
+  async votePuskas(goalId) {
+    try {
+      const res = await API.votePuskas(goalId);
+      const cntEl = document.getElementById(`puskasVotes_${goalId}`);
+      const btn = document.getElementById(`puskasVoteBtn_${goalId}`);
+      if (cntEl) cntEl.textContent = String(res.votes_count ?? 0);
+      if (btn) {
+        btn.classList.toggle('on', Boolean(res.voted));
+        btn.textContent = res.voted ? '★ Ovoz berildi' : '☆ Ovoz berish';
+      }
+      UI.toast(res.message || 'Ovoz yangilandi', 'success', 2000);
+    } catch (err) {
+      UI.toast(err.message || 'Ovoz berish uchun Telegram orqali kiring', 'warning');
+    }
+  },
+
+  openPuskasUploadModal() {
+    this.revokePuskasUrl();
+    this._puskasVideoFile = null;
+    this._puskasVideoDuration = 0;
+
+    UI.modal('puskasUploadModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-cyan">PUSKAS GOL YUKLASH</span>
+        <button type="button" class="pp-close-btn" onclick="ExtrasView.closePuskasUploadModal()" aria-label="Yopish">✕</button>
+      </div>
+      <h3 style="text-align:left;margin-bottom:4px;">Gol videosini yuklang</h3>
+      <p style="text-align:left;margin-bottom:12px;">Faqat takroriy efirdan olingan, davomiyligi maksimal <b>20 soniya</b> bo'lgan video (MP4/WebM).</p>
+
+      <form onsubmit="ExtrasView.submitPuskas(event)" style="text-align:left;">
+        <div class="form-group">
+          <label class="form-label" for="puskasTitleInput">Gol sarlavhasi (3–80 belgi):</label>
+          <input type="text" id="puskasTitleInput" class="form-control" placeholder="Masalan: 35 metrdan super jarima zarbasi!" minlength="3" maxlength="80" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label">Video fayl (max 20 soniya, max 25 MB):</label>
+          <div class="pg-upload-zone" style="padding:14px;" onclick="document.getElementById('puskasVideoInput').click()">
+            <input type="file" id="puskasVideoInput" accept="video/mp4,video/webm,video/quicktime" style="display:none;" onchange="ExtrasView.onPuskasVideoSelect(event)" />
+            <div id="puskasVideoStatus">
+              <div class="pg-upload-title" style="font-size:13px;">Gol videosini tanlang</div>
+              <div class="pg-upload-sub">MP4 / WebM / MOV • Maksimal 20 soniya</div>
+            </div>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;">
+          <button type="submit" id="puskasUploadSubmitBtn" class="pill on" style="flex:1;">Yuklash</button>
+          <button type="button" class="pill" onclick="ExtrasView.closePuskasUploadModal()">Bekor qilish</button>
+        </div>
+      </form>
+    `);
+  },
+
+  closePuskasUploadModal() {
+    this.revokePuskasUrl();
+    this._puskasVideoFile = null;
+    UI.closeModal('puskasUploadModal');
+  },
+
+  onPuskasVideoSelect(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      UI.toast("Video hajmi 25 MB dan kichik bo'lishi kerak.", 'error');
+      event.target.value = '';
+      return;
+    }
+
+    this.revokePuskasUrl();
+    const url = URL.createObjectURL(file);
+    this._puskasVideoUrl = url;
+    const statusEl = document.getElementById('puskasVideoStatus');
+    if (statusEl) {
+      statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--cyan);">Video tekshirilmoqda...</div>`;
+    }
+
+    const tempVid = document.createElement('video');
+    tempVid.preload = 'metadata';
+    tempVid.onloadedmetadata = () => {
+      const dur = Math.ceil(tempVid.duration || 0);
+      this.revokePuskasUrl();
+      if (dur > 20) {
+        this._puskasVideoFile = null;
+        this._puskasVideoDuration = 0;
+        event.target.value = '';
+        if (statusEl) {
+          statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--loss);">Video ${dur} soniya — maksimal 20 soniya ruxsat etiladi!</div>`;
+        }
+        UI.toast(`Video ${dur} soniya! Maksimal 20 soniyalik gol yuklash mumkin.`, 'error', 4000);
+        return;
+      }
+      this._puskasVideoFile = file;
+      this._puskasVideoDuration = Math.max(1, dur || 15);
+      if (statusEl) {
+        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--win);font-weight:600;">✓ ${this.escape(file.name)} (${this._puskasVideoDuration}s)</div>`;
+      }
+    };
+    tempVid.onerror = () => {
+      // Allow upload with fallback duration 15s if browser can't decode codec metadata
+      this.revokePuskasUrl();
+      this._puskasVideoFile = file;
+      this._puskasVideoDuration = 15;
+      if (statusEl) {
+        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--win);font-weight:600;">✓ ${this.escape(file.name)} (tayyor)</div>`;
+      }
+    };
+    tempVid.src = url;
+  },
+
+  async submitPuskas(e) {
+    e.preventDefault();
+    const title = (document.getElementById('puskasTitleInput')?.value || '').trim();
+    if (title.length < 3) {
+      UI.toast("Sarlavha kamida 3 ta belgidan iborat bo'lishi kerak.", 'warning');
+      return;
+    }
+    if (!this._puskasVideoFile) {
+      UI.toast("Iltimos, avval 20 soniyagacha bo'lgan gol videosini tanlang.", 'warning');
+      return;
+    }
+    const btn = document.getElementById('puskasUploadSubmitBtn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Yuklanmoqda...'; }
+
+    try {
+      const fd = new FormData();
+      fd.append('title', title);
+      fd.append('duration_sec', String(this._puskasVideoDuration || 15));
+      fd.append('video', this._puskasVideoFile);
+      const res = await API.submitPuskas(fd);
+      UI.toast(res.message || 'Puskas goli yuklandi!', 'success', 4200);
+      this.closePuskasUploadModal();
+      this.openPuskasModal();
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Yuklash'; }
+      UI.toast(err.message || 'Videoni yuklashda xatolik', 'error');
+    }
+  },
+
+  escape(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
+  }
+};
+
+window.ExtrasView = ExtrasView;

@@ -307,6 +307,65 @@ const UI = {
     if (banner) {
       banner.classList.remove('visible');
     }
+  },
+
+  escape(str) {
+    if (str === null || str === undefined) return '';
+    return String(str).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[m]);
+  },
+
+  /**
+   * Reusable custom dark-mode modal helper (UI.modal).
+   */
+  modal(id, bodyHtml, { maxWidth = '440px' } = {}) {
+    this.closeModal(id);
+    const html = `
+      <div class="modal-overlay ui-custom-modal" id="${this.escape(id)}" onclick="if(event.target===this) UI.closeModal('${this.escape(id)}')">
+        <div class="modal-dialog" style="max-width: ${this.escape(maxWidth)}; width: 94%;">
+          ${bodyHtml}
+        </div>
+      </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+  },
+
+  closeModal(id) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.classList.add('closing');
+      setTimeout(() => el.remove(), 170);
+    }
+  },
+
+  /**
+   * Render club logo image with automatic colored-initials fallback if image fails or club unset.
+   */
+  clubLogoHtml(logoUrl, clubName, color = '#19c9ff', size = 26) {
+    const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? color : '#19c9ff';
+    const rawName = String(clubName || '').trim();
+    const initials = rawName
+      ? rawName.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()
+      : 'EF';
+    const safeLogo = (logoUrl && (logoUrl.startsWith('/assets/') || logoUrl.startsWith('https://'))) ? logoUrl : '';
+    const fontSize = Math.max(9, Math.round(size * 0.38));
+
+    if (!safeLogo) {
+      return `<span class="club-logo-fallback" style="width:${size}px;height:${size}px;background:${safeColor};font-size:${fontSize}px;">${this.escape(initials)}</span>`;
+    }
+
+    return `
+      <span class="club-logo-wrap" style="width:${size}px;height:${size}px;">
+        <img
+          src="${this.escape(safeLogo)}"
+          alt="${this.escape(rawName || 'Klub')}"
+          width="${size}"
+          height="${size}"
+          loading="lazy"
+          onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"
+        />
+        <span class="club-logo-fallback" style="display:none;width:${size}px;height:${size}px;background:${safeColor};font-size:${fontSize}px;">${this.escape(initials)}</span>
+      </span>
+    `;
   }
 };
 

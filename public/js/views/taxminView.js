@@ -142,7 +142,7 @@ const TaxminView = {
     const a = document.getElementById(`predA_${matchId}`).value;
 
     if (h === '' || a === '') {
-      alert("Iltimos, ikkala hisobni ham kiriting.");
+      UI.toast("Iltimos, ikkala hisobni ham kiriting.", 'warning');
       return;
     }
 
@@ -153,10 +153,10 @@ const TaxminView = {
         predicted_away: parseInt(a, 10)
       });
       window.TelegramService?.haptic('success');
-      alert(res.message);
+      UI.toast(res.message, 'success');
       this.loadTabContent();
     } catch (err) {
-      alert(err.message || 'Xatolik yuz berdi');
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
     }
   },
 
@@ -288,7 +288,7 @@ const TaxminView = {
       window.TelegramService?.haptic('success');
       this.loadTabContent();
     } catch (err) {
-      alert(err.message || 'Xatolik yuz berdi');
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
     }
   }
 };

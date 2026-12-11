@@ -8,6 +8,12 @@ const PaymentGateView = {
   state: {
     step: 1, // 1 | 2 | 3
     currency: 'UZS', // 'UZS' | 'KGS'
+    leagueCode: 'A',
+    selectedClubId: null,
+    clubFilter: 'ALL',
+    clubSearch: '',
+    clubs: [],
+    leaguesList: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1'],
     nickname: '',
     receiptFile: null,
     receiptPreviewUrl: null,
@@ -125,6 +131,9 @@ const PaymentGateView = {
     }
 
     this.renderCurrentScreen();
+    if (this.state.step === 3 && this.state.paymentStatus !== 'pending') {
+      this.loadStep3Clubs();
+    }
   },
 
   async refreshStatus() {
@@ -381,8 +390,8 @@ const PaymentGateView = {
 
     return `
       <div class="pg-heading-block">
-        <h1>Nickname va chekni yuboring</h1>
-        <p>Turnir jadvalida ko'rinadigan nickname va to'lov cheki rasmini yuklang.</p>
+        <h1>Nickname, klub va chekni yuboring</h1>
+        <p>Turnir ligasini, bo'sh klubni tanlang, nickname kiriting va to'lov cheki rasmini yuklang.</p>
       </div>
 
       ${this.state.paymentStatus === 'rejected' && this.state.rejectReason ? `
@@ -399,6 +408,20 @@ const PaymentGateView = {
 
       <form id="pgSubmitForm" class="pg-form-card" onsubmit="PaymentGateView.submitPayment(event)">
         <div class="form-group">
+          <label class="form-label">Ligani tanlang:</label>
+          <div class="reg-league-pills" id="pgLeaguePills">
+            ${['A', 'B', 'C', 'D'].map(code => `
+              <button
+                type="button"
+                class="reg-div-pill ${code === this.state.leagueCode ? 'active' : ''}"
+                data-div="${code}"
+                onclick="PaymentGateView.selectStep3League('${code}')"
+              >${code} Liga</button>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="form-group">
           <label class="form-label" for="pgNicknameInput">O'yinchi Nickname (2–24 belgi)</label>
           <input
             type="text"
@@ -412,6 +435,31 @@ const PaymentGateView = {
             autocomplete="off"
             oninput="PaymentGateView.state.nickname = this.value"
           />
+        </div>
+
+        <div class="form-group">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <label class="form-label" style="margin:0;">Klubni tanlang (32 klub):</label>
+            <span id="pgSelectedClubBadge" style="font-size:11.5px;color:var(--cyan);font-weight:700;">${this.escape(this.getSelectedClubName())}</span>
+          </div>
+          <input
+            type="search"
+            id="pgClubSearch"
+            class="form-control"
+            placeholder="Klub qidirish..."
+            value="${this.escape(this.state.clubSearch)}"
+            style="margin-bottom:8px;padding:8px 11px;font-size:13px;"
+            oninput="PaymentGateView.onStep3ClubSearch(this.value)"
+          />
+          <div class="club-filter-chips" id="pgClubFilterChips">
+            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('ALL')">Hammasi (32)</button>
+            ${this.state.leaguesList.map(lg => `
+              <button type="button" class="club-filter-chip ${this.state.clubFilter === lg ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('${this.escape(lg)}')">${this.escape(lg)}</button>
+            `).join('')}
+          </div>
+          <div class="club-picker-grid" id="pgClubGrid">
+            ${this.renderStep3ClubsHtml()}
+          </div>
         </div>
 
         <div class="form-group" style="margin-bottom: 4px;">
@@ -548,8 +596,112 @@ const PaymentGateView = {
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
     this.state.step = stepNum;
     this.renderCurrentScreen();
+    if (stepNum === 3) {
+      this.loadStep3Clubs();
+    }
     const content = document.getElementById('mainContent');
     if (content) content.scrollTop = 0;
+  },
+
+  getSelectedClubName() {
+    const c = (this.state.clubs || []).find(item => item.id === this.state.selectedClubId);
+    return c ? c.name : 'Tanlanmagan';
+  },
+
+  async selectStep3League(code) {
+    if (!['A', 'B', 'C', 'D'].includes(code)) return;
+    this.state.leagueCode = code;
+    this.state.selectedClubId = null;
+    document.querySelectorAll('#pgLeaguePills .reg-div-pill').forEach(b => {
+      b.classList.toggle('active', b.getAttribute('data-div') === code);
+    });
+    const badge = document.getElementById('pgSelectedClubBadge');
+    if (badge) badge.textContent = 'Tanlanmagan';
+    await this.loadStep3Clubs();
+  },
+
+  async loadStep3Clubs() {
+    const grid = document.getElementById('pgClubGrid');
+    if (grid && this.state.clubs.length === 0) {
+      grid.innerHTML = `<div style="grid-column:1/-1;padding:16px;text-align:center;"><div class="spinner"></div></div>`;
+    }
+    try {
+      const res = await API.getLeagueClubs(this.state.leagueCode || 'A');
+      this.state.clubs = res.clubs || [];
+      if (grid) grid.innerHTML = this.renderStep3ClubsHtml();
+      const badge = document.getElementById('pgSelectedClubBadge');
+      if (badge) badge.textContent = this.getSelectedClubName();
+    } catch (err) {
+      if (grid) grid.innerHTML = `<div style="grid-column:1/-1;color:var(--loss);font-size:12px;padding:10px;">Klublarni yuklab bo'lmadi</div>`;
+    }
+  },
+
+  setStep3ClubFilter(lg) {
+    this.state.clubFilter = lg;
+    const grid = document.getElementById('pgClubGrid');
+    if (grid) grid.innerHTML = this.renderStep3ClubsHtml();
+    document.querySelectorAll('#pgClubFilterChips .club-filter-chip').forEach(b => {
+      const txt = b.textContent.trim();
+      b.classList.toggle('active', (lg === 'ALL' && txt.startsWith('Hammasi')) || txt === lg);
+    });
+  },
+
+  onStep3ClubSearch(val) {
+    this.state.clubSearch = String(val || '').trim().toLowerCase();
+    const grid = document.getElementById('pgClubGrid');
+    if (grid) grid.innerHTML = this.renderStep3ClubsHtml();
+  },
+
+  renderStep3ClubsHtml() {
+    const clubs = this.state.clubs || [];
+    if (clubs.length === 0) {
+      return `<div style="grid-column:1/-1;padding:16px;text-align:center;"><div class="spinner"></div></div>`;
+    }
+    const filter = this.state.clubFilter;
+    const q = this.state.clubSearch;
+    const list = clubs.filter(c => {
+      if (filter !== 'ALL' && c.league !== filter) return false;
+      if (q && !c.name.toLowerCase().includes(q) && !c.league.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    if (list.length === 0) {
+      return `<div style="grid-column:1/-1;text-align:center;padding:14px;color:var(--text-secondary);font-size:12px;">Mos klub topilmadi.</div>`;
+    }
+    return list.map(c => {
+      const isSelected = this.state.selectedClubId === c.id && !c.is_taken;
+      const cls = c.is_taken ? 'is-taken' : (isSelected ? 'is-selected' : '');
+      return `
+        <button type="button" class="club-pick-card ${cls}" id="pgClubCard_${this.escape(c.id)}" onclick="PaymentGateView.onClickStep3Club('${this.escape(c.id)}')">
+          ${UI.clubLogoHtml(c.logo, c.name, c.color, 28)}
+          <div class="club-pick-meta">
+            <strong>${this.escape(c.name)}</strong>
+            ${c.is_taken ? `<span class="club-taken-badge">BAND • ${this.escape(c.taken_by_name || 'Band')}</span>` : `<small>${this.escape(c.league)}</small>`}
+          </div>
+        </button>
+      `;
+    }).join('');
+  },
+
+  onClickStep3Club(clubId) {
+    const club = (this.state.clubs || []).find(c => c.id === clubId);
+    if (!club) return;
+    if (club.is_taken) {
+      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      const el = document.getElementById(`pgClubCard_${clubId}`);
+      if (el) {
+        el.classList.remove('club-shake');
+        void el.offsetWidth;
+        el.classList.add('club-shake');
+      }
+      UI.toast(`Bu klub band! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan — boshqa klub tanlang.`, 'error', 3800);
+      return;
+    }
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.state.selectedClubId = club.id;
+    const badge = document.getElementById('pgSelectedClubBadge');
+    if (badge) badge.textContent = club.name;
+    const grid = document.getElementById('pgClubGrid');
+    if (grid) grid.innerHTML = this.renderStep3ClubsHtml();
   },
 
   selectCurrency(cur) {
@@ -557,6 +709,9 @@ const PaymentGateView = {
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
     this.state.currency = cur;
     this.renderCurrentScreen();
+    if (this.state.step === 3 && this.state.paymentStatus !== 'pending') {
+      this.loadStep3Clubs();
+    }
   },
 
   async copyCardNumber() {
@@ -646,6 +801,11 @@ const PaymentGateView = {
       return;
     }
 
+    if (!this.state.selectedClubId) {
+      UI.toast("Iltimos, bo'sh klub tanlang.", 'warning');
+      return;
+    }
+
     if (!this.state.receiptFile) {
       UI.toast("Iltimos, avval to'lov cheki rasmini tanlang.", 'warning');
       return;
@@ -662,6 +822,8 @@ const PaymentGateView = {
       const formData = new FormData();
       formData.append('nickname', nickname);
       formData.append('currency', this.state.currency);
+      formData.append('league_code', this.state.leagueCode || 'A');
+      formData.append('club_id', this.state.selectedClubId);
       formData.append('receipt', this.state.receiptFile);
 
       const res = await API.submitPayment(formData);
@@ -684,6 +846,10 @@ const PaymentGateView = {
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       UI.toast(err.message || 'Chekni yuborishda xatolik yuz berdi.', 'error', 4200);
+      if (err.status === 409) {
+        this.state.selectedClubId = null;
+        await this.loadStep3Clubs();
+      }
     } finally {
       this.state.submitting = false;
       const submitBtn = document.getElementById('pgSubmitBtn');

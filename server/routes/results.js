@@ -169,6 +169,28 @@ router.post('/submit/:id', requireAuth, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Ushbu uchrashuv natijasi allaqachon tasdiqlangan va yakunlangan.' });
     }
 
+    // Strict daily limit for non-admin players: max 1 match result submission per day
+    const uploaderParticipantId = isHome ? match.home_participant_id : match.away_participant_id;
+    if (!req.isAdmin && uploaderParticipantId) {
+      const todaySubmitted = db.prepare(`
+        SELECT id FROM matches
+        WHERE league_id = ?
+          AND id != ?
+          AND uploader_participant_id = ?
+          AND status IN ('submitted', 'finished')
+          AND DATE(updated_at) = DATE('now')
+        LIMIT 1
+      `).get(match.league_id, matchId, uploaderParticipantId);
+
+      if (todaySubmitted) {
+        return res.status(429).json({
+          success: false,
+          code: 'DAILY_LIMIT_REACHED',
+          message: 'Siz bugun allaqachon 1 ta uchrashuv natijasini kiritgansiz. Bir kunda 1 tadan ortiq o‘yin kiritish mumkin emas.'
+        });
+      }
+    }
+
     // If opponent already submitted, show exact message to non-admin
     if (match.status === 'submitted' && !req.isAdmin) {
       return res.status(400).json({
@@ -193,8 +215,6 @@ router.post('/submit/:id', requireAuth, async (req, res) => {
     if (isNaN(hScore) || isNaN(aScore) || hScore < 0 || aScore < 0) {
       return res.status(400).json({ success: false, message: 'Hisob to‘g‘ri butun sonlarda kiritilishi shart.' });
     }
-
-    const uploaderParticipantId = isHome ? match.home_participant_id : match.away_participant_id;
 
     // Update match record
     db.prepare(`
