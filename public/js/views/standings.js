@@ -441,9 +441,9 @@ const StandingsView = {
         <span>#</span>
         <span style="text-align:left;padding-left:6px;">Klub / O'yinchi</span>
         <span>O'</span>
-        <span>D</span>
         <span>UG</span>
         <span>O'G</span>
+        <span>+/-</span>
         <span>O</span>
       `;
     }
@@ -452,8 +452,8 @@ const StandingsView = {
       <span style="text-align:left;padding-left:6px;">Klub / O'yinchi</span>
       <span>O'</span>
       <span>G'</span>
+      <span>D</span>
       <span>M</span>
-      <span>+/-</span>
       <span>O</span>
     `;
   },
@@ -589,16 +589,16 @@ const StandingsView = {
       if (this.showSetB) {
         statCells = `
           <span class="col-num-mp ${p.played === 0 ? 'dimmed-zero' : ''}">${p.played || 0}</span>
-          <span class="col-num-d ${p.drawn === 0 ? 'dimmed-zero' : ''}">${p.drawn || 0}</span>
           <span class="col-num-f ${p.goals_for === 0 ? 'dimmed-zero' : ''}">${p.goals_for || 0}</span>
           <span class="col-num-a ${p.goals_against === 0 ? 'dimmed-zero' : ''}">${p.goals_against || 0}</span>
+          <span class="${gdClass}">${gdText}</span>
         `;
       } else {
         statCells = `
           <span class="col-num-mp ${p.played === 0 ? 'dimmed-zero' : ''}">${p.played || 0}</span>
           <span class="col-num-w ${p.won === 0 ? 'dimmed-zero' : ''}">${p.won || 0}</span>
+          <span class="col-num-d ${p.drawn === 0 ? 'dimmed-zero' : ''}">${p.drawn || 0}</span>
           <span class="col-num-l ${p.lost === 0 ? 'dimmed-zero' : ''}">${p.lost || 0}</span>
-          <span class="${gdClass}">${gdText}</span>
         `;
       }
 

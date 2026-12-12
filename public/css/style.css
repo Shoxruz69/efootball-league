@@ -477,14 +477,14 @@ svg.i {
 }
 
 /* Grid Columns: Set A vs Set B — tuned for 390px mobile with Club Logo + Name */
-/* Set A: #(24px) Klub/O'yinchi(1fr) O'(28px) G'(28px) M(28px) +/-(34px) O(34px) */
+/* Set A (Asosiy jadval): #(24px) Klub/O'yinchi(1fr) O'(26px) G'(26px) D(24px) M(26px) O(34px) */
 .cols-a {
-  grid-template-columns: 24px 1fr 28px 28px 28px 34px 34px;
+  grid-template-columns: 24px 1fr 26px 26px 24px 26px 34px;
 }
 
-/* Set B: #(24px) Klub/O'yinchi(1fr) O'(28px) D(26px) UG(30px) O'G(32px) O(34px) */
+/* Set B (Gollar statistikasi): #(24px) Klub/O'yinchi(1fr) O'(26px) UG(28px) O'G(30px) +/-(34px) O(34px) */
 .cols-b {
-  grid-template-columns: 24px 1fr 28px 26px 30px 32px 34px;
+  grid-template-columns: 24px 1fr 26px 28px 30px 34px 34px;
 }
 
 /* Smooth columns transition animation */
