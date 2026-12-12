@@ -9,7 +9,7 @@ const { broadcast, broadcastMatchEvent } = require('../services/websocket');
 const { createAdminSession, destroyAdminSession } = require('../middleware/auth');
 const { generateRoundRobinFixtures, generateSingleRoundFixtures, calculateStandings } = require('../services/fixtureGenerator');
 const { parseRoundLocks, isRoundLockedForLeague, settleWithdrawnMatchesInRound, checkAndAdvanceRound } = require('../services/roundManager');
-const { sendTelegramNotification, escapeHtml } = require('../services/botNotifier');
+const { sendTelegramNotification, getBotInstance, escapeHtml } = require('../services/botNotifier');
 const { getPaymentConfig, approvePaymentRequest, rejectPaymentRequest } = require('../services/paymentService');
 const { resolveLeague, listActiveDivisions, enrichClubFields, findGlobalClubHolder, getClubsAvailability } = require('../services/leagueHelper');
 const { sendRoundOpenReminders } = require('../services/reminderService');
@@ -138,14 +138,24 @@ router.get('/overview', (req, res) => {
     const matches = db.prepare(`
       SELECT 
         m.*,
-        h.player_name as home_player_name, h.club_id as home_club_id, h.club_name as home_club_name, h.status as home_status,
-        a.player_name as away_player_name, a.club_id as away_club_id, a.club_name as away_club_name, a.status as away_status
+        h.player_name as home_player_name, h.username as home_username, h.club_id as home_club_id, h.club_name as home_club_name, h.club_badge_color as home_badge_color, h.status as home_status,
+        a.player_name as away_player_name, a.username as away_username, a.club_id as away_club_id, a.club_name as away_club_name, a.club_badge_color as away_badge_color, a.status as away_status
       FROM matches m
       LEFT JOIN participants h ON m.home_participant_id = h.id
       LEFT JOIN participants a ON m.away_participant_id = a.id
       WHERE m.league_id = ?
       ORDER BY m.round ASC, m.id ASC
-    `).all(league.id);
+    `).all(league.id).map(m => {
+      const hc = resolveClub(m.home_club_id, m.home_club_name);
+      const ac = resolveClub(m.away_club_id, m.away_club_name);
+      return {
+        ...m,
+        home_club_logo: m.home_status === 'withdrawn' ? null : (hc ? hc.logo : null),
+        home_badge_color: hc ? hc.color : (m.home_badge_color || '#19c9ff'),
+        away_club_logo: m.away_status === 'withdrawn' ? null : (ac ? ac.logo : null),
+        away_badge_color: ac ? ac.color : (m.away_badge_color || '#19c9ff')
+      };
+    });
 
     const standings = calculateStandings(active, matches);
     const roundLocks = parseRoundLocks(league);
@@ -2488,6 +2498,88 @@ router.post('/restore-upload', express.json({ limit: '15mb' }), (req, res) => {
   } catch (err) {
     console.error('Upload restore xatoligi:', err);
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 14. Send Generated Channel Poster PNG directly to requesting Admin's Telegram DM (NEVER to channel)
+router.post('/send-poster', express.json({ limit: '12mb' }), async (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ruxsat berilmagan. Ushbu amal faqat adminlar uchun.'
+      });
+    }
+
+    const { imageBase64, caption = '', filename = 'efootball_poster.png' } = req.body || {};
+    if (!imageBase64 || typeof imageBase64 !== 'string') {
+      return res.status(400).json({ success: false, message: 'Poster tasviri (imageBase64) yuborilmadi.' });
+    }
+
+    const cleanBase64 = imageBase64.replace(/^data:image\/png;base64,/i, '').trim();
+    const pngBuffer = Buffer.from(cleanBase64, 'base64');
+
+    // Validate PNG signature (89 50 4E 47) & size limit (<= 10 MB)
+    const isPng = pngBuffer.length >= 100
+      && pngBuffer[0] === 0x89
+      && pngBuffer[1] === 0x50
+      && pngBuffer[2] === 0x4e
+      && pngBuffer[3] === 0x47;
+    if (!isPng) {
+      return res.status(400).json({ success: false, message: 'Yaroqli PNG fayli yuborilmadi.' });
+    }
+    if (pngBuffer.length > 10 * 1024 * 1024) {
+      return res.status(413).json({ success: false, message: 'Poster hajmi 10 MB dan oshmasligi kerak.' });
+    }
+
+    // Deliver strictly to the requesting verified Admin's personal Telegram DM (NEVER auto-post to channel)
+    const requesterId = req.telegramUser?.id ? String(req.telegramUser.id).trim() : '';
+    const targetAdminChatId = (/^\d+$/.test(requesterId) && config.adminId.includes(requesterId))
+      ? requesterId
+      : (config.adminId[0] || '');
+
+    if (!targetAdminChatId) {
+      return res.status(400).json({ success: false, message: 'Admin Telegram ID aniqlanmadi.' });
+    }
+
+    const safeFilename = String(filename || 'efootball_poster.png')
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .slice(0, 64) || 'efootball_poster.png';
+    const safeCaption = String(caption || '').trim().slice(0, 950);
+
+    const bot = getBotInstance();
+    if (!bot) {
+      console.log(`[Poster DM Simulation] To Admin ${targetAdminChatId} (${pngBuffer.length} bytes): ${safeCaption}`);
+      return res.json({
+        success: true,
+        simulated: true,
+        targetAdminChatId,
+        bytes: pngBuffer.length,
+        message: 'Poster bot orqali lichkangizga yuborildi'
+      });
+    }
+
+    await bot.telegram.sendPhoto(
+      targetAdminChatId,
+      { source: pngBuffer, filename: safeFilename },
+      {
+        caption: safeCaption || 'EFOOTBALL SUPERLIGA • @efootballleagueuz',
+        parse_mode: 'HTML'
+      }
+    );
+
+    res.json({
+      success: true,
+      targetAdminChatId,
+      bytes: pngBuffer.length,
+      message: 'Poster bot orqali lichkangizga yuborildi'
+    });
+  } catch (err) {
+    console.error('Poster yuborishda xatolik:', err);
+    res.status(500).json({
+      success: false,
+      message: 'Posterni botga yuborishda xatolik: ' + (err.message || 'Noma‘lum xato')
+    });
   }
 });
 

@@ -93,7 +93,11 @@ const corsOptionsDelegate = (req, callback) => {
 app.use(cors(corsOptionsDelegate));
 const defaultJsonParser = express.json({ limit: '1mb' });
 app.use((req, res, next) => {
-  if (req.path === '/api/admin/restore-upload' || req.path === '/api/admin/import-backup') {
+  if (
+    req.path === '/api/admin/restore-upload' ||
+    req.path === '/api/admin/import-backup' ||
+    req.path === '/api/admin/send-poster'
+  ) {
     return next();
   }
   return defaultJsonParser(req, res, next);
@@ -127,12 +131,19 @@ if (fs.existsSync(legacyUploadsPath)) {
 // Telegram Group/Channel Media Streaming Proxy (public media URLs for <img> & <video> with Range support)
 app.use('/api/media', require('./routes/media'));
 
+// CORS-safe Club Logo Proxy for HTML5 Canvas Poster Generator (allowlisted domains + local club PNGs)
+app.use('/api/logo-proxy', require('./routes/logoProxy'));
+
 // Auth Middleware for all API routes
 app.use('/api', authMiddleware);
 
 // Automatic Neon Lakebase Postgres write-through sync after every successful mutating API request
 app.use('/api', (req, res, next) => {
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !req.path.startsWith('/keep-alive')) {
+  if (
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
+    !req.path.startsWith('/keep-alive') &&
+    req.path !== '/admin/send-poster'
+  ) {
     res.on('finish', () => {
       if (res.statusCode >= 200 && res.statusCode < 400) {
         scheduleNeonSync(`${req.method} ${req.path}`);

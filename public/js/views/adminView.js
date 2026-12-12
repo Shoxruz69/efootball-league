@@ -33,7 +33,12 @@ const AdminView = {
     drawUserEdited: false,
     // Filters
     playerSearch: '',
-    matchRoundFilter: 'all'
+    matchRoundFilter: 'all',
+    // Kanal Posteri Generator state (Admin-only)
+    posterLeague: 'A',
+    posterType: 'standings', // 'standings' | 'round'
+    posterRound: null,
+    posterRoundsCache: {}
   },
 
   async render(container) {
@@ -166,6 +171,16 @@ const AdminView = {
         const n = this.state.active.length;
         const oneCycle = n >= 2 ? (n % 2 === 0 ? n - 1 : n) : 5;
         this.state.drawRounds = Math.min(Math.max(oneCycle, 1), 30);
+      }
+
+      const code = this.state.activeLeagueCode || 'A';
+      this.state.posterLeague = code;
+      this.state.posterRoundsCache[code] = {
+        currentRound: this.state.league?.current_round || 1,
+        roundsInfo: this.state.roundsInfo || []
+      };
+      if (!this.state.posterRound || !this.state.roundsInfo.some(r => r.round === Number(this.state.posterRound))) {
+        this.state.posterRound = this.state.league?.current_round || (this.state.roundsInfo[0]?.round || 1);
       }
 
       const topName = document.getElementById('adminTopLeagueName');
@@ -327,6 +342,179 @@ const AdminView = {
   },
 
   // =========================================================================
+  // KANAL POSTERI GENERATOR CARD (STRICTLY ADMIN-ONLY, ZERO EMOJIS)
+  // =========================================================================
+  renderPosterGeneratorCardHtml() {
+    if (!window.App || App.isAdmin !== true) return '';
+
+    const pLeague = this.state.posterLeague || this.state.activeLeagueCode || 'A';
+    const pType = this.state.posterType || 'standings';
+    const cached = this.state.posterRoundsCache[pLeague] || {
+      currentRound: pLeague === this.state.activeLeagueCode ? (this.state.league?.current_round || 1) : 1,
+      roundsInfo: pLeague === this.state.activeLeagueCode ? (this.state.roundsInfo || []) : []
+    };
+    const roundsInfo = cached.roundsInfo || [];
+    const selectedRound = Number(this.state.posterRound) || cached.currentRound || (roundsInfo[0]?.round || 1);
+
+    const roundOptionsHtml = roundsInfo.length > 0
+      ? roundsInfo.map(r => {
+          const tag = r.isCurrent
+            ? ' (Joriy)'
+            : (r.totalMatches > 0 && r.finishedMatches >= r.totalMatches ? ' (Yakunlangan)' : '');
+          return `<option value="${r.round}" ${r.round === selectedRound ? 'selected' : ''}>${r.round}-tur${tag}</option>`;
+        }).join('')
+      : `<option value="${selectedRound}">${selectedRound}-tur</option>`;
+
+    return `
+      <div class="admin-card poster-gen-card" id="adminPosterGeneratorCard">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">TELEGRAM KANAL • 1080×1350 HD</span>
+            <h3 style="display:flex;align-items:center;gap:7px;">
+              ${UI.icon('image', 17)}
+              <span>Kanal Posteri</span>
+            </h3>
+          </div>
+          <span class="admin-badge badge-cyan">4:5 PNG</span>
+        </div>
+
+        <div class="poster-gen-label">Liga tanlash</div>
+        <div class="poster-league-pills" id="posterLeaguePills">
+          ${['A', 'B', 'C', 'D'].map(c => `
+            <button
+              type="button"
+              class="poster-league-pill ${pLeague === c ? 'active' : ''}"
+              data-poster-league="${c}"
+              onclick="AdminView.selectPosterLeague('${c}')"
+            >
+              ${c} Liga
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="poster-gen-label" style="margin-top:12px;">Poster turi</div>
+        <div class="poster-type-grid" id="posterTypeGrid">
+          <button
+            type="button"
+            class="poster-type-btn ${pType === 'standings' ? 'active' : ''}"
+            id="btnPosterTypeStandings"
+            onclick="AdminView.selectPosterType('standings')"
+          >
+            ${UI.icon('trophy', 15)}
+            <div>
+              <strong>Turnir Jadvali</strong>
+              <small>Barcha jamoalar, ChL va Chellenj zonalari</small>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="poster-type-btn ${pType === 'round' ? 'active' : ''}"
+            id="btnPosterTypeRound"
+            onclick="AdminView.selectPosterType('round')"
+          >
+            ${UI.icon('calendar-days', 15)}
+            <div>
+              <strong>Tur Natijalari / Taqvimi</strong>
+              <small>Tanlangan tur juftliklari va hisoblari</small>
+            </div>
+          </button>
+        </div>
+
+        ${pType === 'round' ? `
+          <div class="poster-round-select-wrap" id="posterRoundSelectWrap">
+            <label class="poster-gen-label" for="posterRoundSelect" style="margin-top:12px;">Turni tanlang</label>
+            <select
+              id="posterRoundSelect"
+              class="form-control poster-round-select"
+              onchange="AdminView.selectPosterRound(this.value)"
+            >
+              ${roundOptionsHtml}
+            </select>
+          </div>
+        ` : ''}
+
+        <button
+          type="button"
+          class="pill on poster-create-btn"
+          id="btnCreateChannelPoster"
+          onclick="AdminView.triggerPosterGenerate()"
+        >
+          ${UI.icon('image', 16)}
+          <span>Poster yaratish</span>
+        </button>
+      </div>
+    `;
+  },
+
+  refreshPosterCardInDom() {
+    const oldCard = document.getElementById('adminPosterGeneratorCard');
+    if (oldCard) {
+      oldCard.outerHTML = this.renderPosterGeneratorCardHtml();
+    }
+  },
+
+  async selectPosterLeague(code) {
+    if (!['A', 'B', 'C', 'D'].includes(code)) return;
+    this.state.posterLeague = code;
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+
+    if (!this.state.posterRoundsCache[code]) {
+      try {
+        const res = await API.adminGetOverview(code);
+        if (res && res.success) {
+          this.state.posterRoundsCache[code] = {
+            currentRound: res.league?.current_round || 1,
+            roundsInfo: res.roundsInfo || []
+          };
+        }
+      } catch (e) {}
+    }
+
+    const cached = this.state.posterRoundsCache[code];
+    this.state.posterRound = cached?.currentRound || (cached?.roundsInfo?.[0]?.round || 1);
+    this.refreshPosterCardInDom();
+  },
+
+  selectPosterType(type) {
+    if (!['standings', 'round'].includes(type)) return;
+    this.state.posterType = type;
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+
+    const pLeague = this.state.posterLeague || this.state.activeLeagueCode || 'A';
+    const cached = this.state.posterRoundsCache[pLeague];
+    if (type === 'round' && (!this.state.posterRound || !(cached?.roundsInfo || []).some(r => r.round === Number(this.state.posterRound)))) {
+      this.state.posterRound = cached?.currentRound || (cached?.roundsInfo?.[0]?.round || 1);
+    }
+    this.refreshPosterCardInDom();
+  },
+
+  selectPosterRound(val) {
+    const num = parseInt(val, 10);
+    if (Number.isFinite(num) && num >= 1) {
+      this.state.posterRound = num;
+    }
+  },
+
+  async triggerPosterGenerate() {
+    if (!window.App || App.isAdmin !== true) {
+      UI.toast('Faqat adminlar poster yarata oladi.', 'error');
+      return;
+    }
+    if (!window.PosterGenerator) {
+      UI.toast('Poster generator moduli yuklanmadi.', 'error');
+      return;
+    }
+
+    const leagueCode = this.state.posterLeague || this.state.activeLeagueCode || 'A';
+    const type = this.state.posterType || 'standings';
+    const roundEl = document.getElementById('posterRoundSelect');
+    const roundNumber = roundEl ? parseInt(roundEl.value, 10) : (this.state.posterRound || this.state.league?.current_round || 1);
+
+    await PosterGenerator.generateAndPreview({ leagueCode, type, roundNumber });
+  },
+
+  // =========================================================================
   // TAB 1: TURLAR (Auto-Taqvim + Rounds Management + ChL / Chellenj Generator)
   // =========================================================================
   renderRoundsTab(panel) {
@@ -350,8 +538,11 @@ const AdminView = {
 
     const ucl = this.state.cups?.ucl;
     const challenge = this.state.cups?.challenge;
+    const posterCardHtml = (window.App && App.isAdmin === true) ? this.renderPosterGeneratorCardHtml() : '';
 
     panel.innerHTML = `
+      ${posterCardHtml}
+
       <!-- Auto-Schedule Generator Card -->
       <div class="admin-card">
         <div class="admin-card-head">

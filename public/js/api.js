@@ -425,6 +425,12 @@ const API = {
       method: 'DELETE'
     });
   },
+  adminSendPoster({ imageBase64, caption = '', filename = 'efootball_poster.png' }) {
+    return this.request('/api/admin/send-poster', {
+      method: 'POST',
+      body: JSON.stringify({ imageBase64, caption, filename })
+    }, 0);
+  },
   adminKickParticipant(participantId, mode = 'normal') {
     return this.request('/api/admin/participants/kick', {
       method: 'POST',
