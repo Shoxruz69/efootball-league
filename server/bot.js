@@ -7,6 +7,13 @@ const { analyzeMatchScreenshot } = require('./services/ocrService');
 const { scheduleNeonSync } = require('./services/neonSync');
 const { setArchiveChatId, getArchiveInfo } = require('./services/telegramMedia');
 const { autoLinkParticipantByUsername, syncParticipantTelegramProfile } = require('./middleware/auth');
+const {
+  broadcastSessions,
+  getTargetLabel,
+  getBroadcastRecipients,
+  getAudienceCounts,
+  executeBroadcast
+} = require('./services/broadcastService');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -157,14 +164,69 @@ function initBot() {
     });
   }
 
+  // Helper: Show Step 1 of Admin Broadcast (Select Target Audience)
+  async function startAdminBroadcastFlow(ctx) {
+    const adminId = String(ctx.from?.id || '');
+    if (!isBotAdmin(adminId)) return;
+
+    const existing = broadcastSessions.get(adminId);
+    if (existing && existing.step === 'sending') {
+      return ctx.reply('⏳ Hozir avvalgi rassilka yuborilmoqda. Tugashini kuting.');
+    }
+
+    const counts = getAudienceCounts();
+    broadcastSessions.set(adminId, {
+      step: 'choose_target',
+      target: null,
+      targetLabel: null,
+      sourceChatId: null,
+      sourceMessageId: null,
+      createdAt: Date.now()
+    });
+
+    await ctx.reply(
+      `📢 <b>Ommaviy xabar yuborish (Rassilka)</b>\n\n` +
+      `<b>1-qadam:</b> Xabar kimlarga yuborilsin?\n` +
+      `<i>Istalgan bosqichda bekor qilish uchun /cancel bosing.</i>`,
+      {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: `👥 Barchaga (${counts.ALL} ta)`, callback_data: 'broadcast_target_ALL' }],
+            [
+              { text: `Faqat A Liga (${counts.A})`, callback_data: 'broadcast_target_A' },
+              { text: `Faqat B Liga (${counts.B})`, callback_data: 'broadcast_target_B' }
+            ],
+            [
+              { text: `Faqat C Liga (${counts.C})`, callback_data: 'broadcast_target_C' },
+              { text: `Faqat D Liga (${counts.D})`, callback_data: 'broadcast_target_D' }
+            ],
+            [{ text: '❌ Bekor qilish', callback_data: 'broadcast_cancel' }]
+          ]
+        }
+      }
+    );
+  }
+
   // /start command
   bot.start(async (ctx) => {
     const user = ctx.from;
+    if (db.upsertBotUser(user)) {
+      scheduleNeonSync('bot_start_upsert_user');
+    }
     autoLinkParticipantByUsername(user);
     syncParticipantTelegramProfile(user);
     const miniAppUrl = config.miniAppUrl;
     const isAdmin = isBotAdmin(user?.id);
     const firstName = escapeHtml(user?.first_name || 'do‘stim');
+
+    // Reset any stale broadcast session on fresh /start
+    if (isAdmin && user?.id) {
+      const sess = broadcastSessions.get(String(user.id));
+      if (sess && sess.step !== 'sending') {
+        broadcastSessions.delete(String(user.id));
+      }
+    }
 
     const welcomeText = `👋 <b>Assalomu alaykum, ${firstName}!</b>\n\n` +
       `⚽ <b>EFOOTBALL SUPERLIGA</b> rasmiy Telegram botiga xush kelibsiz!\n\n` +
@@ -202,6 +264,12 @@ function initBot() {
       inlineKeyboard.push([
         createAppButton('⚙️ Admin Panelni ochish', buildMiniAppUrl({ tab: 'admin' }))
       ]);
+      inlineKeyboard.push([
+        {
+          text: '📢 Xabar yuborish (Rassilka)',
+          callback_data: 'admin_broadcast'
+        }
+      ]);
     }
 
     await ctx.reply(welcomeText, {
@@ -210,6 +278,146 @@ function initBot() {
         inline_keyboard: inlineKeyboard
       }
     });
+  });
+
+  // /cancel command: clears admin's active broadcast state at any stage
+  bot.command('cancel', async (ctx) => {
+    const adminId = String(ctx.from?.id || '');
+    if (!isBotAdmin(adminId)) return;
+    const sess = broadcastSessions.get(adminId);
+    if (!sess) {
+      return ctx.reply('ℹ️ Hozir faol rassilka jarayoni yo‘q.');
+    }
+    if (sess.step === 'sending') {
+      return ctx.reply('⏳ Xabar allaqachon tarqatilmoqda, yakunlanishini kuting.');
+    }
+    broadcastSessions.delete(adminId);
+    await ctx.reply('❌ Rassilka jarayoni bekor qilindi.');
+  });
+
+  // /send & /broadcast commands (Admin-only; completely ignored for regular users)
+  bot.command(['send', 'broadcast'], async (ctx) => {
+    if (!isBotAdmin(ctx.from?.id)) return;
+    await startAdminBroadcastFlow(ctx);
+  });
+
+  // Callback query: admin_broadcast (Step 1 trigger from /start button)
+  bot.action('admin_broadcast', async (ctx) => {
+    if (!isBotAdmin(ctx.from?.id)) {
+      return ctx.answerCbQuery().catch(() => { });
+    }
+    await ctx.answerCbQuery().catch(() => { });
+    await startAdminBroadcastFlow(ctx);
+  });
+
+  // Callback query: broadcast_target_<ALL|A|B|C|D> (Step 1 -> Step 2)
+  bot.action(/^broadcast_target_(ALL|A|B|C|D)$/, async (ctx) => {
+    const adminId = String(ctx.from?.id || '');
+    if (!isBotAdmin(adminId)) {
+      return ctx.answerCbQuery().catch(() => { });
+    }
+    await ctx.answerCbQuery().catch(() => { });
+
+    const existing = broadcastSessions.get(adminId);
+    if (existing && existing.step === 'sending') {
+      return ctx.reply('⏳ Hozir avvalgi rassilka yuborilmoqda. Tugashini kuting.');
+    }
+
+    const target = ctx.match[1];
+    const targetLabel = getTargetLabel(target);
+    const recipients = getBroadcastRecipients(target);
+
+    if (recipients.length === 0) {
+      broadcastSessions.delete(adminId);
+      return ctx.editMessageText(
+        `⚠️ <b>${escapeHtml(targetLabel)}</b> guruhida faol (botni bloklamagan) foydalanuvchi topilmadi.`,
+        { parse_mode: 'HTML' }
+      ).catch(() => ctx.reply(`⚠️ ${targetLabel} guruhida faol foydalanuvchi topilmadi.`));
+    }
+
+    broadcastSessions.set(adminId, {
+      step: 'awaiting_message',
+      target,
+      targetLabel,
+      sourceChatId: null,
+      sourceMessageId: null,
+      createdAt: Date.now()
+    });
+
+    const step2Text =
+      `📝 <b>2-qadam: Xabarni yuboring</b>\n\n` +
+      `🎯 Tanlangan guruh: <b>${escapeHtml(targetLabel)}</b> (${recipients.length} ta)\n\n` +
+      `Yuboriladigan xabarni shu yerga yozing (matn, rasm, video, ovozli xabar yoki forward yuborishingiz mumkin). ` +
+      `Bekor qilish uchun /cancel bosing.`;
+
+    await ctx.editMessageText(step2Text, {
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [[{ text: '❌ Bekor qilish', callback_data: 'broadcast_cancel' }]]
+      }
+    }).catch(() => ctx.reply(step2Text, { parse_mode: 'HTML' }));
+  });
+
+  // Callback query: broadcast_cancel (cancels at Step 1, 2, or 3)
+  bot.action('broadcast_cancel', async (ctx) => {
+    const adminId = String(ctx.from?.id || '');
+    if (!isBotAdmin(adminId)) {
+      return ctx.answerCbQuery().catch(() => { });
+    }
+    const sess = broadcastSessions.get(adminId);
+    if (sess && sess.step === 'sending') {
+      return ctx.answerCbQuery('Rassilka allaqachon boshlangan.', { show_alert: true }).catch(() => { });
+    }
+    broadcastSessions.delete(adminId);
+    await ctx.answerCbQuery('Bekor qilindi').catch(() => { });
+    await ctx.editMessageText('❌ Rassilka jarayoni bekor qilindi.').catch(() => { });
+  });
+
+  // Callback query: broadcast_confirm (Step 3 -> Execute copyMessage broadcast + report)
+  bot.action('broadcast_confirm', async (ctx) => {
+    const adminId = String(ctx.from?.id || '');
+    if (!isBotAdmin(adminId)) {
+      return ctx.answerCbQuery().catch(() => { });
+    }
+
+    const sess = broadcastSessions.get(adminId);
+    if (!sess || sess.step !== 'confirm' || !sess.sourceChatId || !sess.sourceMessageId) {
+      await ctx.answerCbQuery('Faol rassilka topilmadi.', { show_alert: true }).catch(() => { });
+      return;
+    }
+
+    sess.step = 'sending';
+    await ctx.answerCbQuery('Rassilka boshlandi...').catch(() => { });
+
+    const totalExpected = getBroadcastRecipients(sess.target).length;
+    await ctx.editMessageText(
+      `⏳ <b>Rassilka yuborilmoqda...</b>\n\n🎯 Guruh: <b>${escapeHtml(sess.targetLabel)}</b>\n📨 Qabul qiluvchilar: <b>${totalExpected} ta</b>`,
+      { parse_mode: 'HTML' }
+    ).catch(() => { });
+
+    try {
+      const report = await executeBroadcast({
+        telegram: ctx.telegram,
+        sourceChatId: sess.sourceChatId,
+        sourceMessageId: sess.sourceMessageId,
+        target: sess.target
+      });
+
+      const reportText =
+        `📊 <b>Rassilka yakunlandi!</b>\n\n` +
+        `🎯 Guruh: <b>${escapeHtml(report.targetLabel)}</b>\n` +
+        `✅ Yuborildi: <b>${report.sent} ta</b>\n` +
+        `🚫 Yetib bormadi (bloklagan): <b>${report.failed} ta</b>\n` +
+        `📨 Jami urinish: <b>${report.total} ta</b>`;
+
+      await ctx.editMessageText(reportText, { parse_mode: 'HTML' })
+        .catch(() => ctx.reply(reportText, { parse_mode: 'HTML' }));
+    } catch (err) {
+      console.error('Broadcast bajarishda xatolik:', err);
+      await ctx.reply(`⚠️ Rassilka bajarishda kutilmagan xatolik yuz berdi: ${escapeHtml(err.message)}`, { parse_mode: 'HTML' }).catch(() => { });
+    } finally {
+      broadcastSessions.delete(adminId);
+    }
   });
 
   // /setmedia command (Admin-only): bind current Telegram group/supergroup as permanent Media Archive
@@ -421,6 +629,50 @@ function initBot() {
       console.error('/set_guide_video xatoligi:', err.message);
       await ctx.reply('⚠️ Videoni saqlashda xatolik yuz berdi.').catch(() => { });
     }
+  });
+
+  // Step 2 -> Step 3 Broadcast Capture Middleware (registered BEFORE video/photo handlers
+  // so broadcast photos/videos are never intercepted by OCR or /set_guide_video!)
+  bot.on('message', async (ctx, next) => {
+    try {
+      const adminId = String(ctx.from?.id || '');
+      if (ctx.chat?.type === 'private' && isBotAdmin(adminId)) {
+        const sess = broadcastSessions.get(adminId);
+        if (sess && sess.step === 'awaiting_message') {
+          const text = String(ctx.message?.text || '').trim();
+          // Allow slash commands like /start, /cancel, /admin, /send, /broadcast to pass through
+          if (text.startsWith('/')) {
+            return typeof next === 'function' ? next() : undefined;
+          }
+
+          const recipients = getBroadcastRecipients(sess.target);
+          sess.step = 'confirm';
+          sess.sourceChatId = ctx.chat.id;
+          sess.sourceMessageId = ctx.message.message_id;
+
+          await ctx.reply(
+            `✅ <b>3-qadam: Tasdiqlash</b>\n\n` +
+            `Ushbu xabar <b>${escapeHtml(sess.targetLabel)}</b> — jami <b>${recipients.length} ta</b> foydalanuvchiga yuborilsinmi?`,
+            {
+              parse_mode: 'HTML',
+              reply_to_message_id: ctx.message.message_id,
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    { text: '✅ Ha, yuborish', callback_data: 'broadcast_confirm' },
+                    { text: '❌ Bekor qilish', callback_data: 'broadcast_cancel' }
+                  ]
+                ]
+              }
+            }
+          );
+          return; // Captured cleanly — do not trigger OCR or other message handlers
+        }
+      }
+    } catch (err) {
+      console.error('Broadcast message capture xatoligi:', err.message);
+    }
+    return typeof next === 'function' ? next() : undefined;
   });
 
   // Also support sending a video directly with caption "/set_guide_video" (Admin-only)

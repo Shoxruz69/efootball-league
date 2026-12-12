@@ -293,6 +293,15 @@ function initSchema() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS bot_users (
+      telegram_id TEXT PRIMARY KEY,
+      username TEXT DEFAULT NULL,
+      first_name TEXT DEFAULT NULL,
+      is_blocked INTEGER NOT NULL DEFAULT 0,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Safe additive column migrations for existing databases
@@ -449,12 +458,83 @@ function setRulesText(rawText) {
   return cleanText;
 }
 
+function upsertBotUser(tgUser) {
+  if (!tgUser || tgUser.id === undefined || tgUser.id === null) return false;
+  const tgId = String(tgUser.id).trim();
+  if (!/^\d+$/.test(tgId)) return false;
+
+  const cleanUsername = tgUser.username ? String(tgUser.username).trim().replace(/^@+/, '') : null;
+  const cleanFirstName = tgUser.first_name ? String(tgUser.first_name).trim().slice(0, 64) : null;
+
+  db.prepare(`
+    INSERT INTO bot_users (telegram_id, username, first_name, is_blocked, created_at, last_seen_at)
+    VALUES (?, ?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT(telegram_id) DO UPDATE SET
+      username = COALESCE(excluded.username, bot_users.username),
+      first_name = COALESCE(NULLIF(excluded.first_name, ''), bot_users.first_name),
+      is_blocked = 0,
+      last_seen_at = CURRENT_TIMESTAMP
+  `).run(tgId, cleanUsername, cleanFirstName);
+  return true;
+}
+
+function markBotUserBlocked(telegramId) {
+  const tgId = String(telegramId || '').trim();
+  if (!/^\d+$/.test(tgId)) return false;
+  db.prepare(`
+    INSERT INTO bot_users (telegram_id, is_blocked, created_at, last_seen_at)
+    VALUES (?, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    ON CONFLICT(telegram_id) DO UPDATE SET
+      is_blocked = 1
+  `).run(tgId);
+  return true;
+}
+
+function backfillBotUsersFromParticipants() {
+  try {
+    const rows = db.prepare(`
+      SELECT telegram_id, username, first_name, registered_at
+      FROM participants
+      WHERE telegram_id IS NOT NULL AND TRIM(telegram_id) != ''
+      ORDER BY id DESC
+    `).all();
+
+    let inserted = 0;
+    const insertStmt = db.prepare(`
+      INSERT OR IGNORE INTO bot_users (telegram_id, username, first_name, is_blocked, created_at, last_seen_at)
+      VALUES (?, ?, ?, 0, COALESCE(?, CURRENT_TIMESTAMP), CURRENT_TIMESTAMP)
+    `);
+
+    const tx = db.transaction(() => {
+      const seen = new Set();
+      for (const r of rows) {
+        const tgId = String(r.telegram_id || '').trim();
+        if (!/^\d+$/.test(tgId) || seen.has(tgId)) continue;
+        seen.add(tgId);
+        const cleanU = r.username ? String(r.username).trim().replace(/^@+/, '') : null;
+        const cleanFn = r.first_name ? String(r.first_name).trim().slice(0, 64) : null;
+        const info = insertStmt.run(tgId, cleanU, cleanFn, r.registered_at || null);
+        if (info.changes > 0) inserted += 1;
+      }
+    });
+    tx();
+    return inserted;
+  } catch (err) {
+    console.warn('bot_users backfill xatoligi:', err.message);
+    return 0;
+  }
+}
+
 initSchema();
+backfillBotUsersFromParticipants();
 
 db.DEFAULT_LEAGUE_RULES = DEFAULT_LEAGUE_RULES;
 db.DEFAULT_DIVISIONS = DEFAULT_DIVISIONS;
 db.ensureFourLeagues = ensureFourLeagues;
 db.getRulesText = getRulesText;
 db.setRulesText = setRulesText;
+db.upsertBotUser = upsertBotUser;
+db.markBotUserBlocked = markBotUserBlocked;
+db.backfillBotUsersFromParticipants = backfillBotUsersFromParticipants;
 
 module.exports = db;

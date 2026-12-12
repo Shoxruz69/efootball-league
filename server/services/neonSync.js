@@ -107,6 +107,11 @@ const TABLES_CONFIG = [
     name: 'playoff_brackets',
     pk: 'id',
     cols: ['id', 'type', 'season', 'status', 'bracket_json', 'champion_json', 'created_at', 'updated_at']
+  },
+  {
+    name: 'bot_users',
+    pk: 'telegram_id',
+    cols: ['telegram_id', 'username', 'first_name', 'is_blocked', 'created_at', 'last_seen_at']
   }
 ];
 
@@ -328,6 +333,15 @@ const PG_SCHEMA_SQL = `
     created_at TEXT,
     updated_at TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS bot_users (
+    telegram_id TEXT PRIMARY KEY,
+    username TEXT,
+    first_name TEXT,
+    is_blocked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT,
+    last_seen_at TEXT
+  );
 `;
 
 const PG_GLOBAL_CLUB_INDEX_SQL = `
@@ -483,6 +497,10 @@ async function initNeonSync(sqliteDb) {
       if (typeof sqliteDb.ensureFourLeagues === 'function') {
         sqliteDb.ensureFourLeagues();
       }
+      let backfilledBotUsers = 0;
+      if (typeof sqliteDb.backfillBotUsersFromParticipants === 'function') {
+        backfilledBotUsers = sqliteDb.backfillBotUsersFromParticipants();
+      }
 
       statusState.connected = true;
       statusState.hydratedFromNeon = true;
@@ -491,8 +509,11 @@ async function initNeonSync(sqliteDb) {
       initialized = true;
       console.log(
         `[NeonSync] Hydrated SQLite from Neon Lakebase Postgres: ` +
-        `${loaded.leagues.length} leagues, ${loaded.participants.length} participants, ${loaded.matches.length} matches, ${loaded.puskas_goals.length} puskas.`
+        `${loaded.leagues.length} leagues, ${loaded.participants.length} participants, ${loaded.matches.length} matches, ${loaded.puskas_goals.length} puskas, ${(loaded.bot_users || []).length} bot_users (+${backfilledBotUsers} migrated).`
       );
+      if (backfilledBotUsers > 0) {
+        scheduleNeonSync('backfill_bot_users');
+      }
     } else {
       // Brand-new Neon database -> seed initial local divisions into Neon
       initialized = true;

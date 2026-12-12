@@ -321,6 +321,17 @@ function authMiddleware(req, res, next) {
   if (initData && config.botToken) {
     const validatedUser = validateTelegramInitData(initData, config.botToken);
     if (validatedUser) {
+      // Capture numeric user in bot_users if not already stored (zero write when already present)
+      try {
+        const vTgId = String(validatedUser.id || '').trim();
+        if (/^\d+$/.test(vTgId)) {
+          const exists = db.prepare('SELECT 1 FROM bot_users WHERE telegram_id = ? LIMIT 1').get(vTgId);
+          if (!exists && typeof db.upsertBotUser === 'function') {
+            db.upsertBotUser(validatedUser);
+            scheduleNeonSync('auth_capture_bot_user');
+          }
+        }
+      } catch (e) {}
       // Auto-link pre-seeded participant by LOWER(username) if telegram_id not yet bound
       autoLinkParticipantByUsername(validatedUser);
       // Auto-sync latest Telegram @username & first_name if the player added/changed them
