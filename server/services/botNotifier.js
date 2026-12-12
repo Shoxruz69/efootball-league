@@ -8,6 +8,10 @@ function setBotInstance(bot) {
   botInstance = bot;
 }
 
+function getBotInstance() {
+  return botInstance;
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -70,6 +74,15 @@ async function sendTelegramPhoto(telegramId, photoUrlOrPath, caption, replyMarku
       const localPath = fs.existsSync(configuredPath) ? configuredPath : legacyPath;
       if (fs.existsSync(localPath)) {
         await botInstance.telegram.sendPhoto(telegramId, { source: localPath }, extra);
+        return true;
+      }
+    }
+
+    // Direct Telegram file_id via /api/media/<file_id>
+    if (photoUrlOrPath && photoUrlOrPath.startsWith('/api/media/')) {
+      const fileId = photoUrlOrPath.slice('/api/media/'.length).split('?')[0];
+      if (fileId) {
+        await botInstance.telegram.sendPhoto(telegramId, fileId, extra);
         return true;
       }
     }
@@ -261,6 +274,7 @@ async function notifyAdminsOfPaymentRequest(payment, league) {
 
 module.exports = {
   setBotInstance,
+  getBotInstance,
   escapeHtml,
   createAppButton,
   sendTelegramNotification,

@@ -4,6 +4,8 @@ const db = require('./db');
 const { setBotInstance, createAppButton, escapeHtml } = require('./services/botNotifier');
 const { approvePaymentRequest, rejectPaymentRequest, formatCurrencyAmount } = require('./services/paymentService');
 const { analyzeMatchScreenshot } = require('./services/ocrService');
+const { scheduleNeonSync } = require('./services/neonSync');
+const { setArchiveChatId, getArchiveInfo } = require('./services/telegramMedia');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -80,6 +82,56 @@ function initBot() {
         ]
       }
     });
+  });
+
+  // /setmedia command (Admin-only): bind current Telegram group/supergroup as permanent Media Archive
+  bot.command('setmedia', async (ctx) => {
+    try {
+      const fromId = String(ctx.from?.id || '');
+      if (!config.adminId.includes(fromId)) {
+        return ctx.reply('Faqat tasdiqlangan liga adminlari media arxiv guruhini ulay oladi.');
+      }
+      const chat = ctx.chat;
+      if (!chat || !chat.id) return;
+      if (chat.type === 'private') {
+        const info = getArchiveInfo();
+        return ctx.reply(
+          `Bu buyruqni media saqlanadigan <b>Telegram guruhingiz</b> (yoki kanalingiz) ichida yuboring.\n\n` +
+          `Hozirgi holat: <b>${info.configured ? `Ulangan (${escapeHtml(info.chatTitle || info.chatId)})` : 'Hali ulanmagan'}</b>`,
+          { parse_mode: 'HTML' }
+        );
+      }
+      const title = chat.title || String(chat.id);
+      setArchiveChatId(chat.id, title);
+      await ctx.reply(
+        `✅ <b>Media arxiv guruhi muvaffaqiyatli ulandi!</b>\n\n` +
+        `📌 Guruh: <b>${escapeHtml(title)}</b>\n` +
+        `🆔 Chat ID: <code>${escapeHtml(String(chat.id))}</code>\n\n` +
+        `Endi barcha <b>Puskas gol videolari</b> (max 20s / 20 MB) va <b>o‘yin skrinshotlari</b> to‘g‘ridan-to‘g‘ri shu guruhda abadiy saqlanadi (server diskini egallamaydi).`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (err) {
+      console.error('/setmedia xatoligi:', err.message);
+    }
+  });
+
+  // Also support /setmedia posted inside a Private Channel where the bot is Admin
+  bot.on('channel_post', async (ctx) => {
+    try {
+      const text = String(ctx.channelPost?.text || '').trim();
+      if (!/^\/setmedia(\s|@|$)/i.test(text)) return;
+      const chat = ctx.chat;
+      if (!chat || !chat.id) return;
+      const title = chat.title || String(chat.id);
+      setArchiveChatId(chat.id, title);
+      await ctx.telegram.sendMessage(
+        chat.id,
+        `✅ <b>Media arxiv kanali ulandi!</b>\n📌 Kanal: <b>${escapeHtml(title)}</b>\n🆔 Chat ID: <code>${escapeHtml(String(chat.id))}</code>`,
+        { parse_mode: 'HTML' }
+      ).catch(() => {});
+    } catch (err) {
+      console.error('channel_post /setmedia xatoligi:', err.message);
+    }
   });
 
   // /help command
@@ -301,6 +353,7 @@ function initBot() {
 
         const { checkAndAdvanceRound } = require('./services/roundManager');
         checkAndAdvanceRound(match.league_id);
+        scheduleNeonSync('bot_confirm_match');
 
         await ctx.answerCbQuery('✅ Natija tasdiqlandi! Turnir jadvali yangilandi.', { show_alert: true });
         await ctx.editMessageCaption(
@@ -335,6 +388,7 @@ function initBot() {
           home_confirmed: newHomeConfirmed,
           away_confirmed: newAwayConfirmed
         });
+        scheduleNeonSync('bot_partial_confirm_match');
 
         const pendingPlayerName = newHomeConfirmed === 0 ? match.home_name : match.away_name;
         await ctx.answerCbQuery(`✅ Siz tasdiqladingiz! ${pendingPlayerName} tasdig‘i kutilmoqda.`, { show_alert: true });
@@ -405,6 +459,7 @@ function initBot() {
         status: 'disputed',
         reason: disputeReason
       });
+      scheduleNeonSync('bot_dispute_match');
 
       if (config.adminId && config.adminId.length > 0) {
         const { sendTelegramNotification } = require('./services/botNotifier');
@@ -459,6 +514,7 @@ function initBot() {
       if (!result.success) {
         return ctx.answerCbQuery(`❌ ${result.message}`, { show_alert: true });
       }
+      scheduleNeonSync('bot_approve_payment');
 
       const p = result.payment;
       const amountText = formatCurrencyAmount(p.amount, p.currency);
@@ -505,6 +561,7 @@ function initBot() {
       if (!result.success) {
         return ctx.answerCbQuery(`❌ ${result.message}`, { show_alert: true });
       }
+      scheduleNeonSync('bot_approve_payment');
 
       const p = result.payment;
       const amountText = formatCurrencyAmount(p.amount, p.currency);

@@ -9,6 +9,7 @@ const { requireAuth } = require('../middleware/auth');
 const { broadcast } = require('../services/websocket');
 const { getPaymentConfig } = require('../services/paymentService');
 const { sendTelegramNotification, notifyAdminsOfPaymentRequest, escapeHtml, createAppButton } = require('../services/botNotifier');
+const { archiveMediaToTelegram } = require('../services/telegramMedia');
 const { resolveLeague, findUserParticipant, getUserVipStatus } = require('../services/leagueHelper');
 const { resolveClub } = require('../../data/clubs');
 
@@ -180,7 +181,12 @@ router.post('/request', requireAuth, handleVipUpload, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Sizning VIP so‘rovingiz allaqachon tekshiruvda.' });
     }
 
-    const receiptUrl = `/uploads/${req.file.filename}`;
+    const archived = await archiveMediaToTelegram(uploadedPath, {
+      type: 'photo',
+      caption: `👑 <b>VIP to‘lov cheki</b> • ${escapeHtml(participant.player_name)} (${amount} UZS)`,
+      fallbackUrl: `/uploads/${req.file.filename}`
+    });
+    const receiptUrl = archived.url;
     const info = db.prepare(`
       INSERT INTO payment_requests (
         league_id, telegram_id, username, nickname, club_id, request_type, currency, amount, receipt_url, status

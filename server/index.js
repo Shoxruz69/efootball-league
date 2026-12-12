@@ -11,6 +11,8 @@ const { initBot, getBot } = require('./bot');
 const { startPublicTunnel } = require('./services/tunnelService');
 const { startKeepAlive, getKeepAliveStatus, pingTarget } = require('./services/keepAlive');
 const { startReminderScheduler } = require('./services/reminderService');
+const { initNeonSync, scheduleNeonSync, closeNeonPool, getNeonStatus } = require('./services/neonSync');
+const { getArchiveInfo } = require('./services/telegramMedia');
 
 // Create logs directory if it doesn't exist
 const logsDir = path.join(__dirname, '..', 'logs');
@@ -122,8 +124,23 @@ if (fs.existsSync(legacyUploadsPath)) {
   }));
 }
 
+// Telegram Group/Channel Media Streaming Proxy (public media URLs for <img> & <video> with Range support)
+app.use('/api/media', require('./routes/media'));
+
 // Auth Middleware for all API routes
 app.use('/api', authMiddleware);
+
+// Automatic Neon Lakebase Postgres write-through sync after every successful mutating API request
+app.use('/api', (req, res, next) => {
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && !req.path.startsWith('/keep-alive')) {
+    res.on('finish', () => {
+      if (res.statusCode >= 200 && res.statusCode < 400) {
+        scheduleNeonSync(`${req.method} ${req.path}`);
+      }
+    });
+  }
+  next();
+});
 
 // API Routes
 app.use('/api/league', require('./routes/league'));
@@ -198,10 +215,16 @@ app.get('/api/health', (req, res) => {
       },
       database: {
         status: isDbConnected ? 'connected' : 'error',
-        type: 'SQLite (WAL mode)',
+        type: getNeonStatus().enabled ? 'Neon Lakebase Postgres (SQLite read-cache)' : 'SQLite (WAL mode)',
+        neon: getNeonStatus(),
         active_participants: counts?.active_participants || 0,
         total_matches: counts?.total_matches || 0,
         finished_matches: counts?.finished_matches || 0
+      },
+      mediaArchive: {
+        provider: getArchiveInfo().configured ? 'telegram-group' : 'local-uploads',
+        configured: getArchiveInfo().configured,
+        chatTitle: getArchiveInfo().chatTitle
       },
       telegramBot: {
         enabled: Boolean(config.botToken),
@@ -274,42 +297,68 @@ app.use((req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
-// Start server
-server.listen(config.port, '0.0.0.0', () => {
-  console.log(`\n======================================================`);
-  console.log(`⚽ eFootball League & Telegram Mini App Production Server`);
-  console.log(`🚀 Port:         ${config.port}`);
-  console.log(`🌐 Local Web:    http://localhost:${config.port}`);
-  console.log(`📱 Mini App URL: ${config.miniAppUrl}`);
-  console.log(`======================================================\n`);
+// Start server (hydrates from Neon Lakebase Postgres FIRST before accepting traffic!)
+async function startServer() {
+  await initNeonSync(db);
 
-  // Start 24/7 Keep-Alive watchdog and private DM deadline reminder scheduler
-  startKeepAlive();
-  startReminderScheduler();
+  server.listen(config.port, '0.0.0.0', () => {
+    const neonInfo = getNeonStatus();
+    console.log(`\n======================================================`);
+    console.log(`⚽ eFootball League & Telegram Mini App Production Server`);
+    console.log(`🚀 Port:         ${config.port}`);
+    console.log(`🗄️  Database:     ${neonInfo.enabled ? (neonInfo.connected ? 'Neon Lakebase Postgres (Connected)' : 'Neon (Fallback SQLite)') : 'Local SQLite (WAL)'}`);
+    console.log(`🌐 Local Web:    http://localhost:${config.port}`);
+    console.log(`📱 Mini App URL: ${config.miniAppUrl}`);
+    console.log(`======================================================\n`);
 
-  // Start Telegram Bot
-  const bot = initBot();
+    // Start 24/7 Keep-Alive watchdog and private DM deadline reminder scheduler
+    startKeepAlive();
+    startReminderScheduler();
 
-  // If a production HTTPS URL is configured, use it directly; otherwise launch zero-warning SSH HTTPS tunnel
-  if (config.miniAppUrl && config.miniAppUrl.startsWith('https://')) {
-    if (bot) {
-      bot.telegram.setChatMenuButton({
-        menu_button: {
-          type: 'web_app',
-          text: '🏆 Turnirni ochish',
-          web_app: { url: config.miniAppUrl }
-        }
-      }).then(() => {
-        console.log(`✅ Telegram Bot chat menu buttoniga rasmiy HTTPS Mini App ulandi:`);
-        console.log(`👉 ${config.miniAppUrl}`);
-      }).catch((err) => {
-        console.warn('Telegram chat menu button o\'rnatishda xatolik:', err.message);
-      });
+    // Start Telegram Bot
+    const bot = initBot();
+
+    // If a production HTTPS URL is configured, use it directly; otherwise launch zero-warning SSH HTTPS tunnel
+    if (config.miniAppUrl && config.miniAppUrl.startsWith('https://')) {
+      if (bot) {
+        bot.telegram.setChatMenuButton({
+          menu_button: {
+            type: 'web_app',
+            text: '🏆 Turnirni ochish',
+            web_app: { url: config.miniAppUrl }
+          }
+        }).then(() => {
+          console.log(`✅ Telegram Bot chat menu buttoniga rasmiy HTTPS Mini App ulandi:`);
+          console.log(`👉 ${config.miniAppUrl}`);
+        }).catch((err) => {
+          console.warn('Telegram chat menu button o\'rnatishda xatolik:', err.message);
+        });
+      }
+    } else {
+      // Start automated zero-warning HTTPS tunnel
+      startPublicTunnel(config.port, bot);
     }
-  } else {
-    // Start automated zero-warning HTTPS tunnel
-    startPublicTunnel(config.port, bot);
-  }
+  });
+}
+
+// Graceful shutdown: flush any pending writes to Neon Lakebase Postgres
+let shuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[Shutdown] ${signal} received — flushing database to Neon...`);
+  try {
+    await closeNeonPool();
+  } catch (e) {}
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+}
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+startServer().catch((err) => {
+  console.error('Fatal startup error:', err);
+  process.exit(1);
 });
 
 module.exports = { app, server };

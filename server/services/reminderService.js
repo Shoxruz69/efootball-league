@@ -1,6 +1,7 @@
 const db = require('../db');
 const config = require('../config');
 const { sendTelegramNotification, createAppButton, escapeHtml } = require('./botNotifier');
+const { scheduleNeonSync } = require('./neonSync');
 
 let reminderTimer = null;
 
@@ -66,6 +67,7 @@ async function sendRoundOpenReminders(leagueId, roundNumber) {
         sent++;
       }
     }
+    if (sent > 0) scheduleNeonSync('round_open_reminders');
     return { sent };
   } catch (err) {
     console.warn('Round open reminder warning:', err.message);
@@ -145,6 +147,7 @@ async function checkUpcomingDeadlines() {
       }
     }
 
+    if (totalSent > 0) scheduleNeonSync('deadline_reminders');
     return { totalSent };
   } catch (err) {
     console.warn('Deadline reminder check warning:', err.message);

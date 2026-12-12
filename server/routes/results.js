@@ -10,6 +10,7 @@ const { broadcast, broadcastMatchEvent } = require('../services/websocket');
 const { notifyOpponentOfResult, notifyResultConfirmed } = require('../services/botNotifier');
 const { checkRoundLocked, checkAndAdvanceRound } = require('../services/roundManager');
 const { requireAuth } = require('../middleware/auth');
+const { archiveMediaToTelegram } = require('../services/telegramMedia');
 
 // Setup multer for screenshot uploads
 const uploadDir = config.uploadDir;
@@ -59,7 +60,7 @@ function settlePredictions(matchId, homeScore, awayScore) {
 }
 
 // 1. Upload screenshot (Manual entry - NO AI/OCR)
-router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), (req, res) => {
+router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), async (req, res) => {
   try {
     const matchId = parseInt(req.params.id, 10);
     if (!req.file) {
@@ -105,10 +106,15 @@ router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), 
       });
     }
 
-    const relativeUrl = `/uploads/${req.file.filename}`;
+    const archived = await archiveMediaToTelegram(req.file.path, {
+      type: 'photo',
+      caption: `📸 <b>O‘yin skrinshoti</b> • Match #${match.id} (${match.round}-tur)`,
+      fallbackUrl: `/uploads/${req.file.filename}`
+    });
     res.json({
       success: true,
-      screenshotUrl: relativeUrl
+      screenshotUrl: archived.url,
+      storedInTelegram: archived.storedInTelegram
     });
   } catch (err) {
     console.error('Skrinshot yuklashda xatolik:', err);

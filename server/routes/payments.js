@@ -8,7 +8,8 @@ const config = require('../config');
 const { requireAuth } = require('../middleware/auth');
 const { broadcast } = require('../services/websocket');
 const { getPaymentConfig } = require('../services/paymentService');
-const { notifyAdminsOfPaymentRequest } = require('../services/botNotifier');
+const { notifyAdminsOfPaymentRequest, escapeHtml } = require('../services/botNotifier');
+const { archiveMediaToTelegram } = require('../services/telegramMedia');
 const { resolveLeague, listActiveDivisions } = require('../services/leagueHelper');
 const { getClubById } = require('../../data/clubs');
 
@@ -322,7 +323,12 @@ router.post('/submit', requireAuth, handleReceiptUpload, async (req, res) => {
     const paymentConfig = getPaymentConfig(league);
     const feeObj = paymentConfig.fees[currency];
     const amount = feeObj.amount;
-    const receiptUrl = `/uploads/${req.file.filename}`;
+    const archived = await archiveMediaToTelegram(uploadedPath, {
+      type: 'photo',
+      caption: `💳 <b>To‘lov cheki</b> • ${escapeHtml(nickname)} (${amount} ${escapeHtml(currency)})`,
+      fallbackUrl: `/uploads/${req.file.filename}`
+    });
+    const receiptUrl = archived.url;
 
     const info = db.prepare(`
       INSERT INTO payment_requests (

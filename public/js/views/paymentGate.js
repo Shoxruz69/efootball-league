@@ -515,7 +515,7 @@ const PaymentGateView = {
   renderPendingScreen(leagueName, seasonName) {
     const p = this.state.payment || {};
     const amountTxt = this.formatAmount(p.amount, p.currency);
-    const safeUrl = (p.receipt_url && String(p.receipt_url).startsWith('/uploads/')) ? p.receipt_url : '';
+    const safeUrl = (p.receipt_url && (String(p.receipt_url).startsWith('/uploads/') || String(p.receipt_url).startsWith('/api/media/'))) ? p.receipt_url : '';
 
     return `
       <div class="pg-brand-head">

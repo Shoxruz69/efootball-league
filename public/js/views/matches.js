@@ -36,7 +36,7 @@ const MatchesView = {
   safeUrl(url) {
     if (!url || typeof url !== 'string') return '';
     const trimmed = url.trim();
-    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/api/media/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
       return trimmed;
     }
     return '';

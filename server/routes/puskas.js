@@ -10,8 +10,9 @@ const { broadcast } = require('../services/websocket');
 const { findUserParticipant } = require('../services/leagueHelper');
 const { resolveClub } = require('../../data/clubs');
 const { sendTelegramNotification, escapeHtml, createAppButton } = require('../services/botNotifier');
+const { archiveMediaToTelegram } = require('../services/telegramMedia');
 
-const MAX_VIDEO_SIZE = 25 * 1024 * 1024; // 25MB
+const MAX_VIDEO_SIZE = 20 * 1024 * 1024; // 20MB (Telegram Bot API cloud archive limit)
 const ALLOWED_VIDEO_MIMES = new Map([
   ['video/mp4', '.mp4'],
   ['video/webm', '.webm'],
@@ -48,7 +49,7 @@ function handleVideoUpload(req, res, next) {
   puskasUpload.single('video')(req, res, (err) => {
     if (!err) return next();
     if (err.code === 'LIMIT_FILE_SIZE') {
-      return res.status(400).json({ success: false, message: 'Video hajmi 25 MB dan oshmasligi kerak.' });
+      return res.status(400).json({ success: false, message: 'Video hajmi 20 MB dan oshmasligi kerak.' });
     }
     return res.status(400).json({ success: false, message: err.message || 'Video yuklashda xatolik.' });
   });
@@ -137,7 +138,13 @@ router.post('/submit', requireAuth, handleVideoUpload, async (req, res) => {
     const playerName = participant?.player_name || telegramUser.first_name || telegramUser.username || 'O‘yinchi';
     const clubId = participant?.club_id || null;
     const clubName = participant?.club_name || '';
-    const videoUrl = `/uploads/${req.file.filename}`;
+
+    const archived = await archiveMediaToTelegram(uploadedPath, {
+      type: 'video',
+      caption: `🎬 <b>Puskas Goli</b>\n👤 ${escapeHtml(playerName)}${clubName ? ` (${escapeHtml(clubName)})` : ''}\n⚽ ${escapeHtml(title)} (${duration}s)`,
+      fallbackUrl: `/uploads/${req.file.filename}`
+    });
+    const videoUrl = archived.url;
 
     const info = db.prepare(`
       INSERT INTO puskas_goals (

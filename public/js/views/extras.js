@@ -543,7 +543,7 @@ const ExtrasView = {
             <p>Eng chiroyli golingiz takroriy efirini (max 20s) birinchi bo'lib yuklang!</p>
           </div>
         ` : goals.map(g => {
-          const safeVid = (g.video_url && g.video_url.startsWith('/uploads/')) ? g.video_url : '';
+          const safeVid = (g.video_url && (g.video_url.startsWith('/uploads/') || g.video_url.startsWith('/api/media/'))) ? g.video_url : '';
           return `
             <div class="puskas-card">
               <div class="puskas-card-head">
@@ -609,7 +609,7 @@ const ExtrasView = {
           <input type="text" id="puskasTitleInput" class="form-control" placeholder="Masalan: 35 metrdan super jarima zarbasi!" minlength="3" maxlength="80" required />
         </div>
         <div class="form-group">
-          <label class="form-label">Video fayl (max 20 soniya, max 25 MB):</label>
+          <label class="form-label">Video fayl (max 20 soniya, max 20 MB):</label>
           <div class="pg-upload-zone" style="padding:14px;" onclick="document.getElementById('puskasVideoInput').click()">
             <input type="file" id="puskasVideoInput" accept="video/mp4,video/webm,video/quicktime" style="display:none;" onchange="ExtrasView.onPuskasVideoSelect(event)" />
             <div id="puskasVideoStatus">
@@ -635,8 +635,8 @@ const ExtrasView = {
   onPuskasVideoSelect(event) {
     const file = event?.target?.files?.[0];
     if (!file) return;
-    if (file.size > 25 * 1024 * 1024) {
-      UI.toast("Video hajmi 25 MB dan kichik bo'lishi kerak.", 'error');
+    if (file.size > 20 * 1024 * 1024) {
+      UI.toast("Video hajmi 20 MB dan kichik bo'lishi kerak.", 'error');
       event.target.value = '';
       return;
     }

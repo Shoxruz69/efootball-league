@@ -1476,7 +1476,7 @@ const AdminView = {
           </div>
           <div class="admin-list-stack">
             ${pendingPuskas.map(g => {
-              const safeVid = (g.video_url && g.video_url.startsWith('/uploads/')) ? g.video_url : '';
+              const safeVid = (g.video_url && (g.video_url.startsWith('/uploads/') || g.video_url.startsWith('/api/media/'))) ? g.video_url : '';
               return `
                 <div class="admin-dispute-item">
                   <div class="admin-round-top">
@@ -1585,7 +1585,7 @@ const AdminView = {
   },
 
   renderPaymentCardHtml(p, isPending) {
-    const safeUrl = (p.receipt_url && String(p.receipt_url).startsWith('/uploads/')) ? p.receipt_url : '';
+    const safeUrl = (p.receipt_url && (String(p.receipt_url).startsWith('/uploads/') || String(p.receipt_url).startsWith('/api/media/'))) ? p.receipt_url : '';
     const amountTxt = this.formatMoney(p.amount, p.currency);
     const handle = p.username ? `@${this.escape(p.username)}` : `ID: ${this.escape(p.telegram_id)}`;
     const dateTxt = this.formatShortDate(p.created_at);
