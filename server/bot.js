@@ -266,12 +266,24 @@ function initBot() {
     });
   });
 
+  // /qoidalar command
+  bot.command('qoidalar', async (ctx) => {
+    const rules = db.getRulesText();
+    await ctx.reply(`<b>Rasmiy reglament:</b>\n\n${escapeHtml(rules)}`, {
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          [createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]
+        ]
+      }
+    });
+  });
+
   // Callback query: view_rules
   bot.action('view_rules', async (ctx) => {
     await ctx.answerCbQuery();
-    const league = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
-    const rules = league?.rules || 'Qoidalar belgilanmagan.';
-    await ctx.reply(`📜 <b>Liga qoidalari:</b>\n\n${rules}`, {
+    const rules = db.getRulesText();
+    await ctx.reply(`<b>Rasmiy reglament:</b>\n\n${escapeHtml(rules)}`, {
       parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [

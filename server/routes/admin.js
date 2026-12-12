@@ -239,12 +239,15 @@ router.get('/overview', (req, res) => {
     };
 
     const paymentCfg = getPaymentConfig(league);
+    const rulesText = db.getRulesText();
 
     res.json({
       success: true,
+      rules_text: rulesText,
       divisions,
       league: {
         ...league,
+        rules: rulesText,
         code: (league.code || 'A').toUpperCase(),
         paid_entry_enabled: league.paid_entry_enabled === 1,
         match_duration: league.match_duration || 10,
@@ -1321,6 +1324,47 @@ router.delete('/waitlist/:id', (req, res) => {
   }
 });
 
+// 6j-0. Dedicated Admin Settings endpoint (POST & PUT /api/admin/settings)
+// Persists rules_text cleanly into system_settings + syncs active leagues.rules
+function handleSaveGlobalSettings(req, res) {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ruxsat berilmagan. Faqat adminlar sozlamalarni o‘zgartira oladi.'
+      });
+    }
+
+    const rawRules = req.body?.rules_text !== undefined ? req.body.rules_text : req.body?.rules;
+    if (rawRules === undefined || rawRules === null) {
+      return res.status(400).json({ success: false, message: 'Qoidalar matni (rules_text) kiritilmadi.' });
+    }
+
+    const trimmed = String(rawRules).trim();
+    if (!trimmed) {
+      return res.status(400).json({ success: false, message: 'Qoidalar matni bo‘sh bo‘lishi mumkin emas.' });
+    }
+    if (trimmed.length > 15000) {
+      return res.status(400).json({ success: false, message: 'Qoidalar matni 15 000 belgidan oshmasligi kerak.' });
+    }
+
+    const savedText = db.setRulesText(trimmed);
+    broadcast({ type: 'league_updated', rulesUpdated: true });
+
+    res.json({
+      success: true,
+      rules_text: savedText,
+      message: 'Qoidalar saqlandi'
+    });
+  } catch (err) {
+    console.error('Global sozlamalarni saqlashda xatolik:', err);
+    res.status(500).json({ success: false, message: 'Qoidalarni saqlashda xatolik: ' + err.message });
+  }
+}
+
+router.post('/settings', handleSaveGlobalSettings);
+router.put('/settings', handleSaveGlobalSettings);
+
 // 6j. Update league settings (name, season, limit, registration_open, paid_entry_enabled, match_duration, rules, payment cards)
 router.put('/league/settings', (req, res) => {
   try {
@@ -1406,7 +1450,8 @@ router.put('/league/settings', (req, res) => {
       ? (paid_entry_enabled ? 1 : 0)
       : (league.paid_entry_enabled === 1 ? 1 : 0);
 
-    const nextRules = rules !== undefined ? String(rules) : league.rules;
+    const incomingRules = req.body?.rules_text !== undefined ? req.body.rules_text : rules;
+    const nextRules = incomingRules !== undefined ? (String(incomingRules).trim() || db.getRulesText()) : db.getRulesText();
     const allowedStatuses = ['registration', 'active', 'completed'];
     const nextStatus = (status && allowedStatuses.includes(status)) ? status : league.status;
 
@@ -1433,6 +1478,10 @@ router.put('/league/settings', (req, res) => {
       nextFeeUzs, nextFeeKgs, nextUzsCard, nextUzsOwner, nextKgsCard, nextKgsOwner,
       league.id
     );
+
+    if (incomingRules !== undefined) {
+      db.setRulesText(nextRules);
+    }
 
     // Sync paid_entry_enabled & card details across all active divisions so global payment gate is consistent
     if (paid_entry_enabled !== undefined || uzs_card_number !== undefined || kgs_card_number !== undefined) {

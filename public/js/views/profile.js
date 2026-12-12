@@ -65,6 +65,10 @@ const ProfileView = {
           <button class="pill on" onclick="App.showRegisterModal()" type="button">
             Ro'yxatdan o'tish
           </button>
+          <button class="pill" style="margin-top: 8px;" onclick="UI.openRulesModal()" type="button">
+            ${UI.icon('file-text', 14)}
+            <span>Qoidalar bilan tanishish</span>
+          </button>
         </div>
       `;
       return;
@@ -150,6 +154,14 @@ const ProfileView = {
             <span>Puskas</span>
           </button>
         </div>
+        <button type="button" class="rules-cta-card" id="btnReadRulesProfile" onclick="UI.openRulesModal()">
+          <span class="rules-cta-icon">${UI.icon('file-text', 16)}</span>
+          <span class="rules-cta-text">
+            <strong>Qoidalar bilan tanishish</strong>
+            <small>Rasmiy reglament, o'yin sozlamalari va deadline shartlari</small>
+          </span>
+          <span class="rules-cta-arrow">${UI.icon('arrow-right', 15)}</span>
+        </button>
       `;
 
       if (!p) {

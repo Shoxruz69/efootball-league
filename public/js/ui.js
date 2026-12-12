@@ -426,6 +426,94 @@ const UI = {
         <span class="club-logo-fallback" style="display:none;width:${size}px;height:${size}px;background:${safeColor};font-size:${fontSize}px;">${this.escape(initials)}</span>
       </span>
     `;
+  },
+
+  /**
+   * Reusable Dark-Mode Official Rules / Reglament Modal ("Qoidalar bilan tanishish")
+   * Always fetches live rules_text from DB via GET /api/league/rules (zero emojis, Lucide SVG icons).
+   */
+  async openRulesModal() {
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+
+    this.modal('officialRulesModal', `
+      <div class="rules-modal-head">
+        <div class="rules-modal-title-wrap">
+          <span class="rules-modal-icon">${this.icon('file-text', 18)}</span>
+          <div>
+            <span class="admin-eyebrow">EFOOTBALL SUPERLIGA</span>
+            <h3>Rasmiy Reglament</h3>
+          </div>
+        </div>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('officialRulesModal')" aria-label="Yopish">
+          ${this.icon('x', 15)}
+        </button>
+      </div>
+      <div style="padding: 28px 12px; text-align: center;">
+        <div class="spinner"></div>
+        <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">Qoidalar yuklanmoqda...</div>
+      </div>
+    `, { maxWidth: '460px' });
+
+    try {
+      const res = await API.getRules();
+      const rulesText = (res && res.rules_text) ? String(res.rules_text).trim() : '';
+      const dur = Number(res?.match_duration) || 10;
+      const badges = (Array.isArray(res?.badges) && res.badges.length > 0) ? res.badges : [
+        { icon: 'clock', label: `${dur} min` },
+        { icon: 'shield', label: "Extra/Pen: Yo'q" },
+        { icon: 'flame', label: 'Kayfiyat: Yuqori' },
+        { icon: 'users', label: 'Zamen: 6 ta' }
+      ];
+
+      this.modal('officialRulesModal', `
+        <div class="rules-modal-head">
+          <div class="rules-modal-title-wrap">
+            <span class="rules-modal-icon">${this.icon('file-text', 18)}</span>
+            <div>
+              <span class="admin-eyebrow">EFOOTBALL SUPERLIGA</span>
+              <h3>Rasmiy Reglament</h3>
+            </div>
+          </div>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('officialRulesModal')" aria-label="Yopish">
+            ${this.icon('x', 15)}
+          </button>
+        </div>
+
+        <div class="rules-badges-grid" id="rulesSettingsBadges">
+          ${badges.map(b => `
+            <span class="rules-setting-badge">
+              ${this.icon(b.icon || 'check', 13)}
+              <span>${this.escape(b.label)}</span>
+            </span>
+          `).join('')}
+        </div>
+
+        <div class="rules-official-box" id="officialRulesTextBox">${this.escape(rulesText || 'Qoidalar matni topilmadi.')}</div>
+
+        <button type="button" class="pill on" style="width:100%;margin-top:12px;min-height:42px;" onclick="UI.closeModal('officialRulesModal')">
+          Tushunarli
+        </button>
+      `, { maxWidth: '460px' });
+    } catch (err) {
+      this.modal('officialRulesModal', `
+        <div class="rules-modal-head">
+          <div class="rules-modal-title-wrap">
+            <span class="rules-modal-icon">${this.icon('file-text', 18)}</span>
+            <div>
+              <span class="admin-eyebrow">EFOOTBALL SUPERLIGA</span>
+              <h3>Rasmiy Reglament</h3>
+            </div>
+          </div>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('officialRulesModal')" aria-label="Yopish">
+            ${this.icon('x', 15)}
+          </button>
+        </div>
+        <div style="padding: 18px 8px; text-align: center;">
+          <p style="color: var(--loss); font-size: 13px; margin-bottom: 12px;">${this.escape(err.message || 'Qoidalarni yuklab bo‘lmadi')}</p>
+          <button type="button" class="pill on" onclick="UI.openRulesModal()">Qayta urinish</button>
+        </div>
+      `, { maxWidth: '460px' });
+    }
   }
 };
 

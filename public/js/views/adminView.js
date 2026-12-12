@@ -38,7 +38,8 @@ const AdminView = {
     posterLeague: 'A',
     posterType: 'standings', // 'standings' | 'round'
     posterRound: null,
-    posterRoundsCache: {}
+    posterRoundsCache: {},
+    rulesText: ''
   },
 
   async render(container) {
@@ -160,6 +161,7 @@ const AdminView = {
       this.state.pendingPuskasCount = overview.pendingPuskasCount ?? this.state.puskasPending.filter(g => g.status === 'pending').length;
       this.state.cups = overview.cups || { ucl: null, challenge: null };
       this.state.clubs = overview.clubs || [];
+      this.state.rulesText = overview.rules_text || overview.league?.rules || '';
 
       if (window.App && this.state.league) {
         if (this.state.league.code === 'A') {
@@ -2038,8 +2040,36 @@ const AdminView = {
     const code = this.state.activeLeagueCode || 'A';
     const regOpen = l.registration_open !== false && l.registration_open !== 0;
     const paidEnabled = Boolean(l.paid_entry_enabled);
+    const rulesVal = this.state.rulesText || l.rules || '';
 
     panel.innerHTML = `
+      <!-- Dedicated Official Rules / Reglament Editor Card -->
+      <div class="admin-card" id="adminRulesEditorCard">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">RASMIY REGLAMENT (BARCHA LIGALAR)</span>
+            <h3 style="display:flex;align-items:center;gap:7px;">
+              ${UI.icon('file-text', 16)}
+              <span>Qoidalar matni</span>
+            </h3>
+          </div>
+          <button type="button" class="admin-mini-btn btn-accent" onclick="UI.openRulesModal()" style="display:inline-flex;align-items:center;gap:5px;">
+            ${UI.icon('eye', 13)}
+            <span>Ko'rish</span>
+          </button>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 12px;">
+          <label class="form-label" for="setGlobalRulesText">Turnir reglament va qoidalari</label>
+          <textarea id="setGlobalRulesText" class="form-control admin-textarea" rows="12" style="line-height: 1.55;">${this.escape(rulesVal)}</textarea>
+        </div>
+
+        <button type="button" id="btnSaveRulesOnly" class="pill on" style="width: 100%; min-height: 42px;" onclick="AdminView.saveRulesOnly()">
+          ${UI.icon('check', 15)}
+          <span>Saqlash</span>
+        </button>
+      </div>
+
       <div class="admin-card">
         <div class="admin-card-head">
           <div>
@@ -2091,11 +2121,6 @@ const AdminView = {
                 <span class="admin-switch-slider"></span>
               </span>
             </label>
-          </div>
-
-          <div class="form-group">
-            <label class="form-label" for="setLeagueRules">Turnir reglament va qoidalari</label>
-            <textarea id="setLeagueRules" class="form-control admin-textarea" rows="5">${this.escape(l.rules || '')}</textarea>
           </div>
 
           <!-- Payment Fees & Card Settings -->
@@ -2164,9 +2189,44 @@ const AdminView = {
     `;
   },
 
+  async saveRulesOnly() {
+    const textarea = document.getElementById('setGlobalRulesText');
+    const btn = document.getElementById('btnSaveRulesOnly');
+    const rulesText = (textarea?.value || '').trim();
+
+    if (!rulesText) {
+      UI.toast("Qoidalar matni bo'sh bo'lishi mumkin emas.", 'warning');
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `${UI.icon('refresh-cw', 15)}<span>Saqlanmoqda...</span>`;
+    }
+    try {
+      const res = await API.adminSaveSettings({ rules_text: rulesText });
+      const saved = res.rules_text || rulesText;
+      this.state.rulesText = saved;
+      if (this.state.league) this.state.league.rules = saved;
+      try { window.TelegramService?.haptic('success'); } catch (err) { }
+      UI.toast(res.message || 'Qoidalar saqlandi', 'success');
+      await this.loadAdminData(true);
+    } catch (err) {
+      try { window.TelegramService?.haptic('error'); } catch (e) { }
+      UI.toast(err.message || 'Qoidalarni saqlashda xatolik', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `${UI.icon('check', 15)}<span>Saqlash</span>`;
+      }
+    }
+  },
+
   async saveLeagueSettings(e) {
     e.preventDefault();
     const btn = document.getElementById('btnSaveSettings');
+    const rulesEl = document.getElementById('setGlobalRulesText');
+    const rulesText = rulesEl ? rulesEl.value : (this.state.rulesText || this.state.league?.rules || '');
     const payload = {
       id: this.state.league?.id,
       league_code: this.state.activeLeagueCode,
@@ -2176,7 +2236,8 @@ const AdminView = {
       match_duration: parseInt(document.getElementById('setMatchDuration')?.value || '10', 10),
       registration_open: Boolean(document.getElementById('setRegOpen')?.checked),
       paid_entry_enabled: Boolean(document.getElementById('setPaidEntryEnabled')?.checked),
-      rules: document.getElementById('setLeagueRules')?.value || '',
+      rules: rulesText,
+      rules_text: rulesText,
       entry_fee_uzs: parseInt(document.getElementById('setEntryFeeUzs')?.value || '20000', 10),
       entry_fee_kgs: parseInt(document.getElementById('setEntryFeeKgs')?.value || '150', 10),
       uzs_card_number: document.getElementById('setUzsCardNumber')?.value?.trim() || '',
@@ -2188,11 +2249,15 @@ const AdminView = {
     if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
     try {
       const res = await API.adminSaveLeagueSettings(payload);
+      if (res.league?.rules) {
+        this.state.rulesText = res.league.rules;
+      }
       try { window.TelegramService?.haptic('success'); } catch (err) { }
-      UI.toast(res.message || 'Sozlamalar saqlandi!', 'success');
+      UI.toast(res.message || 'Qoidalar va sozlamalar saqlandi', 'success');
       await this.loadAdminData(true);
     } catch (err) {
       UI.toast(err.message || 'Sozlamalarni saqlashda xatolik', 'error');
+    } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Sozlamalarni saqlash'; }
     }
   },

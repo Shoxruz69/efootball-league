@@ -262,10 +262,14 @@ const StandingsView = {
         <span class="zone-legend-hint">Klub ustiga bosing</span>
       </div>
 
-      <div class="center-btn-row">
+      <div class="center-btn-row" style="gap: 8px; flex-wrap: wrap;">
         <button class="pill" id="switchInfoBtn" onclick="StandingsView.toggleInfo()" type="button">
           ${UI.icon('bar-chart-2', 14)}
           <span>${this.showSetB ? 'Asosiy jadval' : 'Gollar statistikasi'}</span>
+        </button>
+        <button class="pill" id="openRulesFromStandingsBtn" onclick="UI.openRulesModal()" type="button">
+          ${UI.icon('file-text', 14)}
+          <span>Qoidalar bilan tanishish</span>
         </button>
       </div>
     `;

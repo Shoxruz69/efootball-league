@@ -18,11 +18,15 @@ router.get('/current', (req, res) => {
     const totalMatches = db.prepare("SELECT COUNT(*) as count FROM matches WHERE league_id = ?").get(league.id).count;
     const finishedMatches = db.prepare("SELECT COUNT(*) as count FROM matches WHERE league_id = ? AND status = 'finished'").get(league.id).count;
 
+    const rulesText = db.getRulesText();
+
     res.json({
       success: true,
+      rules_text: rulesText,
       divisions: listActiveDivisions(),
       league: {
         ...league,
+        rules: rulesText,
         code: (league.code || 'A').toUpperCase(),
         registration_open: league.registration_open !== 0,
         paid_entry_enabled: league.paid_entry_enabled === 1,
@@ -43,6 +47,30 @@ router.get('/current', (req, res) => {
   } catch (err) {
     console.error('Liga ma\'lumotlarini olishda xatolik:', err);
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Public endpoint: Always returns the latest saved official rules_text from DB (never empty)
+router.get('/rules', (req, res) => {
+  try {
+    const leagueA = resolveLeague(req.query.league || req.query.code || 'A');
+    const duration = leagueA?.match_duration || 10;
+    const rulesText = db.getRulesText();
+
+    res.json({
+      success: true,
+      rules_text: rulesText,
+      match_duration: duration,
+      badges: [
+        { icon: 'clock', label: `${duration} min` },
+        { icon: 'shield', label: "Extra/Pen: Yo'q" },
+        { icon: 'flame', label: 'Kayfiyat: Yuqori' },
+        { icon: 'users', label: 'Zamen: 6 ta' }
+      ]
+    });
+  } catch (err) {
+    console.error('Qoidalarni olishda xatolik:', err);
+    res.status(500).json({ success: false, message: 'Qoidalarni yuklashda xatolik' });
   }
 });
 

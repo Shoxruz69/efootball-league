@@ -15,13 +15,36 @@ const db = new Database(dbPath);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
 
-const DEFAULT_LEAGUE_RULES = `1. O‘yinlar eFootball do‘stlik o‘yini (Friend Match) rejimida o‘tkaziladi.
-2. O‘yin vaqti: 10 daqiqa, qo‘shimcha vaqt (Extra Time) va penaltilar yo‘q (durang bo‘lishi mumkin).
-3. Kayfiyat/Forma: Yuqori (Excellent), zamenlar soni: 6 ta.
-4. Har bir tur uchun dedlayn: 24 soat. Dedlaynga 1 soat qolganda "go" tashlash taqiqlangan.
-5. 3 ta texnik mag‘lubiyat (0:3) olgan o‘yinchi turnirdan chetlatiladi.
-6. O‘yin yakunlangach, hisob ko‘ringan skrinshot majburiy yuklanadi va raqib tomonidan tasdiqlanadi.
-7. Halol va sportcha hurmat bilan o‘ynang!`;
+const DEFAULT_LEAGUE_RULES = `EFOOTBALL SUPERLIGA — RASMIY REGLAMENT
+
+1. LIGA FORMATI VA TIZIMI
+• A Liga: 14 ta jamoa, uy-safar tizimida (2 davra, 26 tur).
+• B, C, D Ligalar: har birida 10 tadan jamoa, 1 davra (9 tur).
+• Har bir tur uchun 24 soat (1 kun) vaqt beriladi.
+• Mavsum yakunida har bir ligada 1–4-o'rinlar Chempionlar Ligasiga, 5–8-o'rinlar esa Chellenj Ligaga yo'l oladi.
+
+2. O'YIN SOZLAMALARI
+• O'yin vaqti: 10 minut
+• Extra time / Penalti: Yo'q
+• Kayfiyat (Condition): Yuqori
+• Zamen (Almashtirish): 6 ta
+
+3. UCHRASHUVLARNI O'TKAZISH VA NATIJA KIRITISH
+• Har ikki ishtirokchi o'zaro kelishib, 24 soat ichida uchrashuvni o'tkazishi shart.
+• O'yin yakunlangach natija skrinshoti bilan botga kiritiladi va raqib tasdiqlagach jadvalga yoziladi.
+
+4. MUHIM DEADLINE QOIDALARI
+• Deadline tugashiga 1 soat qolganda birinchi bo'lib "Go" deb, raqib kirmasa texnik g'alaba (win) berilmaydi — ikkala tomon deadline tugashidan kamida 1 soat oldin kelishib olgan bo'lishi shart.
+• Kun davomida o'yinga chaqirib, raqib kirmasa yoki kechga surib baribir o'ynamasa, chaqirgan tomonga 3:0 texnik g'alaba yoziladi.
+• Agar kun davomida chaqirilgan o'yinni raqib kechga surib, deadline tugashiga oz qolganda "Go" desa va ikkinchi tomon kira olmasa — "ikkala tomon kelisha olmagan" hisoblanadi va o'yin bekor qilinadi.
+
+5. TEXNIK MAG'LUBIYAT VA CHETLATISH
+• Belgilangan muddatda o'yinga kirmagan ishtirokchiga 0:3 texnik mag'lubiyat yoziladi.
+• 3 ta texnik mag'lubiyat olgan ishtirokchi ligadan chetlatiladi.
+
+6. OCHKO TIZIMI VA YAKUNIY QOIDALAR
+• G'alaba — 3 ochko | Durang — 1 ochko | Mag'lubiyat — 0 ochko.
+• Barcha ishtirokchilar reglamentga amal qilishi shart. Bahsli vaziyatlarda yakuniy qarorni admin qabul qiladi.`;
 
 const DEFAULT_DIVISIONS = [
   { code: 'A', name: 'A Liga', limit: 14, status: 'active' },
@@ -381,6 +404,49 @@ function ensureFourLeagues() {
       );
     }
   }
+  // Seed global rules_text in system_settings if missing/blank, and backfill blank leagues.rules
+  const existingRulesRow = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text'").get();
+  if (!existingRulesRow || !String(existingRulesRow.value || '').trim()) {
+    db.prepare(`
+      INSERT INTO system_settings (key, value) VALUES ('rules_text', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(DEFAULT_LEAGUE_RULES);
+  }
+  const activeRulesVal = getRulesText();
+  db.prepare("UPDATE leagues SET rules = ? WHERE status != 'completed' AND (rules IS NULL OR TRIM(rules) = '')").run(activeRulesVal);
+}
+
+function getRulesText() {
+  try {
+    const row = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text'").get();
+    if (row && String(row.value || '').trim()) {
+      return String(row.value);
+    }
+    const leagueA = db.prepare(
+      "SELECT rules FROM leagues WHERE UPPER(COALESCE(code, 'A')) = 'A' AND rules IS NOT NULL AND TRIM(rules) != '' ORDER BY id DESC LIMIT 1"
+    ).get();
+    if (leagueA && String(leagueA.rules || '').trim()) {
+      return String(leagueA.rules);
+    }
+  } catch (e) {}
+  return DEFAULT_LEAGUE_RULES;
+}
+
+function setRulesText(rawText) {
+  const cleanText = String(rawText ?? '').trim() || DEFAULT_LEAGUE_RULES;
+  const saveTx = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO system_settings (key, value) VALUES ('rules_text', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(cleanText);
+    db.prepare(`
+      UPDATE leagues
+      SET rules = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE status != 'completed'
+    `).run(cleanText);
+  });
+  saveTx();
+  return cleanText;
 }
 
 initSchema();
@@ -388,5 +454,7 @@ initSchema();
 db.DEFAULT_LEAGUE_RULES = DEFAULT_LEAGUE_RULES;
 db.DEFAULT_DIVISIONS = DEFAULT_DIVISIONS;
 db.ensureFourLeagues = ensureFourLeagues;
+db.getRulesText = getRulesText;
+db.setRulesText = setRulesText;
 
 module.exports = db;

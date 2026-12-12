@@ -146,6 +146,9 @@ const API = {
     const query = new URLSearchParams(params).toString();
     return this.request(`/api/leagues/${encodeURIComponent(code)}/matches${query ? '?' + query : ''}`);
   },
+  getRules() {
+    return this.request('/api/league/rules');
+  },
 
   // Participants & Player Profile
   getParticipants(leagueCode = null) {
@@ -457,6 +460,12 @@ const API = {
   adminDeleteWaitlist(id) {
     return this.request(`/api/admin/waitlist/${id}`, {
       method: 'DELETE'
+    });
+  },
+  adminSaveSettings(data) {
+    return this.request('/api/admin/settings', {
+      method: 'POST',
+      body: JSON.stringify(data)
     });
   },
   adminSaveLeagueSettings(data) {

@@ -96,6 +96,16 @@ const PlayoffBracketView = {
         <span>Katta Pley-off Setkasini ochish</span>
         ${UI.icon('arrow-right', 16)}
       </button>
+
+      <button
+        type="button"
+        class="pill"
+        style="width:100%;margin-top:8px;"
+        onclick="UI.closeModal('cupReglamentModal'); UI.openRulesModal()"
+      >
+        ${UI.icon('file-text', 14)}
+        <span>Qoidalar bilan tanishish (To'liq)</span>
+      </button>
     `, { maxWidth: '460px' });
   },
 
