@@ -314,9 +314,11 @@ function initSchema() {
     for (const row of missingClubIds) {
       const matched = resolveClub(null, row.club_name);
       if (matched) {
-        const conflict = db.prepare(
-          "SELECT id FROM participants WHERE league_id = ? AND status = 'active' AND club_id = ? AND id != ?"
-        ).get(row.league_id, matched.id, row.id);
+        const conflict = db.prepare(`
+          SELECT p.id FROM participants p
+          JOIN leagues l ON p.league_id = l.id
+          WHERE p.status = 'active' AND l.status != 'completed' AND p.club_id = ? AND p.id != ?
+        `).get(matched.id, row.id);
         if (!conflict) {
           updClub.run(matched.id, matched.color, row.id);
         }
@@ -326,15 +328,16 @@ function initSchema() {
     console.warn('Club backfill warning:', err.message);
   }
 
-  // Enforce unique active club per league at DB level
+  // Enforce GLOBAL unique active club across all leagues (withdrawn & removed do NOT lock clubs)
   try {
     db.exec(`
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_league_club
-      ON participants(league_id, club_id)
+      DROP INDEX IF EXISTS idx_unique_league_club;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_global_active_club
+      ON participants(club_id)
       WHERE status = 'active' AND club_id IS NOT NULL AND club_id != '';
     `);
   } catch (err) {
-    console.warn('Unique club index warning:', err.message);
+    console.warn('Global unique club index warning:', err.message);
   }
 
   // Ensure all 4 divisions (A, B, C, D) exist as active/registration leagues

@@ -148,10 +148,11 @@ async function approvePaymentRequest(requestId) {
 
       if (clubIdVal) {
         const clubConflict = db.prepare(`
-          SELECT id FROM participants
-          WHERE league_id = ? AND status = 'active' AND club_id = ? AND telegram_id != ?
+          SELECT p.id FROM participants p
+          JOIN leagues l ON p.league_id = l.id
+          WHERE p.status = 'active' AND l.status != 'completed' AND p.club_id = ? AND p.telegram_id != ?
           LIMIT 1
-        `).get(league.id, clubIdVal, telegramId);
+        `).get(clubIdVal, telegramId);
         if (clubConflict) {
           clubIdVal = null;
           clubNameVal = '';

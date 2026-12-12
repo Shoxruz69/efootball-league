@@ -330,6 +330,12 @@ const PG_SCHEMA_SQL = `
   );
 `;
 
+const PG_GLOBAL_CLUB_INDEX_SQL = `
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_global_active_club
+  ON participants(club_id)
+  WHERE status = 'active' AND club_id IS NOT NULL AND club_id != '';
+`;
+
 let pool = null;
 let sqliteRef = null;
 let initialized = false;
@@ -390,12 +396,22 @@ async function ensurePostgresSchema() {
     const ddlPool = new Pool(buildPoolConfig(directStr));
     try {
       await ddlPool.query(PG_SCHEMA_SQL);
+      try {
+        await ddlPool.query(PG_GLOBAL_CLUB_INDEX_SQL);
+      } catch (idxErr) {
+        console.warn('[NeonSync] Global unique club index deferred:', idxErr.message);
+      }
     } finally {
       await ddlPool.end().catch(() => {});
     }
   } else {
     const p = getPool();
     await p.query(PG_SCHEMA_SQL);
+    try {
+      await p.query(PG_GLOBAL_CLUB_INDEX_SQL);
+    } catch (idxErr) {
+      console.warn('[NeonSync] Global unique club index deferred:', idxErr.message);
+    }
   }
 }
 

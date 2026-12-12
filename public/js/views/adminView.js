@@ -923,7 +923,9 @@ const AdminView = {
       const handle = p.username ? `@${this.escape(p.username)}` : (p.telegram_id ? `ID: ${this.escape(p.telegram_id)}` : '');
       const isVip = p.vip_type && p.vip_type !== 'none';
       const isWithdrawn = p.status === 'withdrawn';
-      const logoHtml = UI.clubLogoHtml(p.club_logo, p.club_name || p.player_name, p.club_badge_color, 28);
+      const logoHtml = isWithdrawn
+        ? UI.withdrawnBadgeHtml(28)
+        : UI.clubLogoHtml(p.club_logo, p.club_name || p.player_name, p.club_badge_color, 28);
 
       return `
         <div class="admin-player-card ${isWithdrawn ? 'is-withdrawn-row' : ''}">
@@ -986,7 +988,8 @@ const AdminView = {
     for (const c of clubs) {
       const takenByOther = c.is_taken && c.taken_by_participant_id !== currentParticipantId;
       const sel = c.id === selectedClubId ? 'selected' : '';
-      opts.push(`<option value="${this.escape(c.id)}" ${sel} ${takenByOther ? 'disabled' : ''}>${this.escape(c.name)} (${this.escape(c.league)})${takenByOther ? ' — BAND: ' + this.escape(c.taken_by_name) : ''}</option>`);
+      const leagueTag = c.taken_in_league ? ` (${c.taken_in_league} Liga)` : '';
+      opts.push(`<option value="${this.escape(c.id)}" ${sel} ${takenByOther ? 'disabled' : ''}>${this.escape(c.name)} (${this.escape(c.league)})${takenByOther ? ' — BAND' + this.escape(leagueTag) + ': ' + this.escape(c.taken_by_name) : ''}</option>`);
     }
     return opts.join('');
   },

@@ -20,7 +20,11 @@ const RegisterModal = {
     clubs: [],
     loadingClubs: false,
     submitting: false,
-    leaguesList: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1', 'Saudi Pro League', 'Super Lig', 'Brasileirao']
+    leaguesList: [
+      'Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1',
+      'Primeira Liga', 'Eredivisie', 'Super Lig', 'Saudi Pro League',
+      'Brasileirao', 'Primera Division', 'MLS', 'Scottish Premiership'
+    ]
   },
 
   async show(initialLeagueCode = null) {
@@ -64,6 +68,11 @@ const RegisterModal = {
     try {
       const res = await API.getLeagueClubs(this.state.leagueCode);
       this.state.clubs = res.clubs || [];
+      if (Array.isArray(res.leaguesList) && res.leaguesList.length > 0) {
+        this.state.leaguesList = res.leaguesList;
+      }
+      const allChip = document.querySelector('#regClubFilterChips [data-filter="ALL"]');
+      if (allChip) allChip.textContent = `Hammasi (${this.state.clubs.length})`;
     } catch (err) {
       UI.toast(err.message || "Klublarni yuklab bo'lmadi", 'error');
     } finally {
@@ -269,7 +278,7 @@ const RegisterModal = {
 
         <div class="club-filter-chips" id="regClubFilterChips">
           <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="RegisterModal.setFilter('ALL')">
-            Hammasi (${(this.state.clubs || []).length || 35})
+            Hammasi (${(this.state.clubs || []).length || 52})
           </button>
           ${this.state.leaguesList.map(lg => `
             <button type="button" class="club-filter-chip ${this.state.clubFilter === lg ? 'active' : ''}" data-filter="${this.escape(lg)}" onclick="RegisterModal.setFilter('${this.escape(lg)}')">
@@ -337,6 +346,7 @@ const RegisterModal = {
     grid.innerHTML = list.map(c => {
       const isSelected = this.state.selectedClubId === c.id && !c.is_taken;
       const cls = c.is_taken ? 'is-taken' : (isSelected ? 'is-selected' : '');
+      const bandLabel = c.taken_in_league ? `BAND (${c.taken_in_league} Liga)` : 'BAND';
       return `
         <button
           type="button"
@@ -345,7 +355,7 @@ const RegisterModal = {
           data-club-id="${this.escape(c.id)}"
           onclick="RegisterModal.onClickClub('${this.escape(c.id)}')"
         >
-          ${c.is_taken ? '<span class="reg-club-band-badge">BAND</span>' : ''}
+          ${c.is_taken ? `<span class="reg-club-band-badge">${this.escape(bandLabel)}</span>` : ''}
           ${isSelected ? `<span class="reg-club-check-badge">${UI.icon('check', 11)}</span>` : ''}
           <div class="reg-club-logo-box">
             ${UI.clubLogoHtml(c.logo, c.name, c.color, 40)}
@@ -369,7 +379,8 @@ const RegisterModal = {
         void cardEl.offsetWidth;
         cardEl.classList.add('club-shake');
       }
-      UI.toast(`Bu klub band! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan.`, 'error', 3600);
+      const leagueTag = club.taken_in_league ? ` (${club.taken_in_league} Liga)` : '';
+      UI.toast(`Bu klub band${leagueTag}! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan.`, 'error', 3600);
       return;
     }
 

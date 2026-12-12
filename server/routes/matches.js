@@ -7,6 +7,8 @@ const { notifyMatchReminder } = require('../services/botNotifier');
 const { parseRoundLocks, isRoundLockedForLeague } = require('../services/roundManager');
 const { resolveLeague, getUserVipStatus } = require('../services/leagueHelper');
 const { formatMatchRow } = require('./leagues');
+const { requireAuth } = require('../middleware/auth');
+const { handleSubmitMatchResult } = require('./results');
 
 // Get matches for selected league (?league=A|B|C|D) with strict non-admin visibility filter
 router.get('/', (req, res) => {
@@ -28,6 +30,7 @@ router.get('/', (req, res) => {
         h.club_badge_color as home_badge_color,
         h.avatar_url as home_avatar_url,
         h.username as home_username,
+        h.status as home_status,
         h.telegram_id as home_telegram_id,
         a.player_name as away_player_name,
         a.club_id as away_club_id,
@@ -35,6 +38,7 @@ router.get('/', (req, res) => {
         a.club_badge_color as away_badge_color,
         a.avatar_url as away_avatar_url,
         a.username as away_username,
+        a.status as away_status,
         a.telegram_id as away_telegram_id
       FROM matches m
       LEFT JOIN participants h ON m.home_participant_id = h.id
@@ -244,6 +248,7 @@ router.get('/:id', (req, res) => {
         h.club_badge_color as home_badge_color,
         h.avatar_url as home_avatar_url,
         h.username as home_username,
+        h.status as home_status,
         h.telegram_id as home_telegram_id,
         a.player_name as away_player_name,
         a.club_id as away_club_id,
@@ -251,6 +256,7 @@ router.get('/:id', (req, res) => {
         a.club_badge_color as away_badge_color,
         a.avatar_url as away_avatar_url,
         a.username as away_username,
+        a.status as away_status,
         a.telegram_id as away_telegram_id
       FROM matches m
       JOIN participants h ON m.home_participant_id = h.id
@@ -434,5 +440,9 @@ router.get('/table/standings', (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
+// Strict match result submission alias: POST /api/matches/:id/submit
+// Enforces initData participant ownership (home_participant_id / away_participant_id) + active round lock (403 Forbidden)
+router.post('/:id/submit', requireAuth, handleSubmitMatchResult);
 
 module.exports = router;

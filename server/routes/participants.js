@@ -11,6 +11,7 @@ const {
   resolveLeague,
   listActiveDivisions,
   enrichClubFields,
+  findGlobalClubHolder,
   findUserParticipant,
   getUserVipStatus
 } = require('../services/leagueHelper');
@@ -314,12 +315,12 @@ router.post('/register', requireAuth, (req, res) => {
       : (cleanFirstName || `ID_${telegramId}`);
     const telegramLink = buildTelegramLink(cleanUsername, telegramId);
 
-    // Resolve & validate club selection (mandatory from 32 Top-5 clubs)
+    // Resolve & validate club selection (mandatory from 52 clubs catalog)
     let chosenClub = null;
     if (club_id) {
       chosenClub = getClubById(club_id);
       if (!chosenClub) {
-        return res.status(400).json({ success: false, message: 'Noto‘g‘ri klub tanlandi. Iltimos, 32 ta klubdan birini tanlang.' });
+        return res.status(400).json({ success: false, message: 'Noto‘g‘ri klub tanlandi. Iltimos, ro‘yxatdagi klublardan birini tanlang.' });
       }
     } else if (req.body?.club_name) {
       chosenClub = resolveClub(null, req.body.club_name);
@@ -355,12 +356,8 @@ router.post('/register', requireAuth, (req, res) => {
       autoPlayerName = `${autoPlayerName} #${String(telegramId).slice(-4)}`;
     }
 
-    // 3. Strict Club Uniqueness Check -> HTTP 409 CLUB_TAKEN
-    const clubHolder = db.prepare(`
-      SELECT id, player_name FROM participants
-      WHERE league_id = ? AND status IN ('active', 'withdrawn') AND club_id = ?
-      LIMIT 1
-    `).get(league.id, chosenClub.id);
+    // 3. Strict GLOBAL Club Uniqueness Check across A, B, C, D -> HTTP 409 CLUB_TAKEN
+    const clubHolder = findGlobalClubHolder(chosenClub.id);
 
     if (clubHolder) {
       return res.status(409).json({
@@ -369,7 +366,8 @@ router.post('/register', requireAuth, (req, res) => {
         clubId: chosenClub.id,
         clubName: chosenClub.name,
         takenBy: clubHolder.player_name,
-        message: `Bu klub band! Uni ${clubHolder.player_name} tanlagan.`
+        takenInLeague: clubHolder.league_code,
+        message: `Bu klub band (${clubHolder.league_code} Liga)! Uni ${clubHolder.player_name} tanlagan.`
       });
     }
 
@@ -445,16 +443,16 @@ router.post('/register', requireAuth, (req, res) => {
       }
     } catch (dbErr) {
       if (String(dbErr.message || '').includes('UNIQUE constraint failed')) {
-        const holder = db.prepare(
-          "SELECT player_name FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn') AND club_id = ? LIMIT 1"
-        ).get(league.id, chosenClub.id);
+        const holder = findGlobalClubHolder(chosenClub.id);
+        const leagueTag = holder?.league_code ? ` (${holder.league_code} Liga)` : '';
         return res.status(409).json({
           success: false,
           code: 'CLUB_TAKEN',
           clubId: chosenClub.id,
           clubName: chosenClub.name,
           takenBy: holder?.player_name || 'boshqa o‘yinchi',
-          message: `Bu klub band! Uni ${holder?.player_name || 'boshqa o‘yinchi'} tanlagan.`
+          takenInLeague: holder?.league_code || null,
+          message: `Bu klub band${leagueTag}! Uni ${holder?.player_name || 'boshqa o‘yinchi'} tanlagan.`
         });
       }
       throw dbErr;

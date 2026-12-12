@@ -10,7 +10,7 @@ const { broadcast } = require('../services/websocket');
 const { getPaymentConfig } = require('../services/paymentService');
 const { notifyAdminsOfPaymentRequest, escapeHtml } = require('../services/botNotifier');
 const { archiveMediaToTelegram } = require('../services/telegramMedia');
-const { resolveLeague, listActiveDivisions } = require('../services/leagueHelper');
+const { resolveLeague, listActiveDivisions, findGlobalClubHolder } = require('../services/leagueHelper');
 const { getClubById } = require('../../data/clubs');
 
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024; // 5MB
@@ -303,19 +303,16 @@ router.post('/submit', requireAuth, handleReceiptUpload, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Noto‘g‘ri klub tanlandi.' });
     }
     if (chosenClub) {
-      const clubHolder = db.prepare(`
-        SELECT id, player_name FROM participants
-        WHERE league_id = ? AND status = 'active' AND club_id = ?
-        LIMIT 1
-      `).get(league.id, chosenClub.id);
+      const clubHolder = findGlobalClubHolder(chosenClub.id);
       if (clubHolder) {
         unlinkSafely(uploadedPath);
         return res.status(409).json({
           success: false,
           code: 'CLUB_TAKEN',
           takenBy: clubHolder.player_name,
+          takenInLeague: clubHolder.league_code,
           clubName: chosenClub.name,
-          message: `Bu klub band! Uni ${clubHolder.player_name} tanlagan — boshqa klub tanlang.`
+          message: `Bu klub band (${clubHolder.league_code} Liga)! Uni ${clubHolder.player_name} tanlagan — boshqa klub tanlang.`
         });
       }
     }

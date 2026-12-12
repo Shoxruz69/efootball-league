@@ -453,13 +453,14 @@ svg.i {
 .table-data-row {
   display: grid;
   align-items: center;
-  padding: 0 12px;
+  padding: 0 8px;
+  gap: 2px;
 }
 
 .table-header-row {
-  font-size: 12.5px;
+  font-size: 11px;
   font-weight: 600;
-  height: 38px;
+  height: 36px;
   color: var(--text-secondary);
   background: #141419;
   border-bottom: 1px solid var(--border);
@@ -474,17 +475,18 @@ svg.i {
 .table-header-row span:nth-child(2),
 .table-data-row span:nth-child(2) {
   text-align: left;
+  min-width: 0;
 }
 
-/* Grid Columns: Set A vs Set B — tuned for 390px mobile with Club Logo + Name */
-/* Set A (Asosiy jadval): #(24px) Klub/O'yinchi(1fr) O'(26px) G'(26px) D(24px) M(26px) O(34px) */
+/* Grid Columns: Set A (8 cols, 360px+ mobile-safe) vs Set B (7 cols, Goals breakdown) */
+/* Set A: #(22px) Klub(1fr) O'(22px) G'(22px) D(22px) M(22px) +/-(30px) O(28px) */
 .cols-a {
-  grid-template-columns: 24px 1fr 26px 26px 24px 26px 34px;
+  grid-template-columns: 22px 1fr 22px 22px 22px 22px 30px 28px;
 }
 
-/* Set B (Gollar statistikasi): #(24px) Klub/O'yinchi(1fr) O'(26px) UG(28px) O'G(30px) +/-(34px) O(34px) */
+/* Set B (Gollar statistikasi): #(22px) Klub(1fr) O'(24px) UG(28px) O'G(28px) +/-(30px) O(28px) */
 .cols-b {
-  grid-template-columns: 24px 1fr 26px 28px 30px 34px 34px;
+  grid-template-columns: 22px 1fr 24px 28px 28px 30px 28px;
 }
 
 /* Smooth columns transition animation */
@@ -509,12 +511,12 @@ svg.i {
   }
 }
 
-/* Table Rows: 58px high, dark alternating, 1st place elevated */
+/* Table Rows: 56px high, compact 8-col mobile typography */
 .table-data-row {
-  height: 58px;
+  height: 56px;
   background: var(--row);
   border-bottom: 1px solid rgba(0, 0, 0, 0.55);
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--white);
   transition: background 160ms ease, transform 400ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -633,7 +635,7 @@ svg.i {
 .col-num-pts {
   color: var(--white);
   font-weight: 700;
-  font-size: 17.5px;
+  font-size: 14.5px;
 }
 
 .flash-update {
@@ -3433,17 +3435,20 @@ select.form-control option {
 .table-club-cell {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
-  padding-right: 4px;
+  padding-right: 2px;
   text-align: left;
+  overflow: hidden;
 }
 
 .table-club-text {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  flex: 1;
   line-height: 1.2;
+  overflow: hidden;
 }
 
 .table-club-title-line {
@@ -3455,7 +3460,7 @@ select.form-control option {
 
 .table-club-title-line em {
   font-style: normal;
-  font-size: 13.5px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #ffffff;
   white-space: nowrap;
@@ -4692,16 +4697,20 @@ select.form-control option {
 
 .reg-club-band-badge {
   position: absolute;
-  top: 5px;
-  right: 5px;
-  font-size: 8.5px;
+  top: 4px;
+  right: 4px;
+  font-size: 7.5px;
   font-weight: 800;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.2px;
   background: var(--loss);
   color: #ffffff;
-  padding: 2px 5px;
+  padding: 2px 4px;
   border-radius: 5px;
   line-height: 1.1;
+  max-width: calc(100% - 8px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .reg-club-check-badge {
@@ -6467,6 +6476,22 @@ select.form-control option {
 .admin-cycle-mode-btn small {
   font-size: 11px;
   color: var(--text-secondary);
+}
+
+/* Neutral gray Lucide ban badge for withdrawn / Chetlatilgan teams */
+.club-ban-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #252730;
+  border: 1px solid rgba(156, 163, 175, 0.35);
+  color: #9ca3af;
+}
+
+.club-ban-badge svg {
+  stroke: #9ca3af;
 }
 
 /* Withdrawn participant & Cancelled match states */

@@ -377,13 +377,22 @@ const UI = {
     send: '<path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/>',
     'file-text': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
     'git-branch': '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
-    'bar-chart-2': '<line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/>'
+    'bar-chart-2': '<line x1="18" x2="18" y1="20" y2="10"/><line x1="12" x2="12" y1="20" y2="4"/><line x1="6" x2="6" y1="20" y2="14"/>',
+    ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>'
   },
 
   icon(name, size = 16, extraClass = '') {
     const inner = this._lucidePaths[name] || this._lucidePaths['alert-circle'];
     const cls = extraClass ? `i ${extraClass}` : 'i';
     return `<svg class="${cls}" width="${size}" height="${size}" style="width:${size}px;height:${size}px;" viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
+  },
+
+  /**
+   * Neutral gray Lucide 'ban' SVG badge for withdrawn / expelled teams.
+   */
+  withdrawnBadgeHtml(size = 24) {
+    const iconSize = Math.max(12, Math.round(size * 0.58));
+    return `<span class="club-ban-badge" style="width:${size}px;height:${size}px;" aria-label="Chetlatilgan">${this.icon('ban', iconSize)}</span>`;
   },
 
   /**

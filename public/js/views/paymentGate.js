@@ -13,7 +13,11 @@ const PaymentGateView = {
     clubFilter: 'ALL',
     clubSearch: '',
     clubs: [],
-    leaguesList: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1', 'Saudi Pro League', 'Super Lig', 'Brasileirao'],
+    leaguesList: [
+      'Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1',
+      'Primeira Liga', 'Eredivisie', 'Super Lig', 'Saudi Pro League',
+      'Brasileirao', 'Primera Division', 'MLS', 'Scottish Premiership'
+    ],
     nickname: '',
     receiptFile: null,
     receiptPreviewUrl: null,
@@ -439,7 +443,7 @@ const PaymentGateView = {
 
         <div class="form-group">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <label class="form-label" style="margin:0;">Klubni tanlang (32 klub):</label>
+            <label class="form-label" style="margin:0;">Klubni tanlang (52 klub):</label>
             <span id="pgSelectedClubBadge" style="font-size:11.5px;color:var(--cyan);font-weight:700;">${this.escape(this.getSelectedClubName())}</span>
           </div>
           <input
@@ -452,7 +456,7 @@ const PaymentGateView = {
             oninput="PaymentGateView.onStep3ClubSearch(this.value)"
           />
           <div class="club-filter-chips" id="pgClubFilterChips">
-            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('ALL')">Hammasi (${(this.state.clubs || []).length || 35})</button>
+            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('ALL')">Hammasi (${(this.state.clubs || []).length || 52})</button>
             ${this.state.leaguesList.map(lg => `
               <button type="button" class="club-filter-chip ${this.state.clubFilter === lg ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('${this.escape(lg)}')">${this.escape(lg)}</button>
             `).join('')}
@@ -670,12 +674,13 @@ const PaymentGateView = {
     return list.map(c => {
       const isSelected = this.state.selectedClubId === c.id && !c.is_taken;
       const cls = c.is_taken ? 'is-taken' : (isSelected ? 'is-selected' : '');
+      const bandLabel = c.taken_in_league ? `BAND (${c.taken_in_league} Liga)` : 'BAND';
       return `
         <button type="button" class="club-pick-card ${cls}" id="pgClubCard_${this.escape(c.id)}" onclick="PaymentGateView.onClickStep3Club('${this.escape(c.id)}')">
           ${UI.clubLogoHtml(c.logo, c.name, c.color, 28)}
           <div class="club-pick-meta">
             <strong>${this.escape(c.name)}</strong>
-            ${c.is_taken ? `<span class="club-taken-badge">BAND • ${this.escape(c.taken_by_name || 'Band')}</span>` : `<small>${this.escape(c.league)}</small>`}
+            ${c.is_taken ? `<span class="club-taken-badge">${this.escape(bandLabel)} • ${this.escape(c.taken_by_name || 'Band')}</span>` : `<small>${this.escape(c.league)}</small>`}
           </div>
         </button>
       `;
@@ -693,7 +698,8 @@ const PaymentGateView = {
         void el.offsetWidth;
         el.classList.add('club-shake');
       }
-      UI.toast(`Bu klub band! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan — boshqa klub tanlang.`, 'error', 3800);
+      const leagueTag = club.taken_in_league ? ` (${club.taken_in_league} Liga)` : '';
+      UI.toast(`Bu klub band${leagueTag}! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan — boshqa klub tanlang.`, 'error', 3800);
       return;
     }
     try { window.TelegramService?.haptic('selection'); } catch (e) {}

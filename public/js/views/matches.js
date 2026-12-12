@@ -368,8 +368,12 @@ const MatchesView = {
 
           const homeTitle = m.home_club_name || m.home_player_name || 'Mezbon';
           const awayTitle = m.away_club_name || m.away_player_name || 'Mehmon';
-          const homeLogo = UI.clubLogoHtml(m.home_club_logo, homeTitle, m.home_badge_color, 26);
-          const awayLogo = UI.clubLogoHtml(m.away_club_logo, awayTitle, m.away_badge_color, 26);
+          const homeLogo = m.home_status === 'withdrawn'
+            ? UI.withdrawnBadgeHtml(26)
+            : UI.clubLogoHtml(m.home_club_logo, homeTitle, m.home_badge_color, 26);
+          const awayLogo = m.away_status === 'withdrawn'
+            ? UI.withdrawnBadgeHtml(26)
+            : UI.clubLogoHtml(m.away_club_logo, awayTitle, m.away_badge_color, 26);
 
           const oppUsername = isHome ? m.away_username : (isAway ? m.home_username : null);
           const oppTgLink = oppUsername ? `https://t.me/${String(oppUsername).replace(/^@+/, '')}` : '';

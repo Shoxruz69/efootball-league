@@ -11,7 +11,7 @@ const { generateRoundRobinFixtures, generateSingleRoundFixtures, calculateStandi
 const { parseRoundLocks, isRoundLockedForLeague, settleWithdrawnMatchesInRound, checkAndAdvanceRound } = require('../services/roundManager');
 const { sendTelegramNotification, escapeHtml } = require('../services/botNotifier');
 const { getPaymentConfig, approvePaymentRequest, rejectPaymentRequest } = require('../services/paymentService');
-const { resolveLeague, listActiveDivisions, enrichClubFields, getClubsAvailability } = require('../services/leagueHelper');
+const { resolveLeague, listActiveDivisions, enrichClubFields, findGlobalClubHolder, getClubsAvailability } = require('../services/leagueHelper');
 const { sendRoundOpenReminders } = require('../services/reminderService');
 const { getClubById, resolveClub, CLUBS } = require('../../data/clubs');
 const { buildGroupTables, enrichCupMatch } = require('./cups');
@@ -899,18 +899,15 @@ router.post('/participants/add', (req, res) => {
     }
 
     if (chosenClub) {
-      const clubHolder = db.prepare(`
-        SELECT id, player_name FROM participants
-        WHERE league_id = ? AND status IN ('active', 'withdrawn') AND club_id = ?
-        LIMIT 1
-      `).get(league.id, chosenClub.id);
+      const clubHolder = findGlobalClubHolder(chosenClub.id);
       if (clubHolder) {
         return res.status(409).json({
           success: false,
           code: 'CLUB_TAKEN',
           takenBy: clubHolder.player_name,
+          takenInLeague: clubHolder.league_code,
           clubName: chosenClub.name,
-          message: `Bu klub band! Uni ${clubHolder.player_name} tanlagan — boshqa klub tanlang.`
+          message: `Bu klub band (${clubHolder.league_code} Liga)! Uni ${clubHolder.player_name} tanlagan — boshqa klub tanlang.`
         });
       }
     }
@@ -1146,17 +1143,14 @@ router.patch('/participants/:id', (req, res) => {
         if (!club) {
           return res.status(400).json({ success: false, message: 'Noto‘g‘ri klub tanlandi.' });
         }
-        const holder = db.prepare(`
-          SELECT id, player_name FROM participants
-          WHERE league_id = ? AND status IN ('active', 'withdrawn') AND club_id = ? AND id != ?
-          LIMIT 1
-        `).get(participant.league_id, club.id, participantId);
+        const holder = findGlobalClubHolder(club.id, participantId);
         if (holder) {
           return res.status(409).json({
             success: false,
             code: 'CLUB_TAKEN',
             takenBy: holder.player_name,
-            message: `Bu klub band! Uni ${holder.player_name} tanlagan — boshqa klub tanlang.`
+            takenInLeague: holder.league_code,
+            message: `Bu klub band (${holder.league_code} Liga)! Uni ${holder.player_name} tanlagan — boshqa klub tanlang.`
           });
         }
         nextClubId = club.id;
@@ -1897,8 +1891,9 @@ router.post('/complete-season', (req, res) => {
       console.log(`📦 [SEASON ARCHIVED] ${league.season} (Liga #${league.id}) natijalari muvaffaqiyatli arxivlandi.`);
     }
 
-    // Mark league as completed
+    // Mark league as completed and archive active participants so global clubs unlock for new seasons
     db.prepare("UPDATE leagues SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(league.id);
+    db.prepare("UPDATE participants SET status = 'archived' WHERE league_id = ? AND status = 'active'").run(league.id);
     broadcast({ type: 'season_completed', leagueId: league.id });
     broadcast({ type: 'standings_updated', leagueId: league.id });
 

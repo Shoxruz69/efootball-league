@@ -284,7 +284,7 @@ const StandingsView = {
       return;
     }
     this.activeSubTab = tab;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
 
     const tabsWrap = document.getElementById('standingsSubTabsWrap');
     if (tabsWrap) tabsWrap.innerHTML = this.renderSubTabsHtml();
@@ -314,7 +314,7 @@ const StandingsView = {
     if (window.App) {
       App.setActiveLeague(code);
     }
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     this.closeOtherLeaguesSheet();
     this.updateLeagueHeaderBar();
 
@@ -326,7 +326,7 @@ const StandingsView = {
   },
 
   async openOtherLeaguesSheet() {
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     this.closeOtherLeaguesSheet(true);
 
     let divisions = this.divisions || [];
@@ -336,7 +336,7 @@ const StandingsView = {
         divisions = res.leagues;
         this.divisions = divisions;
       }
-    } catch (e) {}
+    } catch (e) { }
 
     const ownCode = window.App?.currentUser?.league_code || null;
     const activeCode = this.getActiveCode();
@@ -360,9 +360,9 @@ const StandingsView = {
             </div>
           </div>
           ${isMine
-            ? '<span class="bs-badge bs-badge-mine">MENING LIGAM</span>'
-            : '<span class="bs-badge bs-badge-watch">Kuzatish</span>'
-          }
+          ? '<span class="bs-badge bs-badge-mine">MENING LIGAM</span>'
+          : '<span class="bs-badge bs-badge-watch">Kuzatish</span>'
+        }
         </button>
       `;
     }).join('');
@@ -439,7 +439,7 @@ const StandingsView = {
     if (this.showSetB) {
       return `
         <span>#</span>
-        <span style="text-align:left;padding-left:6px;">Klub / O'yinchi</span>
+        <span style="text-align:left;padding-left:4px;">Klub</span>
         <span>O'</span>
         <span>UG</span>
         <span>O'G</span>
@@ -449,18 +449,19 @@ const StandingsView = {
     }
     return `
       <span>#</span>
-      <span style="text-align:left;padding-left:6px;">Klub / O'yinchi</span>
+      <span style="text-align:left;padding-left:4px;">Klub</span>
       <span>O'</span>
       <span>G'</span>
       <span>D</span>
       <span>M</span>
+      <span>+/-</span>
       <span>O</span>
     `;
   },
 
   toggleInfo() {
     this.showSetB = !this.showSetB;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
 
     const header = document.getElementById('tableHeaderRow');
     if (header) {
@@ -599,13 +600,16 @@ const StandingsView = {
           <span class="col-num-w ${p.won === 0 ? 'dimmed-zero' : ''}">${p.won || 0}</span>
           <span class="col-num-d ${p.drawn === 0 ? 'dimmed-zero' : ''}">${p.drawn || 0}</span>
           <span class="col-num-l ${p.lost === 0 ? 'dimmed-zero' : ''}">${p.lost || 0}</span>
+          <span class="${gdClass}">${gdText}</span>
         `;
       }
 
-      const displayClub = p.club_name || p.player_name || "Noma'lum";
       const isWithdrawn = p.status === 'withdrawn';
+      const displayClub = isWithdrawn ? (p.club_name || p.player_name || 'Chetlatilgan') : (p.club_name || p.player_name || "Noma'lum");
       const showSubPlayer = Boolean(!isWithdrawn && p.club_name && p.player_name && p.club_name !== p.player_name);
-      const logoHtml = UI.clubLogoHtml(p.club_logo, displayClub, p.club_badge_color, 26);
+      const logoHtml = isWithdrawn
+        ? UI.withdrawnBadgeHtml(22)
+        : UI.clubLogoHtml(p.club_logo, displayClub, p.club_badge_color, 22);
 
       return `
         <div
@@ -623,17 +627,19 @@ const StandingsView = {
             <span class="table-club-text">
               <span class="table-club-title-line">
                 <em>${this.escape(displayClub)}</em>
-                ${isWithdrawn ? '<b class="tag-withdrawn">Chiqib ketgan</b>' : ''}
+                ${isWithdrawn && displayClub.toLowerCase() !== 'chetlatilgan' ? '<b class="tag-withdrawn">Chiqib ketgan</b>' : ''}
                 ${!isWithdrawn && !showSubPlayer && p.is_vip ? '<b class="tag-vip">VIP</b>' : ''}
                 ${!isWithdrawn && !showSubPlayer && isMe ? '<b class="tag-siz">SIZ</b>' : ''}
               </span>
-              ${showSubPlayer ? `
+              ${isWithdrawn ? `
+                <small class="table-player-sub"><span>Turnirdan chetlatilgan</span></small>
+              ` : (showSubPlayer ? `
                 <small class="table-player-sub">
                   <span>${this.escape(p.player_name)}</span>
                   ${p.is_vip ? '<b class="tag-vip">VIP</b>' : ''}
                   ${isMe ? '<b class="tag-siz">SIZ</b>' : ''}
                 </small>
-              ` : ''}
+              ` : '')}
             </span>
           </span>
           ${statCells}
@@ -703,10 +709,10 @@ const StandingsView = {
     const query = String(q || '').trim().toLowerCase();
     const filtered = query
       ? this._contactsCache.filter(c =>
-          (c.club_name || '').toLowerCase().includes(query) ||
-          (c.player_name || '').toLowerCase().includes(query) ||
-          (c.username || '').toLowerCase().includes(query)
-        )
+        (c.club_name || '').toLowerCase().includes(query) ||
+        (c.player_name || '').toLowerCase().includes(query) ||
+        (c.username || '').toLowerCase().includes(query)
+      )
       : this._contactsCache;
     list.innerHTML = this.renderContactsItems(filtered, false);
   },
@@ -752,10 +758,11 @@ const StandingsView = {
           </div>
           <div class="scorers-list">
             ${this._scorersCache.map((s, idx) => {
-              const rank = idx + 1;
-              const isTop3 = rank <= 3;
-              const displayClub = s.club_name || s.player_name;
-              return `
+        const rank = idx + 1;
+        const isTop3 = rank <= 3;
+        const displayClub = s.club_name || s.player_name;
+        const isWithdrawnScorer = s.status === 'withdrawn' || (!s.club_logo && String(displayClub).toLowerCase() === 'chetlatilgan');
+        return `
                 <div
                   class="scorer-row ${isTop3 ? 'is-top3' : ''}"
                   role="button"
@@ -764,7 +771,7 @@ const StandingsView = {
                 >
                   <span class="scorer-rank ${rank === 1 ? 'r1' : (rank === 2 ? 'r2' : (rank === 3 ? 'r3' : ''))}">${rank}</span>
                   <div class="scorer-club">
-                    ${UI.clubLogoHtml(s.club_logo, displayClub, s.club_badge_color, 26)}
+                    ${isWithdrawnScorer ? UI.withdrawnBadgeHtml(26) : UI.clubLogoHtml(s.club_logo, displayClub, s.club_badge_color, 26)}
                     <div class="scorer-club-meta">
                       <strong>${this.escape(displayClub)} ${s.is_vip ? '<b class="tag-vip">VIP</b>' : ''}</strong>
                       <small>${this.escape(s.player_name)}</small>
@@ -775,7 +782,7 @@ const StandingsView = {
                   <span class="scorer-goals">${s.goals_for || 0}</span>
                 </div>
               `;
-            }).join('')}
+      }).join('')}
           </div>
         </div>
       `;
@@ -795,7 +802,7 @@ const StandingsView = {
    */
   async openPlayerProfile(participantId) {
     if (!participantId) return;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
 
     UI.modal('playerProfileModal', `
       <div style="padding: 24px 8px; text-align: center;">
@@ -811,7 +818,9 @@ const StandingsView = {
       const st = pr.stats || {};
       const gd = st.goal_diff || 0;
       const gdTxt = gd > 0 ? `+${gd}` : String(gd);
-      const logoBig = UI.clubLogoHtml(pr.club_logo, pr.club_name || pr.player_name, pr.club_badge_color, 64);
+      const logoBig = pr.status === 'withdrawn'
+        ? UI.withdrawnBadgeHtml(64)
+        : UI.clubLogoHtml(pr.club_logo, pr.club_name || pr.player_name, pr.club_badge_color, 64);
 
       UI.modal('playerProfileModal', `
         <div class="pp-modal-head">
@@ -880,7 +889,7 @@ const StandingsView = {
 
   openTelegramDm(url) {
     if (!url || (!url.startsWith('https://t.me/') && !url.startsWith('tg://user?id='))) return;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     if (window.TelegramService && typeof TelegramService.openTelegramLink === 'function') {
       TelegramService.openTelegramLink(url);
     } else if (url.startsWith('tg://')) {
@@ -895,7 +904,7 @@ const StandingsView = {
    */
   async openContactsModal(leagueCode = null) {
     const code = leagueCode || this.getActiveCode();
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
 
     UI.modal('contactsModal', `
       <div class="pp-modal-head">
@@ -941,10 +950,10 @@ const StandingsView = {
     const query = String(q || '').trim().toLowerCase();
     const filtered = query
       ? this._contactsCache.filter(c =>
-          (c.club_name || '').toLowerCase().includes(query) ||
-          (c.player_name || '').toLowerCase().includes(query) ||
-          (c.username || '').toLowerCase().includes(query)
-        )
+        (c.club_name || '').toLowerCase().includes(query) ||
+        (c.player_name || '').toLowerCase().includes(query) ||
+        (c.username || '').toLowerCase().includes(query)
+      )
       : this._contactsCache;
     list.innerHTML = this.renderContactsItems(filtered, true);
   },

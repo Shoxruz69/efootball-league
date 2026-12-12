@@ -41,7 +41,7 @@ const A_LIGA_PARTICIPANTS = [
   { code: 'hil', clubId: 'hil',         label: 'Al Hilol',          username: 'fcandijan_presss',       status: 'active' },
   { code: 'ars', clubId: 'arsenal',     label: 'Arsenal',           username: 'Tokhtasinov',            status: 'active' },
   { code: 'bar', clubId: 'barcelona',   label: 'Barcelona',         username: 'Kozimjonov_Muhammadjon', status: 'active' },
-  { code: 'rma', clubId: 'real_madrid', label: 'Real Madrid',       username: null,                     status: 'withdrawn' },
+  { code: 'rma', clubId: null,          label: 'Chetlatilgan',      username: null,                     status: 'withdrawn' },
   { code: 'acm', clubId: 'ac_milan',    label: 'Milan',             username: 'Umar_0077',              status: 'active' },
   { code: 'gal', clubId: 'gal',         label: 'Galatasaray',       username: 'Abduazizov_A',           status: 'active' },
   { code: 'liv', clubId: 'liverpool',   label: 'Liverpool',         username: 's1_toni',                status: 'active' },
@@ -95,6 +95,7 @@ async function runSeed() {
 
   // Verify every club exists in data/clubs.js before touching DB
   for (const item of A_LIGA_PARTICIPANTS) {
+    if (!item.clubId) continue;
     const club = getClubById(item.clubId);
     if (!club) {
       throw new Error(`Club "${item.clubId}" (${item.code}) not found in data/clubs.js!`);
@@ -156,14 +157,14 @@ async function runSeed() {
     `);
 
     for (const p of A_LIGA_PARTICIPANTS) {
-      const club = getClubById(p.clubId);
+      const club = p.clubId ? getClubById(p.clubId) : null;
       const cleanU = p.username ? String(p.username).trim().replace(/^@+/, '') : null;
       const linked = cleanU ? existingLinked.get(cleanU.toLowerCase()) : null;
 
       const tgId = linked
         ? linked.telegram_id
         : (cleanU ? `pending_${cleanU.toLowerCase()}` : `withdrawn_${p.code}`);
-      const playerName = cleanU ? `@${cleanU}` : club.name;
+      const playerName = cleanU ? `@${cleanU}` : (club ? club.name : (p.label || 'Chetlatilgan'));
       const firstName = linked ? linked.first_name : null;
       const vipType = linked ? linked.vip_type : 'none';
       const vipExpires = linked ? linked.vip_expires_at : null;
@@ -174,9 +175,9 @@ async function runSeed() {
         cleanU,
         firstName,
         playerName,
-        club.id,
-        club.name,
-        club.color,
+        club ? club.id : null,
+        club ? club.name : (p.label || 'Chetlatilgan'),
+        club ? club.color : '#6b7280',
         vipType,
         vipExpires,
         p.status

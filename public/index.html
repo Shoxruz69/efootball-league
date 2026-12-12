@@ -1,5 +1,6 @@
 <!DOCTYPE html>
 <html lang="uz">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
@@ -15,16 +16,17 @@
   <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Stylesheets with Cache Busting -->
-  <link rel="stylesheet" href="css/style.css?v=20261212_08">
-  <link rel="stylesheet" href="css/animations.css?v=20261212_08">
+  <link rel="stylesheet" href="css/style.css?v=20261212_09">
+  <link rel="stylesheet" href="css/animations.css?v=20261212_09">
 </head>
+
 <body>
   <div class="app-container" id="appContainer">
     <!-- Top Status / Header Bar -->
     <header class="top-header">
       <div class="top-header-title" id="headerLeagueTitle">
         <svg class="i top-header-icon" viewBox="0 0 24 24">
-          <path d="M3 11 12 3l9 8M5 10v10h5v-6h4v6h5V10"/>
+          <path d="M3 11 12 3l9 8M5 10v10h5v-6h4v6h5V10" />
         </svg>
         <span id="headerLeagueText">eFootball Uzbekistan Masters • 1-Mavsum</span>
       </div>
@@ -45,7 +47,8 @@
           Turnir yuklanmoqda...
         </div>
         <div style="margin-top: 14px; display: none;" id="fallbackRetryBtn">
-          <button class="pill on" onclick="if(window.App) App.navigateTo('standings'); else location.reload();" type="button">
+          <button class="pill on" onclick="if(window.App) App.navigateTo('standings'); else location.reload();"
+            type="button">
             Qayta urinish
           </button>
         </div>
@@ -57,12 +60,12 @@
       <!-- 1. Jadval (Lucide trophy) -->
       <button class="pill on" data-view="standings" id="tabStandings" type="button">
         <svg class="i" viewBox="0 0 24 24">
-          <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/>
-          <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/>
-          <path d="M4 22h16"/>
-          <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/>
-          <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/>
-          <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/>
+          <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+          <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+          <path d="M4 22h16" />
+          <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+          <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+          <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
         </svg>
         <span>Jadval</span>
       </button>
@@ -70,14 +73,14 @@
       <!-- 2. O'yinlar (Lucide swords) -->
       <button class="pill" data-view="matches" id="tabMatches" type="button">
         <svg class="i" viewBox="0 0 24 24">
-          <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"/>
-          <line x1="13" y1="19" x2="19" y2="13"/>
-          <line x1="16" y1="16" x2="20" y2="20"/>
-          <line x1="19" y1="21" x2="21" y2="19"/>
-          <polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5"/>
-          <line x1="5" y1="14" x2="9" y2="18"/>
-          <line x1="7" y1="17" x2="4" y2="20"/>
-          <line x1="3" y1="19" x2="5" y2="21"/>
+          <polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5" />
+          <line x1="13" y1="19" x2="19" y2="13" />
+          <line x1="16" y1="16" x2="20" y2="20" />
+          <line x1="19" y1="21" x2="21" y2="19" />
+          <polyline points="14.5 6.5 18 3 21 3 21 6 17.5 9.5" />
+          <line x1="5" y1="14" x2="9" y2="18" />
+          <line x1="7" y1="17" x2="4" y2="20" />
+          <line x1="3" y1="19" x2="5" y2="21" />
         </svg>
         <span>O'yinlar</span>
       </button>
@@ -85,8 +88,8 @@
       <!-- 3. Profil (Lucide user) -->
       <button class="pill" data-view="profile" id="tabProfile" type="button">
         <svg class="i" viewBox="0 0 24 24">
-          <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/>
-          <circle cx="12" cy="7" r="4"/>
+          <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2" />
+          <circle cx="12" cy="7" r="4" />
         </svg>
         <span>Profil</span>
       </button>
@@ -94,22 +97,22 @@
   </div>
 
   <!-- Scripts with unified Cache Busting -->
-  <script src="js/tg.js?v=20261212_08"></script>
-  <script src="js/ui.js?v=20261212_08"></script>
-  <script src="js/api.js?v=20261212_08"></script>
-  <script src="js/views/standings.js?v=20261212_08"></script>
-  <script src="js/views/playoffBracket.js?v=20261212_08"></script>
-  <script src="js/views/matches.js?v=20261212_08"></script>
-  <script src="js/views/profile.js?v=20261212_08"></script>
-  <script src="js/views/register.js?v=20261212_08"></script>
-  <script src="js/views/extras.js?v=20261212_08"></script>
-  <script src="js/views/paymentGate.js?v=20261212_08"></script>
-  <script src="js/views/adminView.js?v=20261212_08"></script>
-  <script src="js/app.js?v=20261212_08"></script>
+  <script src="js/tg.js?v=20261212_09"></script>
+  <script src="js/ui.js?v=20261212_09"></script>
+  <script src="js/api.js?v=20261212_09"></script>
+  <script src="js/views/standings.js?v=20261212_09"></script>
+  <script src="js/views/playoffBracket.js?v=20261212_09"></script>
+  <script src="js/views/matches.js?v=20261212_09"></script>
+  <script src="js/views/profile.js?v=20261212_09"></script>
+  <script src="js/views/register.js?v=20261212_09"></script>
+  <script src="js/views/extras.js?v=20261212_09"></script>
+  <script src="js/views/paymentGate.js?v=20261212_09"></script>
+  <script src="js/views/adminView.js?v=20261212_09"></script>
+  <script src="js/app.js?v=20261212_09"></script>
 
   <script>
     // Safeguard timeout if App failed to initialize
-    setTimeout(function() {
+    setTimeout(function () {
       var spinner = document.getElementById('initialLoadingSpinner');
       if (spinner && (!window.App || !window.App.initialized)) {
         if (window.App && typeof window.App.init === 'function') {
@@ -121,4 +124,5 @@
     }, 3500);
   </script>
 </body>
+
 </html>

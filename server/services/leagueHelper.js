@@ -146,14 +146,50 @@ function enrichClubFields(obj) {
 }
 
 /**
- * Return all 32 clubs with taken status for a given league (public-safe: NO telegram_id).
+ * Find whether a club is currently held by an ACTIVE participant in ANY active division (A, B, C, D).
+ * Participants with status = 'withdrawn' or 'removed' do NOT lock clubs globally.
  */
-function getClubsAvailability(leagueId) {
+function findGlobalClubHolder(clubId, excludeParticipantId = null) {
+  if (!clubId) return null;
+  const cleanClubId = String(clubId).trim().toLowerCase();
+  const row = excludeParticipantId
+    ? db.prepare(`
+        SELECT p.id as participant_id, p.league_id, p.player_name, p.username,
+               UPPER(COALESCE(l.code, 'A')) as league_code
+        FROM participants p
+        JOIN leagues l ON p.league_id = l.id
+        WHERE p.status = 'active'
+          AND l.status != 'completed'
+          AND LOWER(TRIM(COALESCE(p.club_id, ''))) = ?
+          AND p.id != ?
+        LIMIT 1
+      `).get(cleanClubId, excludeParticipantId)
+    : db.prepare(`
+        SELECT p.id as participant_id, p.league_id, p.player_name, p.username,
+               UPPER(COALESCE(l.code, 'A')) as league_code
+        FROM participants p
+        JOIN leagues l ON p.league_id = l.id
+        WHERE p.status = 'active'
+          AND l.status != 'completed'
+          AND LOWER(TRIM(COALESCE(p.club_id, ''))) = ?
+        LIMIT 1
+      `).get(cleanClubId);
+
+  return row || null;
+}
+
+/**
+ * Return all 52 clubs with GLOBAL taken status across all active leagues A, B, C, D (NEVER exposes telegram_id).
+ * Withdrawn and removed participants do NOT lock clubs.
+ */
+function getClubsAvailability(_leagueId) {
   const activePlayers = db.prepare(`
-    SELECT id, player_name, username, club_id, club_name, status
-    FROM participants
-    WHERE league_id = ? AND status IN ('active', 'withdrawn')
-  `).all(leagueId);
+    SELECT p.id, p.player_name, p.username, p.club_id, p.club_name, p.status,
+           UPPER(COALESCE(l.code, 'A')) as league_code
+    FROM participants p
+    JOIN leagues l ON p.league_id = l.id
+    WHERE p.status = 'active' AND l.status != 'completed'
+  `).all();
 
   const takenMap = new Map();
   for (const p of activePlayers) {
@@ -161,8 +197,9 @@ function getClubsAvailability(leagueId) {
     if (club && !takenMap.has(club.id)) {
       takenMap.set(club.id, {
         participant_id: p.id,
-        player_name: p.status === 'withdrawn' ? `${p.player_name} (Chiqib ketgan)` : p.player_name,
-        username: p.username || null
+        player_name: p.player_name,
+        username: p.username || null,
+        league_code: p.league_code || 'A'
       });
     }
   }
@@ -179,6 +216,8 @@ function getClubsAvailability(leagueId) {
       logo: c.logo,
       is_taken: Boolean(holder),
       taken_by_name: holder ? holder.player_name : null,
+      taken_in_league: holder ? holder.league_code : null,
+      taken_badge_text: holder ? `BAND (${holder.league_code} Liga)` : null,
       taken_by_participant_id: holder ? holder.participant_id : null
     };
   });
@@ -225,6 +264,7 @@ module.exports = {
   isParticipantVip,
   getUserVipStatus,
   enrichClubFields,
+  findGlobalClubHolder,
   getClubsAvailability,
   findUserParticipant,
   getClubById

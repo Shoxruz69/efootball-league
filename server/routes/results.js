@@ -8,7 +8,7 @@ const config = require('../config');
 const { analyzeMatchScreenshot } = require('../services/ocrService');
 const { broadcast, broadcastMatchEvent } = require('../services/websocket');
 const { notifyOpponentOfResult, notifyResultConfirmed } = require('../services/botNotifier');
-const { checkRoundLocked, checkAndAdvanceRound } = require('../services/roundManager');
+const { checkRoundLocked, isRoundLockedForLeague, checkAndAdvanceRound } = require('../services/roundManager');
 const { requireAuth } = require('../middleware/auth');
 const { archiveMediaToTelegram } = require('../services/telegramMedia');
 
@@ -69,8 +69,11 @@ router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), 
 
     const match = db.prepare(`
       SELECT m.id, m.league_id, m.round,
-             h.telegram_id as home_tg, a.telegram_id as away_tg
+             h.telegram_id as home_tg, h.status as home_status,
+             a.telegram_id as away_tg, a.status as away_status,
+             l.status as league_status, l.current_round as league_current_round, l.round_locks_json
       FROM matches m
+      JOIN leagues l ON m.league_id = l.id
       JOIN participants h ON m.home_participant_id = h.id
       JOIN participants a ON m.away_participant_id = a.id
       WHERE m.id = ?
@@ -82,26 +85,40 @@ router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), 
     }
 
     const telegramId = String(req.telegramUser?.id || '');
-    const isHome = match.home_tg === telegramId;
-    const isAway = match.away_tg === telegramId;
+    const isHome = match.home_tg === telegramId && match.home_status === 'active';
+    const isAway = match.away_tg === telegramId && match.away_status === 'active';
 
     if (!isHome && !isAway && !req.isAdmin) {
       if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      return res.status(403).json({ success: false, message: 'Faqat shu uchrashuv ishtirokchilari yoki tasdiqlangan admin skrinshot yuklay oladi.' });
+      return res.status(403).json({
+        success: false,
+        code: 'FORBIDDEN_NOT_PARTICIPANT',
+        message: 'Faqat shu uchrashuv ishtirokchilari yoki tasdiqlangan admin skrinshot yuklay oladi.'
+      });
     }
 
-    // Check if the match's round is locked (Admin can bypass)
-    const lockCheck = checkRoundLocked(match.league_id, match.round);
-    if (lockCheck.locked && !req.isAdmin) {
+    // Strict active-round check (non-admin can ONLY upload for the currently active, unlocked round)
+    const leagueMeta = {
+      status: match.league_status,
+      current_round: match.league_current_round,
+      round_locks_json: match.round_locks_json
+    };
+    const roundIsActive = match.league_status === 'active'
+      && match.round === match.league_current_round
+      && !isRoundLockedForLeague(leagueMeta, match.round);
+
+    if (!roundIsActive && !req.isAdmin) {
       if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
-      const pendingText = lockCheck.pendingMatches.map(p => p.title).join(', ');
-      return res.status(400).json({
+      const lockCheck = checkRoundLocked(match.league_id, match.round);
+      const pendingText = (lockCheck.pendingMatches || []).map(p => p.title).join(', ');
+      return res.status(403).json({
         success: false,
+        code: 'ROUND_NOT_ACTIVE',
         locked: true,
-        message: `${match.round}-tur qulflangan. Avval ${lockCheck.currentRound}-turning barcha o‘yinlari yakunlanishi shart!`,
-        currentRound: lockCheck.currentRound,
+        message: `${match.round}-tur faol emas yoki yopilgan (Joriy tur: ${match.league_current_round}-tur).`,
+        currentRound: match.league_current_round,
         matchRound: match.round,
-        pendingMatches: lockCheck.pendingMatches,
+        pendingMatches: lockCheck.pendingMatches || [],
         pendingText
       });
     }
@@ -122,19 +139,28 @@ router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), 
   }
 });
 
-// 2. Submit match result manually (requires screenshot)
-router.post('/submit/:id', requireAuth, async (req, res) => {
+// 2. Submit match result manually (shared by POST /api/results/submit/:id AND POST /api/matches/:id/submit)
+// Strictly enforces:
+// - Authenticated Telegram user must be home_participant_id or away_participant_id of THIS match (403 Forbidden otherwise)
+// - Match's round must be active (league.status === 'active', match.round === league.current_round, unlocked) (403 Forbidden otherwise)
+async function handleSubmitMatchResult(req, res) {
   try {
     const matchId = parseInt(req.params.id, 10);
-    const { home_score, away_score, screenshot_url } = req.body;
+    if (!Number.isFinite(matchId)) {
+      return res.status(400).json({ success: false, message: 'Noto‘g‘ri uchrashuv ID.' });
+    }
+
+    const { home_score, away_score, screenshot_url } = req.body || {};
     const telegramId = String(req.telegramUser?.id || '');
 
     const match = db.prepare(`
       SELECT 
         m.*,
-        h.player_name as home_name, h.telegram_id as home_tg,
-        a.player_name as away_name, a.telegram_id as away_tg
+        h.player_name as home_name, h.telegram_id as home_tg, h.status as home_status,
+        a.player_name as away_name, a.telegram_id as away_tg, a.status as away_status,
+        l.status as league_status, l.current_round as league_current_round, l.round_locks_json
       FROM matches m
+      JOIN leagues l ON m.league_id = l.id
       JOIN participants h ON m.home_participant_id = h.id
       JOIN participants a ON m.away_participant_id = a.id
       WHERE m.id = ?
@@ -144,35 +170,53 @@ router.post('/submit/:id', requireAuth, async (req, res) => {
       return res.status(404).json({ success: false, message: 'Uchrashuv topilmadi.' });
     }
 
-    // Check if the match's round is locked (waiting for previous round to finish) - Admin can bypass
-    const lockCheck = checkRoundLocked(match.league_id, match.round);
-    if (lockCheck.locked && !req.isAdmin) {
-      const pendingText = lockCheck.pendingMatches.map(p => p.title).join(', ');
-      const msg = `${match.round}-tur o‘yinlarini kiritish qulflangan. Avval ${lockCheck.currentRound}-turning barcha o‘yinlari yakunlanishi shart!`;
-      return res.status(400).json({
+    // 1. Strict Participant Ownership Check (home_participant_id or away_participant_id) -> 403 Forbidden
+    const isHome = match.home_tg === telegramId && match.home_status === 'active';
+    const isAway = match.away_tg === telegramId && match.away_status === 'active';
+
+    if (!isHome && !isAway && !req.isAdmin) {
+      return res.status(403).json({
         success: false,
+        code: 'FORBIDDEN_NOT_PARTICIPANT',
+        message: 'Faqat shu uchrashuvda qatnashgan ikki o‘yinchidan biri yoki tasdiqlangan admin natija kirita oladi.'
+      });
+    }
+
+    // 2. Strict Active Round Lock Check (is_active = true) -> 403 Forbidden
+    const leagueMeta = {
+      status: match.league_status,
+      current_round: match.league_current_round,
+      round_locks_json: match.round_locks_json
+    };
+    const isRoundActive = match.league_status === 'active'
+      && match.round === match.league_current_round
+      && !isRoundLockedForLeague(leagueMeta, match.round);
+
+    if (!isRoundActive && !req.isAdmin) {
+      const lockCheck = checkRoundLocked(match.league_id, match.round);
+      const pendingText = (lockCheck.pendingMatches || []).map(p => p.title).join(', ');
+      const msg = `${match.round}-tur faol emas yoki yopilgan (Joriy faol tur: ${match.league_current_round}-tur).`;
+      return res.status(403).json({
+        success: false,
+        code: 'ROUND_NOT_ACTIVE',
         locked: true,
         error: msg,
         message: msg,
-        currentRound: lockCheck.currentRound,
+        currentRound: match.league_current_round,
         matchRound: match.round,
-        pending_matches: lockCheck.pendingMatches,
-        pendingMatches: lockCheck.pendingMatches,
+        pending_matches: lockCheck.pendingMatches || [],
+        pendingMatches: lockCheck.pendingMatches || [],
         pendingText
       });
     }
 
-    // Only participants or verified admin can submit
-    const isHome = match.home_tg === telegramId;
-    const isAway = match.away_tg === telegramId;
-
-    if (!isHome && !isAway && !req.isAdmin) {
-      return res.status(403).json({ success: false, message: 'Faqat shu uchrashuvda qatnashgan ikki o‘yinchidan biri yoki tasdiqlangan admin natija kirita oladi.' });
-    }
-
-    // Finished match cannot be edited by non-admin
-    if (match.status === 'finished' && !req.isAdmin) {
-      return res.status(400).json({ success: false, message: 'Ushbu uchrashuv natijasi allaqachon tasdiqlangan va yakunlangan.' });
+    // Cancelled / Finished match cannot be edited by non-admin
+    if ((match.status === 'finished' || match.status === 'cancelled') && !req.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        code: 'MATCH_CLOSED',
+        message: 'Ushbu uchrashuv natijasi allaqachon yakunlangan yoki bekor qilingan.'
+      });
     }
 
     // Strict daily limit for non-admin players: max 1 match result submission per day
@@ -269,7 +313,9 @@ router.post('/submit/:id', requireAuth, async (req, res) => {
     console.error('Natijani saqlashda xatolik:', err);
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}
+
+router.post('/submit/:id', requireAuth, handleSubmitMatchResult);
 
 // 3. Opponent confirms match result
 router.post('/confirm/:id', requireAuth, async (req, res) => {
@@ -462,4 +508,5 @@ router.post('/dispute/:id', requireAuth, (req, res) => {
 });
 
 router.settlePredictions = settlePredictions;
+router.handleSubmitMatchResult = handleSubmitMatchResult;
 module.exports = router;
