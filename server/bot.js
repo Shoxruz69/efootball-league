@@ -13,6 +13,121 @@ const https = require('https');
 
 let bot = null;
 
+const GUIDE_VIDEO_PATH = path.join(__dirname, '..', 'public', 'assets', 'efootball_superliga_qollanma.mp4');
+const GUIDE_VIDEO_CAPTION = "EFOOTBALL SUPERLIGA — botdan foydalanish bo'yicha 1 daqiqalik video qo'llanma. Videoni ko'rib, quyidagi rasmiy qoidalar bilan tanishing.";
+
+function isBotAdmin(telegramId) {
+  if (telegramId === undefined || telegramId === null) return false;
+  const idStr = String(telegramId).trim();
+  if (!idStr) return false;
+  if (Array.isArray(config.adminId) && config.adminId.includes(idStr)) return true;
+  try {
+    const row = db.prepare("SELECT value FROM system_settings WHERE key = 'admin_ids'").get();
+    if (row && row.value) {
+      const dbAdmins = String(row.value).split(',').map(s => s.trim()).filter(Boolean);
+      if (dbAdmins.includes(idStr)) return true;
+    }
+  } catch (e) {}
+  return false;
+}
+
+function buildMiniAppUrl(params = {}) {
+  const base = String(config.miniAppUrl || 'http://localhost:3000').trim();
+  const entries = Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  if (!entries.length) return base;
+  try {
+    const u = new URL(base);
+    for (const [k, v] of entries) {
+      u.searchParams.set(k, String(v));
+    }
+    return u.toString();
+  } catch (e) {
+    const qs = entries.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&');
+    return `${base}${base.includes('?') ? '&' : '?'}${qs}`;
+  }
+}
+
+function getCachedGuideVideoFileId() {
+  try {
+    const row = db.prepare("SELECT value FROM system_settings WHERE key = 'guide_video_file_id'").get();
+    if (row && String(row.value || '').trim()) {
+      return String(row.value).trim();
+    }
+  } catch (e) {}
+  if (config.guideVideoFileId) {
+    return config.guideVideoFileId;
+  }
+  return '';
+}
+
+function saveGuideVideoFileId(fileId, syncReason = 'cache_guide_video_file_id') {
+  const cleanId = String(fileId || '').trim();
+  if (!cleanId) return;
+  try {
+    db.prepare(`
+      INSERT INTO system_settings (key, value) VALUES ('guide_video_file_id', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(cleanId);
+    scheduleNeonSync(syncReason);
+  } catch (err) {
+    console.warn('⚠️ [GUIDE VIDEO] file_id saqlashda xatolik:', err.message);
+  }
+}
+
+async function sendRulesAndGuide(ctx) {
+  // 1. Send guide video first (using cached file_id or uploading local file once)
+  let videoSent = false;
+  const cachedFileId = getCachedGuideVideoFileId();
+
+  if (cachedFileId) {
+    try {
+      await ctx.replyWithVideo(cachedFileId, {
+        caption: GUIDE_VIDEO_CAPTION,
+        supports_streaming: true
+      });
+      videoSent = true;
+    } catch (err) {
+      console.warn('⚠️ [GUIDE VIDEO] Keshlangan file_id orqali yuborishda xatolik, lokal fayl sinab ko\'riladi:', err.message);
+    }
+  }
+
+  if (!videoSent) {
+    if (fs.existsSync(GUIDE_VIDEO_PATH)) {
+      try {
+        const sentMsg = await ctx.replyWithVideo(
+          { source: fs.createReadStream(GUIDE_VIDEO_PATH), filename: 'efootball_superliga_qollanma.mp4' },
+          {
+            caption: GUIDE_VIDEO_CAPTION,
+            supports_streaming: true
+          }
+        );
+        videoSent = true;
+        const returnedFileId = sentMsg?.video?.file_id;
+        if (returnedFileId) {
+          saveGuideVideoFileId(returnedFileId, 'cache_guide_video_file_id');
+          console.log('🎬 [GUIDE VIDEO] Telegram file_id bazaga muvaffaqiyatli keshlandi.');
+        }
+      } catch (err) {
+        console.warn('⚠️ [GUIDE VIDEO] Lokal videoni yuborishda xatolik:', err.message);
+      }
+    } else {
+      console.warn('⚠️ [GUIDE VIDEO] Lokal video fayli topilmadi va guide_video_file_id bo\'sh:', GUIDE_VIDEO_PATH);
+    }
+  }
+
+  // 2. Immediately send full official rules as a separate message (avoids 1024-char caption limit)
+  const rules = db.getRulesText();
+  const safeRulesHtml = escapeHtml(rules).slice(0, 3950);
+  await ctx.reply(`<b>EFOOTBALL SUPERLIGA — Rasmiy reglament:</b>\n\n${safeRulesHtml}`, {
+    parse_mode: 'HTML',
+    reply_markup: {
+      inline_keyboard: [
+        [createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]
+      ]
+    }
+  });
+}
+
 function initBot() {
   if (!config.botToken) {
     console.warn('\n⚠️ [TELEGRAM BOT]: BOT_TOKEN belgilanmagan.');
@@ -47,16 +162,18 @@ function initBot() {
     const user = ctx.from;
     autoLinkParticipantByUsername(user);
     const miniAppUrl = config.miniAppUrl;
+    const isAdmin = isBotAdmin(user?.id);
+    const firstName = escapeHtml(user?.first_name || 'do‘stim');
 
-    const welcomeText = `👋 <b>Assalomu alaykum, ${user.first_name || 'do‘stim'}!</b>\n\n` +
-      `⚽ <b>eFootball Do‘stlar Ligasi</b> rasmiy Telegram botiga xush kelibsiz!\n\n` +
-      `Bu yerda siz do‘stlaringiz bilan eFootball bo‘yicha haqiqiy turnirlar o‘tkazishingiz, ` +
-      `natijalarni o‘yin skrinshotidan AI orqali aniqlab jadvalni yuritishingiz mumkin.\n\n` +
+    const welcomeText = `👋 <b>Assalomu alaykum, ${firstName}!</b>\n\n` +
+      `⚽ <b>EFOOTBALL SUPERLIGA</b> rasmiy Telegram botiga xush kelibsiz!\n\n` +
+      `Bu yerda siz A, B, C, D ligalarida ishtirok etishingiz, turnir jadvali va taqvimni kuzatishingiz, ` +
+      `o‘yin natijalarini skrinshot bilan kiritishingiz hamda Chempionlar Ligasi va Chellenj Liga uchun kurashishingiz mumkin.\n\n` +
       `📌 <b>Imkoniyatlar:</b>\n` +
-      `• Turnir jadvali va taqvim\n` +
-      `• Skrinshot yuklab hisobni avtomatik aniqlash\n` +
-      `• Ikki tomonlama natija tasdig‘i\n` +
-      `• Jonli hisob va taxminlar o‘yini\n\n` +
+      `• Turnir jadvali, taqvim va pley-off setkasi\n` +
+      `• O‘yin natijalarini kiritish va tasdiqlash\n` +
+      `• Raqib lichkasiga tezkor o‘tish va Puskas gollari\n` +
+      `• Rasmiy reglament va 1 daqiqalik video qo‘llanma\n\n` +
       `Turnirda qatnashish va jadvalni ko‘rish uchun quyidagi tugmani bosing:`;
 
     // Ensure chat menu button is set for this chat with the HTTPS URL
@@ -68,20 +185,28 @@ function initBot() {
       }).catch(() => {});
     }
 
+    const inlineKeyboard = [
+      [
+        createAppButton('🏆 Turnirni ochish', miniAppUrl)
+      ],
+      [
+        {
+          text: '📋 Qoidalar va yo‘riqnoma',
+          callback_data: 'rules_and_guide'
+        }
+      ]
+    ];
+
+    if (isAdmin) {
+      inlineKeyboard.push([
+        createAppButton('⚙️ Admin Panelni ochish', buildMiniAppUrl({ tab: 'admin' }))
+      ]);
+    }
+
     await ctx.reply(welcomeText, {
       parse_mode: 'HTML',
       reply_markup: {
-        inline_keyboard: [
-          [
-            createAppButton('🏆 Turnirni ochish', miniAppUrl)
-          ],
-          [
-            {
-              text: '📋 Qoidalar va yo‘riqnoma',
-              callback_data: 'view_rules'
-            }
-          ]
-        ]
+        inline_keyboard: inlineKeyboard
       }
     });
   });
@@ -90,7 +215,7 @@ function initBot() {
   bot.command('setmedia', async (ctx) => {
     try {
       const fromId = String(ctx.from?.id || '');
-      if (!config.adminId.includes(fromId)) {
+      if (!isBotAdmin(fromId)) {
         return ctx.reply('Faqat tasdiqlangan liga adminlari media arxiv guruhini ulay oladi.');
       }
       const chat = ctx.chat;
@@ -247,50 +372,88 @@ function initBot() {
     });
   });
 
-  // /admin command
+  // /admin command (Admin-only)
   bot.command('admin', async (ctx) => {
-    const telegramId = String(ctx.from.id);
-    const isAdmin = config.adminId.includes(telegramId);
-
-    if (!isAdmin) {
+    if (!isBotAdmin(ctx.from?.id)) {
       return ctx.reply('⛔ Kechirasiz, ushbu buyruq faqat liga adminlari uchun ruxsat etilgan.');
     }
 
-    await ctx.reply('👑 <b>Admin boshqaruv paneli:</b>\n\nQuyidagi tugma orqali Admin boshqaruvini ochishingiz mumkin:', {
-      parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [
-          [createAppButton('⚙️ Admin panelni ochish', `${config.miniAppUrl}?view=admin`)]
-        ]
+    await ctx.reply(
+      '👑 <b>EFOOTBALL SUPERLIGA — Admin Panel</b>\n\nQuyidagi tugma orqali Admin Panelni to‘g‘ridan-to‘g‘ri ochishingiz mumkin:',
+      {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [createAppButton('⚙️ Admin Panelni ochish', buildMiniAppUrl({ tab: 'admin' }))]
+          ]
+        }
       }
-    });
+    );
+  });
+
+  // /set_guide_video command (Admin-only): reply to a video to replace cached guide video without redeploy
+  bot.command('set_guide_video', async (ctx) => {
+    try {
+      if (!isBotAdmin(ctx.from?.id)) {
+        return ctx.reply('⛔ Ushbu buyruq faqat liga adminlari uchun ruxsat etilgan.');
+      }
+
+      const replied = ctx.message?.reply_to_message;
+      let newFileId = replied?.video?.file_id || null;
+      if (!newFileId && replied?.document && String(replied.document.mime_type || '').startsWith('video/')) {
+        newFileId = replied.document.file_id;
+      }
+
+      if (!newFileId) {
+        return ctx.reply(
+          'ℹ️ Qo‘llanma videosini yangilash uchun avval botga <b>video</b> yuboring, so‘ng o‘sha videoga <code>/set_guide_video</code> deb reply qiling.',
+          { parse_mode: 'HTML' }
+        );
+      }
+
+      saveGuideVideoFileId(newFileId, 'set_guide_video');
+      await ctx.reply(
+        '✅ <b>Qo‘llanma videosi muvaffaqiyatli yangilandi!</b>\n\nEndi barcha foydalanuvchilar "Qoidalar va yo‘riqnoma" tugmasini bosganda yangi video yuboriladi.',
+        { parse_mode: 'HTML' }
+      );
+    } catch (err) {
+      console.error('/set_guide_video xatoligi:', err.message);
+      await ctx.reply('⚠️ Videoni saqlashda xatolik yuz berdi.').catch(() => {});
+    }
+  });
+
+  // Also support sending a video directly with caption "/set_guide_video" (Admin-only)
+  bot.on('video', async (ctx, next) => {
+    try {
+      const caption = String(ctx.message?.caption || '').trim();
+      if (!/^\/set_guide_video(\s|@|$)/i.test(caption)) {
+        return typeof next === 'function' ? next() : undefined;
+      }
+      if (!isBotAdmin(ctx.from?.id)) {
+        return ctx.reply('⛔ Ushbu buyruq faqat liga adminlari uchun ruxsat etilgan.');
+      }
+      const newFileId = ctx.message?.video?.file_id;
+      if (newFileId) {
+        saveGuideVideoFileId(newFileId, 'set_guide_video');
+        await ctx.reply(
+          '✅ <b>Qo‘llanma videosi muvaffaqiyatli yangilandi!</b>\n\nEndi barcha foydalanuvchilar "Qoidalar va yo‘riqnoma" tugmasini bosganda yangi video yuboriladi.',
+          { parse_mode: 'HTML' }
+        );
+      }
+    } catch (err) {
+      console.error('video /set_guide_video xatoligi:', err.message);
+    }
   });
 
   // /qoidalar command
   bot.command('qoidalar', async (ctx) => {
-    const rules = db.getRulesText();
-    await ctx.reply(`<b>Rasmiy reglament:</b>\n\n${escapeHtml(rules)}`, {
-      parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [
-          [createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]
-        ]
-      }
-    });
+    await sendRulesAndGuide(ctx);
   });
 
-  // Callback query: view_rules
-  bot.action('view_rules', async (ctx) => {
-    await ctx.answerCbQuery();
-    const rules = db.getRulesText();
-    await ctx.reply(`<b>Rasmiy reglament:</b>\n\n${escapeHtml(rules)}`, {
-      parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: [
-          [createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]
-        ]
-      }
-    });
+  // Callback query: rules_and_guide (and legacy view_rules for older /start messages)
+  bot.action(['rules_and_guide', 'view_rules'], async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    await sendRulesAndGuide(ctx);
   });
 
   // Callback query: confirm_match_<id>
@@ -487,7 +650,7 @@ function initBot() {
             `Holat: Admin ko‘rib chiqishi kutilmoqda.`,
             {
               inline_keyboard: [
-                [createAppButton('⚙️ Admin panelda ko‘rish', `${config.miniAppUrl}?view=admin`)]
+                [createAppButton('⚙️ Admin panelda ko‘rish', buildMiniAppUrl({ tab: 'admin' }))]
               ]
             }
           ).catch(() => {});
@@ -519,7 +682,7 @@ function initBot() {
   bot.action(/^approve_payment_(\d+)$/, async (ctx) => {
     try {
       const adminTgId = String(ctx.from?.id || '');
-      if (!config.adminId.includes(adminTgId)) {
+      if (!isBotAdmin(adminTgId)) {
         return ctx.answerCbQuery('⛔ Faqat tasdiqlangan adminlar to‘lovni tasdiqlay oladi.', { show_alert: true });
       }
 
@@ -548,7 +711,7 @@ function initBot() {
           parse_mode: 'HTML',
           reply_markup: {
             inline_keyboard: [
-              [createAppButton('⚙️ Admin panel', `${config.miniAppUrl}?view=admin`)]
+              [createAppButton('⚙️ Admin panel', buildMiniAppUrl({ tab: 'admin' }))]
             ]
           }
         }
@@ -563,7 +726,7 @@ function initBot() {
   bot.action(/^reject_payment_(\d+)$/, async (ctx) => {
     try {
       const adminTgId = String(ctx.from?.id || '');
-      if (!config.adminId.includes(adminTgId)) {
+      if (!isBotAdmin(adminTgId)) {
         return ctx.answerCbQuery('⛔ Faqat tasdiqlangan adminlar to‘lovni rad eta oladi.', { show_alert: true });
       }
 
@@ -591,7 +754,7 @@ function initBot() {
           parse_mode: 'HTML',
           reply_markup: {
             inline_keyboard: [
-              [createAppButton('⚙️ Admin panel', `${config.miniAppUrl}?view=admin`)]
+              [createAppButton('⚙️ Admin panel', buildMiniAppUrl({ tab: 'admin' }))]
             ]
           }
         }
@@ -737,5 +900,12 @@ function initBot() {
 
 module.exports = {
   initBot,
-  getBot: () => bot
+  getBot: () => bot,
+  isBotAdmin,
+  buildMiniAppUrl,
+  getCachedGuideVideoFileId,
+  saveGuideVideoFileId,
+  sendRulesAndGuide,
+  GUIDE_VIDEO_PATH,
+  GUIDE_VIDEO_CAPTION
 };

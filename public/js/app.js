@@ -12,6 +12,7 @@ const App = {
   _userManuallyPickedLeague: false,
   currentUser: null,
   isAdmin: false,
+  _adminVerifiedByServer: false,
   paidEntryEnabled: false,
   spectatorMode: false,
   paymentStatus: 'none',
@@ -74,22 +75,54 @@ const App = {
 
     // Check URL parameters and saved session view (NO ?secret= / ?key= persistence!)
     const urlParams = new URLSearchParams(window.location.search);
-    const targetView = urlParams.get('view');
+    const targetTab = (urlParams.get('tab') || '').trim().toLowerCase();
+    const targetView = (urlParams.get('view') || '').trim().toLowerCase();
     const targetMatchId = urlParams.get('match_id');
     const savedView = sessionStorage.getItem('efootball_active_view');
 
-    const initialView = (targetView && ['standings', 'matches', 'profile', 'admin'].includes(targetView))
-      ? targetView
-      : (savedView && ['standings', 'matches', 'profile', 'admin'].includes(savedView))
-        ? savedView
-        : 'standings';
-
-    // 1. Check registration + user's own league + paid_entry_enabled setting
+    // 1. Check registration + user's own league + paid_entry_enabled + authoritative backend isAdmin
     try {
       await this.checkUserRegistration();
     } catch (e) { }
 
-    // 2. Decide whether to show Paid Entry 3-Step Stepper or open main view directly
+    // 2. Resolve initial view strictly AFTER backend admin verification
+    const requestedParam = targetTab || targetView;
+    const requestedAdmin = requestedParam === 'admin';
+    let canOpenAdmin = Boolean(this._adminVerifiedByServer);
+
+    // Double-check via /api/admin/auth/check if deep-linked to ?tab=admin and not yet verified
+    if (requestedAdmin && !canOpenAdmin && window.API?.checkAdminAuth) {
+      try {
+        const authRes = await API.checkAdminAuth();
+        if (authRes && authRes.authenticated === true) {
+          this.isAdmin = true;
+          this._adminVerifiedByServer = true;
+          canOpenAdmin = true;
+          try { localStorage.setItem('efootball_is_admin', '1'); } catch (e) {}
+        }
+      } catch (e) {
+        canOpenAdmin = false;
+      }
+    }
+
+    let initialView = 'standings';
+    if (requestedAdmin) {
+      // Admin opens Bento Admin Panel directly; non-admin silently lands on normal home screen
+      initialView = canOpenAdmin ? 'admin' : 'standings';
+      if (!canOpenAdmin) {
+        try {
+          if (savedView === 'admin') sessionStorage.removeItem('efootball_active_view');
+        } catch (e) {}
+      }
+    } else if (requestedParam && ['standings', 'matches', 'profile'].includes(requestedParam)) {
+      initialView = requestedParam;
+    } else if (savedView && ['standings', 'matches', 'profile'].includes(savedView)) {
+      initialView = savedView;
+    } else if (savedView === 'admin' && canOpenAdmin) {
+      initialView = 'admin';
+    }
+
+    // 3. Decide whether to show Paid Entry 3-Step Stepper or open main view directly
     if (
       this.paidEntryEnabled &&
       !this.currentUser &&
@@ -317,7 +350,9 @@ const App = {
     if (!hasAuthCreds) {
       this.currentUser = null;
       this.isAdmin = false;
+      this._adminVerifiedByServer = false;
       try {
+        localStorage.setItem('efootball_is_admin', '0');
         const lgs = await API.getLeagues();
         const aLg = (lgs?.leagues || []).find(l => l.code === 'A');
         if (aLg) this.paidEntryEnabled = Boolean(aLg.paid_entry_enabled);
@@ -330,6 +365,7 @@ const App = {
       const res = await API.getMyProfile();
       this.currentUser = res.participant || null;
       this.isAdmin = Boolean(res.isAdmin);
+      this._adminVerifiedByServer = Boolean(res.isAdmin);
       if (typeof res.paidEntryEnabled === 'boolean') {
         this.paidEntryEnabled = res.paidEntryEnabled;
       }
@@ -356,12 +392,14 @@ const App = {
       if (e.status === 401) {
         this.currentUser = null;
         this.isAdmin = false;
+        this._adminVerifiedByServer = false;
         try {
           localStorage.removeItem('efootball_current_user');
           localStorage.setItem('efootball_is_admin', '0');
         } catch (err) { }
         this.renderHeaderUser();
       } else {
+        this._adminVerifiedByServer = false;
         console.warn('Registration check failed:', e);
       }
       return this.currentUser;
