@@ -115,7 +115,7 @@ const PosterGenerator = {
     ctx.restore();
   },
 
-  drawClubEmblem(ctx, { img, name, color, isWithdrawn, cx, cy, size }) {
+  drawClubEmblem(ctx, { img, name, shortName, color, isWithdrawn, cx, cy, size }) {
     if (isWithdrawn) {
       this.drawBanVectorIcon(ctx, cx, cy, size);
       return;
@@ -131,19 +131,44 @@ const PosterGenerator = {
       return;
     }
 
-    // Fallback colored crest with initials
+    // Fallback colored Shield Monogram crest (e.g. PAX, NEF, NAS)
     const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? color : '#1569ff';
-    const initials = String(name || 'EF').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+    const monogram = window.UI?.clubMonogram
+      ? UI.clubMonogram(name, shortName)
+      : String(shortName || name || 'EF').replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase();
+
+    const w = size * 0.92;
+    const h = size;
+    const x0 = cx - w / 2;
+    const y0 = cy - h / 2;
+
     ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, size / 2, 0, Math.PI * 2);
+    ctx.moveTo(cx, y0);
+    ctx.lineTo(x0 + w, y0 + h * 0.16);
+    ctx.lineTo(x0 + w, y0 + h * 0.52);
+    ctx.quadraticCurveTo(x0 + w, y0 + h * 0.84, cx, y0 + h);
+    ctx.quadraticCurveTo(x0, y0 + h * 0.84, x0, y0 + h * 0.52);
+    ctx.lineTo(x0, y0 + h * 0.16);
+    ctx.closePath();
+
     ctx.fillStyle = safeColor;
     ctx.fill();
+
+    // Inner dark sheen for contrast
+    ctx.fillStyle = 'rgba(5, 8, 20, 0.32)';
+    ctx.fill();
+
+    ctx.lineWidth = Math.max(1.5, size * 0.05);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.stroke();
+
     ctx.fillStyle = '#ffffff';
-    ctx.font = `700 ${Math.round(size * 0.4)}px Rubik, sans-serif`;
+    const fontScale = monogram.length >= 3 ? 0.31 : 0.37;
+    ctx.font = `700 ${Math.round(size * fontScale)}px Rubik, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(initials, cx, cy + 1);
+    ctx.fillText(monogram, cx, cy + 1);
     ctx.restore();
   },
 
@@ -428,6 +453,7 @@ const PosterGenerator = {
         this.drawClubEmblem(ctx, {
           img: logoMap.get(pid) || null,
           name: displayClub,
+          shortName: row.club_short || '',
           color: row.club_badge_color,
           isWithdrawn,
           cx: emblemCx,
@@ -645,6 +671,7 @@ const PosterGenerator = {
         this.drawClubEmblem(ctx, {
           img: homeWithdrawn ? null : (logoByUrl.get(m.home_club_logo) || null),
           name: homeClub,
+          shortName: m.home_club_short || '',
           color: m.home_badge_color,
           isWithdrawn: homeWithdrawn,
           cx: homeLogoCx,
@@ -663,6 +690,7 @@ const PosterGenerator = {
         this.drawClubEmblem(ctx, {
           img: awayWithdrawn ? null : (logoByUrl.get(m.away_club_logo) || null),
           name: awayClub,
+          shortName: m.away_club_short || '',
           color: m.away_badge_color,
           isWithdrawn: awayWithdrawn,
           cx: awayLogoCx,

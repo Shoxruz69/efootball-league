@@ -209,7 +209,9 @@ function getClubsAvailability(_leagueId) {
     return {
       id: c.id,
       name: c.name,
+      city: c.city || null,
       shortName: c.shortName,
+      category: c.category || 'Boshqa',
       league: c.league,
       country: c.country,
       color: c.color,

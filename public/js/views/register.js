@@ -20,10 +20,9 @@ const RegisterModal = {
     clubs: [],
     loadingClubs: false,
     submitting: false,
-    leaguesList: [
-      'Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1',
-      'Primeira Liga', 'Eredivisie', 'Super Lig', 'Saudi Pro League',
-      'Brasileirao', 'Primera Division', 'MLS', 'Scottish Premiership'
+    categoriesList: [
+      "O'zbekiston", 'Angliya', 'Ispaniya', 'Italiya', 'Germaniya',
+      'Fransiya', 'Portugaliya/NL', 'Turkiya', 'Saudiya', 'Amerika', 'Boshqa'
     ]
   },
 
@@ -68,11 +67,11 @@ const RegisterModal = {
     try {
       const res = await API.getLeagueClubs(this.state.leagueCode);
       this.state.clubs = res.clubs || [];
-      if (Array.isArray(res.leaguesList) && res.leaguesList.length > 0) {
-        this.state.leaguesList = res.leaguesList;
+      if (Array.isArray(res.categoriesList) && res.categoriesList.length > 0) {
+        this.state.categoriesList = res.categoriesList;
       }
       const allChip = document.querySelector('#regClubFilterChips [data-filter="ALL"]');
-      if (allChip) allChip.textContent = `Hammasi (${this.state.clubs.length})`;
+      if (allChip) allChip.textContent = `Barchasi (${this.state.clubs.length})`;
     } catch (err) {
       UI.toast(err.message || "Klublarni yuklab bo'lmadi", 'error');
     } finally {
@@ -269,7 +268,7 @@ const RegisterModal = {
             type="search"
             id="regClubSearch"
             class="form-control reg-club-search-input"
-            placeholder="Klub qidirish (Arsenal, Real, PSG...)"
+            placeholder="Klub nomini yozing..."
             value="${this.escape(this.state.clubSearch)}"
             autocomplete="off"
             oninput="RegisterModal.onClubSearch(this.value)"
@@ -278,11 +277,11 @@ const RegisterModal = {
 
         <div class="club-filter-chips" id="regClubFilterChips">
           <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="RegisterModal.setFilter('ALL')">
-            Hammasi (${(this.state.clubs || []).length || 52})
+            Barchasi (${(this.state.clubs || []).length || 98})
           </button>
-          ${this.state.leaguesList.map(lg => `
-            <button type="button" class="club-filter-chip ${this.state.clubFilter === lg ? 'active' : ''}" data-filter="${this.escape(lg)}" onclick="RegisterModal.setFilter('${this.escape(lg)}')">
-              ${this.escape(lg)}
+          ${this.state.categoriesList.map(cat => `
+            <button type="button" class="club-filter-chip ${this.state.clubFilter === cat ? 'active' : ''}" data-filter="${this.escape(cat)}" onclick="RegisterModal.setFilter(this.getAttribute('data-filter'))">
+              ${this.escape(cat)}
             </button>
           `).join('')}
         </div>
@@ -333,8 +332,8 @@ const RegisterModal = {
     const filter = this.state.clubFilter;
     const q = this.state.clubSearch;
     const list = (this.state.clubs || []).filter(c => {
-      if (filter !== 'ALL' && c.league !== filter) return false;
-      if (q && !c.name.toLowerCase().includes(q) && !c.league.toLowerCase().includes(q) && !c.shortName.toLowerCase().includes(q)) return false;
+      if (filter !== 'ALL' && (c.category || 'Boshqa') !== filter) return false;
+      if (q && !UI.matchesClubSearch(c, q)) return false;
       return true;
     });
 
@@ -358,10 +357,12 @@ const RegisterModal = {
           ${c.is_taken ? `<span class="reg-club-band-badge">${this.escape(bandLabel)}</span>` : ''}
           ${isSelected ? `<span class="reg-club-check-badge">${UI.icon('check', 11)}</span>` : ''}
           <div class="reg-club-logo-box">
-            ${UI.clubLogoHtml(c.logo, c.name, c.color, 40)}
+            ${UI.clubLogoHtml(c.logo, c.name, c.color, 40, c.shortName)}
           </div>
           <span class="reg-club-tile-name">${this.escape(c.name)}</span>
-          ${c.is_taken && c.taken_by_name ? `<small class="reg-club-tile-owner">${this.escape(c.taken_by_name)}</small>` : ''}
+          ${c.is_taken && c.taken_by_name
+            ? `<small class="reg-club-tile-owner">${this.escape(c.taken_by_name)}</small>`
+            : (c.city ? `<small class="reg-club-tile-city">${this.escape(c.city)}</small>` : '')}
         </button>
       `;
     }).join('');

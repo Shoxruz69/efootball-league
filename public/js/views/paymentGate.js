@@ -13,10 +13,9 @@ const PaymentGateView = {
     clubFilter: 'ALL',
     clubSearch: '',
     clubs: [],
-    leaguesList: [
-      'Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1',
-      'Primeira Liga', 'Eredivisie', 'Super Lig', 'Saudi Pro League',
-      'Brasileirao', 'Primera Division', 'MLS', 'Scottish Premiership'
+    categoriesList: [
+      "O'zbekiston", 'Angliya', 'Ispaniya', 'Italiya', 'Germaniya',
+      'Fransiya', 'Portugaliya/NL', 'Turkiya', 'Saudiya', 'Amerika', 'Boshqa'
     ],
     nickname: '',
     receiptFile: null,
@@ -202,7 +201,7 @@ const PaymentGateView = {
           const clickable = isDone ? `onclick="PaymentGateView.goToStep(${s.num})"` : '';
           return `
             <button type="button" class="pg-step-pill ${cls}" ${clickable} ${isDone ? '' : 'tabindex="-1"'} aria-current="${isActive ? 'step' : 'false'}">
-              ${isDone ? '<span class="pg-step-check" aria-hidden="true">✓</span>' : ''}
+              ${isDone ? `<span class="pg-step-check" aria-hidden="true">${UI.icon('check', 12)}</span>` : ''}
               <span>${s.label}</span>
             </button>
             ${idx < steps.length - 1 ? `<span class="pg-step-line ${current > s.num ? 'done' : ''}" aria-hidden="true"></span>` : ''}
@@ -443,22 +442,22 @@ const PaymentGateView = {
 
         <div class="form-group">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <label class="form-label" style="margin:0;">Klubni tanlang (52 klub):</label>
+            <label class="form-label" style="margin:0;">Klubni tanlang (${(this.state.clubs || []).length || 98} klub):</label>
             <span id="pgSelectedClubBadge" style="font-size:11.5px;color:var(--cyan);font-weight:700;">${this.escape(this.getSelectedClubName())}</span>
           </div>
           <input
             type="search"
             id="pgClubSearch"
             class="form-control"
-            placeholder="Klub qidirish..."
+            placeholder="Klub nomini yozing..."
             value="${this.escape(this.state.clubSearch)}"
             style="margin-bottom:8px;padding:8px 11px;font-size:13px;"
             oninput="PaymentGateView.onStep3ClubSearch(this.value)"
           />
           <div class="club-filter-chips" id="pgClubFilterChips">
-            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('ALL')">Hammasi (${(this.state.clubs || []).length || 52})</button>
-            ${this.state.leaguesList.map(lg => `
-              <button type="button" class="club-filter-chip ${this.state.clubFilter === lg ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('${this.escape(lg)}')">${this.escape(lg)}</button>
+            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="PaymentGateView.setStep3ClubFilter('ALL')">Barchasi (${(this.state.clubs || []).length || 98})</button>
+            ${this.state.categoriesList.map(cat => `
+              <button type="button" class="club-filter-chip ${this.state.clubFilter === cat ? 'active' : ''}" data-filter="${this.escape(cat)}" onclick="PaymentGateView.setStep3ClubFilter(this.getAttribute('data-filter'))">${this.escape(cat)}</button>
             `).join('')}
           </div>
           <div class="club-picker-grid" id="pgClubGrid">
@@ -632,6 +631,11 @@ const PaymentGateView = {
     try {
       const res = await API.getLeagueClubs(this.state.leagueCode || 'A');
       this.state.clubs = res.clubs || [];
+      if (Array.isArray(res.categoriesList) && res.categoriesList.length > 0) {
+        this.state.categoriesList = res.categoriesList;
+      }
+      const allChip = document.querySelector('#pgClubFilterChips [data-filter="ALL"]');
+      if (allChip) allChip.textContent = `Barchasi (${this.state.clubs.length})`;
       if (grid) grid.innerHTML = this.renderStep3ClubsHtml();
       const badge = document.getElementById('pgSelectedClubBadge');
       if (badge) badge.textContent = this.getSelectedClubName();
@@ -640,13 +644,12 @@ const PaymentGateView = {
     }
   },
 
-  setStep3ClubFilter(lg) {
-    this.state.clubFilter = lg;
+  setStep3ClubFilter(cat) {
+    this.state.clubFilter = cat;
     const grid = document.getElementById('pgClubGrid');
     if (grid) grid.innerHTML = this.renderStep3ClubsHtml();
     document.querySelectorAll('#pgClubFilterChips .club-filter-chip').forEach(b => {
-      const txt = b.textContent.trim();
-      b.classList.toggle('active', (lg === 'ALL' && txt.startsWith('Hammasi')) || txt === lg);
+      b.classList.toggle('active', b.getAttribute('data-filter') === cat);
     });
   },
 
@@ -664,8 +667,8 @@ const PaymentGateView = {
     const filter = this.state.clubFilter;
     const q = this.state.clubSearch;
     const list = clubs.filter(c => {
-      if (filter !== 'ALL' && c.league !== filter) return false;
-      if (q && !c.name.toLowerCase().includes(q) && !c.league.toLowerCase().includes(q)) return false;
+      if (filter !== 'ALL' && (c.category || 'Boshqa') !== filter) return false;
+      if (q && !UI.matchesClubSearch(c, q)) return false;
       return true;
     });
     if (list.length === 0) {
@@ -677,10 +680,10 @@ const PaymentGateView = {
       const bandLabel = c.taken_in_league ? `BAND (${c.taken_in_league} Liga)` : 'BAND';
       return `
         <button type="button" class="club-pick-card ${cls}" id="pgClubCard_${this.escape(c.id)}" onclick="PaymentGateView.onClickStep3Club('${this.escape(c.id)}')">
-          ${UI.clubLogoHtml(c.logo, c.name, c.color, 28)}
+          ${UI.clubLogoHtml(c.logo, c.name, c.color, 28, c.shortName)}
           <div class="club-pick-meta">
             <strong>${this.escape(c.name)}</strong>
-            ${c.is_taken ? `<span class="club-taken-badge">${this.escape(bandLabel)} • ${this.escape(c.taken_by_name || 'Band')}</span>` : `<small>${this.escape(c.league)}</small>`}
+            ${c.is_taken ? `<span class="club-taken-badge">${this.escape(bandLabel)} • ${this.escape(c.taken_by_name || 'Band')}</span>` : `<small>${this.escape(c.city || c.league)}</small>`}
           </div>
         </button>
       `;

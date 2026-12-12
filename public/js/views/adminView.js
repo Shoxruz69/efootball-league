@@ -33,6 +33,11 @@ const AdminView = {
     pendingPuskasCount: 0,
     cups: { ucl: null, challenge: null },
     clubs: [],
+    clubCategories: [
+      "O'zbekiston", 'Angliya', 'Ispaniya', 'Italiya', 'Germaniya',
+      'Fransiya', 'Portugaliya/NL', 'Turkiya', 'Saudiya', 'Amerika', 'Boshqa'
+    ],
+    clubPickers: {},
     // Draw generator state
     drawRounds: 5,
     drawShuffle: true,
@@ -224,6 +229,9 @@ const AdminView = {
       this.state.pendingPuskasCount = overview.pendingPuskasCount ?? this.state.puskasPending.filter(g => g.status === 'pending').length;
       this.state.cups = overview.cups || { ucl: null, challenge: null };
       this.state.clubs = overview.clubs || [];
+      if (Array.isArray(overview.clubCategories) && overview.clubCategories.length > 0) {
+        this.state.clubCategories = overview.clubCategories;
+      }
       this.state.rulesText = overview.rules_text || overview.league?.rules || '';
 
       if (window.App && this.state.league) {
@@ -1265,24 +1273,177 @@ const AdminView = {
     listEl.innerHTML = this.renderActivePlayersHtml(filtered, standingsMap);
   },
 
-  buildClubSelectOptions(selectedClubId = null, currentParticipantId = null) {
+  initAdminClubPicker(prefix, selectedClubId = null, currentParticipantId = null) {
+    this.state.clubPickers[prefix] = {
+      selectedClubId: selectedClubId || '',
+      currentParticipantId: currentParticipantId || null,
+      filter: 'ALL',
+      search: ''
+    };
+  },
+
+  renderAdminClubPickerHtml(prefix, inputId) {
+    const pk = this.state.clubPickers[prefix] || { selectedClubId: '', currentParticipantId: null, filter: 'ALL', search: '' };
     const clubs = this.state.clubs || [];
-    const opts = ['<option value="">— Klub tanlanmagan —</option>'];
-    for (const c of clubs) {
-      const takenByOther = c.is_taken && c.taken_by_participant_id !== currentParticipantId;
-      const sel = c.id === selectedClubId ? 'selected' : '';
-      const leagueTag = c.taken_in_league ? ` (${c.taken_in_league} Liga)` : '';
-      opts.push(`<option value="${this.escape(c.id)}" ${sel} ${takenByOther ? 'disabled' : ''}>${this.escape(c.name)} (${this.escape(c.league)})${takenByOther ? ' — BAND' + this.escape(leagueTag) + ': ' + this.escape(c.taken_by_name) : ''}</option>`);
+    const cats = this.state.clubCategories || [];
+    const selClub = clubs.find(c => c.id === pk.selectedClubId) || null;
+
+    return `
+      <input type="hidden" id="${this.escape(inputId)}" value="${this.escape(pk.selectedClubId || '')}" />
+      <div class="admin-club-picker" id="adminClubPicker_${this.escape(prefix)}">
+        <div class="admin-club-selected-bar" id="adminClubSelected_${this.escape(prefix)}">
+          ${this.renderAdminClubSelectedHtml(prefix, selClub)}
+        </div>
+        <div class="admin-club-search-wrap">
+          <span class="admin-club-search-icon">${UI.icon('search', 14)}</span>
+          <input
+            type="search"
+            id="adminClubSearch_${this.escape(prefix)}"
+            class="form-control admin-club-search-input"
+            placeholder="Klub nomini yozing..."
+            value="${this.escape(pk.search || '')}"
+            autocomplete="off"
+            oninput="AdminView.onAdminClubSearch('${this.escape(prefix)}', this.value)"
+          />
+        </div>
+        <div class="club-filter-chips admin-club-chips" id="adminClubChips_${this.escape(prefix)}">
+          <button type="button" class="club-filter-chip ${pk.filter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="AdminView.setAdminClubFilter('${this.escape(prefix)}', 'ALL')">
+            Barchasi (${clubs.length})
+          </button>
+          ${cats.map(cat => `
+            <button type="button" class="club-filter-chip ${pk.filter === cat ? 'active' : ''}" data-filter="${this.escape(cat)}" onclick="AdminView.setAdminClubFilter('${this.escape(prefix)}', this.getAttribute('data-filter'))">
+              ${this.escape(cat)}
+            </button>
+          `).join('')}
+        </div>
+        <div class="admin-club-grid" id="adminClubGrid_${this.escape(prefix)}">
+          ${this.renderAdminClubListHtml(prefix)}
+        </div>
+      </div>
+    `;
+  },
+
+  renderAdminClubSelectedHtml(prefix, club) {
+    if (!club) {
+      return `<span class="admin-club-none">Klub tanlanmagan (${(this.state.clubs || []).length} ta klub)</span>`;
     }
-    return opts.join('');
+    return `
+      <div class="admin-club-sel-info">
+        ${UI.clubLogoHtml(club.logo, club.name, club.color, 22, club.shortName)}
+        <strong>${this.escape(club.name)}</strong>
+        <small>${this.escape(club.city || club.category || club.league)}</small>
+      </div>
+      <button type="button" class="admin-club-clear-btn" onclick="AdminView.clearAdminClub('${this.escape(prefix)}')" aria-label="Tozalash">
+        ${UI.icon('x', 13)}
+      </button>
+    `;
+  },
+
+  renderAdminClubListHtml(prefix) {
+    const pk = this.state.clubPickers[prefix];
+    if (!pk) return '';
+    const clubs = this.state.clubs || [];
+    const list = clubs.filter(c => {
+      if (pk.filter !== 'ALL' && (c.category || 'Boshqa') !== pk.filter) return false;
+      if (pk.search && !UI.matchesClubSearch(c, pk.search)) return false;
+      return true;
+    });
+
+    if (list.length === 0) {
+      return `<div class="admin-club-empty">Mos klub topilmadi.</div>`;
+    }
+
+    return list.map(c => {
+      const takenByOther = c.is_taken && c.taken_by_participant_id !== pk.currentParticipantId;
+      const isSelected = pk.selectedClubId === c.id && !takenByOther;
+      const cls = takenByOther ? 'is-taken' : (isSelected ? 'is-selected' : '');
+      const bandLabel = c.taken_in_league ? `Band (${c.taken_in_league})` : 'Band';
+      return `
+        <button
+          type="button"
+          class="admin-club-item ${cls}"
+          id="adminClubItem_${this.escape(prefix)}_${this.escape(c.id)}"
+          onclick="AdminView.selectAdminClub('${this.escape(prefix)}', '${this.escape(c.id)}')"
+        >
+          ${UI.clubLogoHtml(c.logo, c.name, c.color, 24, c.shortName)}
+          <span class="admin-club-item-meta">
+            <strong class="admin-club-item-name">${this.escape(c.name)}</strong>
+            ${takenByOther
+              ? `<small class="admin-club-item-band">${this.escape(bandLabel)} • ${this.escape(c.taken_by_name || '')}</small>`
+              : `<small class="admin-club-item-sub">${this.escape(c.city || c.category || c.league)}</small>`}
+          </span>
+        </button>
+      `;
+    }).join('');
+  },
+
+  setAdminClubFilter(prefix, cat) {
+    const pk = this.state.clubPickers[prefix];
+    if (!pk) return;
+    pk.filter = cat;
+    document.querySelectorAll(`#adminClubChips_${prefix} .club-filter-chip`).forEach(btn => {
+      btn.classList.toggle('active', btn.getAttribute('data-filter') === cat);
+    });
+    const grid = document.getElementById(`adminClubGrid_${prefix}`);
+    if (grid) grid.innerHTML = this.renderAdminClubListHtml(prefix);
+  },
+
+  onAdminClubSearch(prefix, val) {
+    const pk = this.state.clubPickers[prefix];
+    if (!pk) return;
+    pk.search = String(val || '').trim();
+    const grid = document.getElementById(`adminClubGrid_${prefix}`);
+    if (grid) grid.innerHTML = this.renderAdminClubListHtml(prefix);
+  },
+
+  selectAdminClub(prefix, clubId) {
+    const pk = this.state.clubPickers[prefix];
+    if (!pk) return;
+    const club = (this.state.clubs || []).find(c => c.id === clubId);
+    if (!club) return;
+    const takenByOther = club.is_taken && club.taken_by_participant_id !== pk.currentParticipantId;
+    if (takenByOther) {
+      const el = document.getElementById(`adminClubItem_${prefix}_${clubId}`);
+      if (el) {
+        el.classList.remove('club-shake');
+        void el.offsetWidth;
+        el.classList.add('club-shake');
+      }
+      const leagueTag = club.taken_in_league ? ` (${club.taken_in_league} Liga)` : '';
+      UI.toast(`Bu klub band${leagueTag}! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan.`, 'error', 3400);
+      return;
+    }
+    pk.selectedClubId = club.id;
+    const inputId = prefix === 'add' ? 'addPlayerClub' : 'editPlayerClub';
+    const hidden = document.getElementById(inputId);
+    if (hidden) hidden.value = club.id;
+    const selBar = document.getElementById(`adminClubSelected_${prefix}`);
+    if (selBar) selBar.innerHTML = this.renderAdminClubSelectedHtml(prefix, club);
+    const grid = document.getElementById(`adminClubGrid_${prefix}`);
+    if (grid) grid.innerHTML = this.renderAdminClubListHtml(prefix);
+  },
+
+  clearAdminClub(prefix) {
+    const pk = this.state.clubPickers[prefix];
+    if (!pk) return;
+    pk.selectedClubId = '';
+    const inputId = prefix === 'add' ? 'addPlayerClub' : 'editPlayerClub';
+    const hidden = document.getElementById(inputId);
+    if (hidden) hidden.value = '';
+    const selBar = document.getElementById(`adminClubSelected_${prefix}`);
+    if (selBar) selBar.innerHTML = this.renderAdminClubSelectedHtml(prefix, null);
+    const grid = document.getElementById(`adminClubGrid_${prefix}`);
+    if (grid) grid.innerHTML = this.renderAdminClubListHtml(prefix);
   },
 
   openAddPlayerModal() {
     this.closeAdminModal('adminAddPlayerModal');
+    this.initAdminClubPicker('add', '', null);
     const code = this.state.activeLeagueCode || 'A';
+    const totalClubs = (this.state.clubs || []).length || 98;
     const html = `
       <div class="modal-overlay ui-dialog-overlay" id="adminAddPlayerModal" onclick="if(event.target===this) AdminView.closeAdminModal('adminAddPlayerModal')">
-        <div class="modal-dialog">
+        <div class="modal-dialog" style="max-width:440px;">
           <span class="admin-eyebrow">${code} LIGA</span>
           <h3>Yangi o'yinchi qo'shish</h3>
           <p>O'yinchi, klub va (ixtiyoriy) boshlang'ich statistikasini kiriting.</p>
@@ -1292,12 +1453,12 @@ const AdminView = {
               <input type="text" id="addPlayerName" class="form-control" placeholder="Masalan: Jasur_eF" minlength="2" maxlength="32" required autocomplete="off" />
             </div>
             <div class="form-group">
-              <label class="form-label" for="addPlayerUsername">Telegram username (Ixtiyoriy)</label>
-              <input type="text" id="addPlayerUsername" class="form-control" placeholder="@username" maxlength="32" autocomplete="off" />
+              <label class="form-label" for="adminClubSearch_add">Klub (${totalClubs} ta klub)</label>
+              ${this.renderAdminClubPickerHtml('add', 'addPlayerClub')}
             </div>
             <div class="form-group">
-              <label class="form-label" for="addPlayerClub">Klub (32 klub)</label>
-              <select id="addPlayerClub" class="form-control">${this.buildClubSelectOptions()}</select>
+              <label class="form-label" for="addPlayerUsername">Telegram username (Ixtiyoriy)</label>
+              <input type="text" id="addPlayerUsername" class="form-control" placeholder="@username" maxlength="32" autocomplete="off" />
             </div>
             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;">
               <div>
@@ -1509,9 +1670,11 @@ const AdminView = {
     const p = this.state.active.find(x => x.id === participantId);
     if (!p) return;
     this.closeAdminModal('adminEditPlayerModal');
+    this.initAdminClubPicker('edit', p.club_id || '', p.id);
+    const totalClubs = (this.state.clubs || []).length || 98;
     const html = `
       <div class="modal-overlay ui-dialog-overlay" id="adminEditPlayerModal" onclick="if(event.target===this) AdminView.closeAdminModal('adminEditPlayerModal')">
-        <div class="modal-dialog">
+        <div class="modal-dialog" style="max-width:440px;">
           <h3>O'yinchini tahrirlash</h3>
           <p>Ism, @username, klub va baza statistikasini yangilang.</p>
           <form onsubmit="AdminView.submitEditPlayer(event, ${p.id})" style="text-align:left;">
@@ -1524,8 +1687,8 @@ const AdminView = {
               <input type="text" id="editPlayerUsername" class="form-control" value="${this.escape(p.username || '')}" placeholder="username" maxlength="32" autocomplete="off" />
             </div>
             <div class="form-group">
-              <label class="form-label" for="editPlayerClub">Klub</label>
-              <select id="editPlayerClub" class="form-control">${this.buildClubSelectOptions(p.club_id, p.id)}</select>
+              <label class="form-label" for="adminClubSearch_edit">Klub (${totalClubs} ta klub)</label>
+              ${this.renderAdminClubPickerHtml('edit', 'editPlayerClub')}
             </div>
             <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;">
               <div>

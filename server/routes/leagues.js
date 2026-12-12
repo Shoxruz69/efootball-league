@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../db');
-const { CLUB_LEAGUES, resolveClub } = require('../../data/clubs');
+const { CLUB_CATEGORIES, CLUB_LEAGUES, resolveClub } = require('../../data/clubs');
 const { calculateStandings } = require('../services/fixtureGenerator');
 const { parseRoundLocks, isRoundLockedForLeague } = require('../services/roundManager');
 const {
@@ -27,10 +27,12 @@ function formatMatchRow(m, league, isAdmin) {
     ...(isAdmin ? { home_telegram_id, away_telegram_id } : {}),
     home_club_id: homeClub ? homeClub.id : (m.home_club_id || null),
     home_club_name: homeClub ? homeClub.name : (m.home_club_name || ''),
+    home_club_short: homeClub ? homeClub.shortName : '',
     home_club_logo: homeClub ? homeClub.logo : null,
     home_badge_color: homeClub ? homeClub.color : (m.home_badge_color || '#19c9ff'),
     away_club_id: awayClub ? awayClub.id : (m.away_club_id || null),
     away_club_name: awayClub ? awayClub.name : (m.away_club_name || ''),
+    away_club_short: awayClub ? awayClub.shortName : '',
     away_club_logo: awayClub ? awayClub.logo : null,
     away_badge_color: awayClub ? awayClub.color : (m.away_badge_color || '#19c9ff'),
     isLocked: isRoundLockedForLeague(league, m.round),
@@ -88,6 +90,7 @@ router.get('/:code/clubs', (req, res) => {
         registration_open: league.registration_open !== 0,
         paid_entry_enabled: league.paid_entry_enabled === 1
       },
+      categoriesList: CLUB_CATEGORIES,
       leaguesList: CLUB_LEAGUES,
       total: clubs.length,
       takenCount,

@@ -401,19 +401,98 @@ const UI = {
   },
 
   /**
-   * Render club logo image with automatic colored-initials fallback if image fails or club unset.
+   * Normalize club search query (strips apostrophes, hyphens, accents) so
+   * e.g. "sogdiyona" matches "So'g'diyona", "qoqon" matches "Qo'qon-1912",
+   * "al hilal" matches "Al Hilol", "pakhtakor" matches "Paxtakor".
    */
-  clubLogoHtml(logoUrl, clubName, color = '#19c9ff', size = 26) {
+  normalizeClubQuery(str) {
+    return String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/['`‘’ʻʼ\-_.]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  },
+
+  /**
+   * Check whether a club matches a user search query.
+   */
+  matchesClubSearch(club, rawQuery) {
+    const q = this.normalizeClubQuery(rawQuery);
+    if (!q) return true;
+    const hay = this.normalizeClubQuery([
+      club.name,
+      club.city,
+      club.shortName,
+      club.category,
+      club.league,
+      club.country,
+      club.id === 'hil' ? 'al hilal' : '',
+      club.id === 'paxtakor' ? 'pakhtakor' : '',
+      club.id === 'okmk' ? 'agmk' : '',
+      club.id === 'buxoro' ? 'bukhara' : '',
+      club.id === 'sogdiyona' ? 'sogdiana' : '',
+      club.id === 'surxon' ? 'surkhon' : '',
+      club.id === 'xorazm' ? 'khorezm' : '',
+      club.id === 'qoqon_1912' ? 'kokand' : ''
+    ].filter(Boolean).join(' '));
+    return hay.includes(q);
+  },
+
+  /**
+   * Compute crisp 3-letter monogram (e.g. PAX, NEF, NAS, RMA) for shield fallback.
+   */
+  clubMonogram(clubName, shortName = '') {
+    const cleanShort = String(shortName || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 3);
+    if (cleanShort.length >= 2) return cleanShort;
+    const cleaned = String(clubName || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/['`‘’ʻʼ]/g, '')
+      .trim();
+    if (!cleaned) return 'EF';
+    const words = cleaned.split(/[\s\-]+/).filter(Boolean);
+    if (words.length >= 3) {
+      return (words[0][0] + words[1][0] + words[2][0]).toUpperCase();
+    }
+    if (words.length === 2) {
+      const a = words[0].replace(/[^a-zA-Z0-9]/g, '');
+      const b = words[1].replace(/[^a-zA-Z0-9]/g, '');
+      if (a.length <= 2) return (a + b).slice(0, 3).toUpperCase();
+      return (a.slice(0, 2) + b.slice(0, 1)).toUpperCase();
+    }
+    return words[0].replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'EF';
+  },
+
+  /**
+   * Render an inline SVG shield crest with 3-letter club monogram in the club's official color.
+   */
+  clubShieldSvgHtml(clubName, color = '#19c9ff', size = 26, shortName = '', hidden = false) {
     const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(String(color || '')) ? color : '#19c9ff';
+    const mono = this.clubMonogram(clubName, shortName);
+    const displayStyle = hidden ? 'display:none;' : 'display:inline-flex;';
+    const fontSize = mono.length >= 3 ? 11.5 : 13;
+    return `
+      <span class="club-shield-fallback" style="${displayStyle}width:${size}px;height:${size}px;" aria-label="${this.escape(clubName || mono)}">
+        <svg viewBox="0 0 40 44" width="${size}" height="${size}" aria-hidden="true">
+          <path d="M20 2 L36 7.5 V21.5 C36 31.8 29.2 38.6 20 42 C10.8 38.6 4 31.8 4 21.5 V7.5 Z" fill="${safeColor}" stroke="rgba(255,255,255,0.42)" stroke-width="2" stroke-linejoin="round"/>
+          <path d="M20 4.6 L33.5 9.2 V21.4 C33.5 30.2 27.6 36.1 20 39.1 C12.4 36.1 6.5 30.2 6.5 21.4 V9.2 Z" fill="rgba(5,8,20,0.34)"/>
+          <text x="20" y="25.5" text-anchor="middle" fill="#ffffff" font-family="Rubik, sans-serif" font-weight="700" font-size="${fontSize}" letter-spacing="0.4">${this.escape(mono)}</text>
+        </svg>
+      </span>
+    `;
+  },
+
+  /**
+   * Render club logo image with automatic colored SVG monogram shield fallback on error or missing URL.
+   */
+  clubLogoHtml(logoUrl, clubName, color = '#19c9ff', size = 26, shortName = '') {
     const rawName = String(clubName || '').trim();
-    const initials = rawName
-      ? rawName.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase()
-      : 'EF';
-    const safeLogo = (logoUrl && (logoUrl.startsWith('/assets/') || logoUrl.startsWith('https://'))) ? logoUrl : '';
-    const fontSize = Math.max(9, Math.round(size * 0.38));
+    const safeLogo = (logoUrl && (logoUrl.startsWith('/assets/') || logoUrl.startsWith('/logos/') || logoUrl.startsWith('https://'))) ? logoUrl : '';
 
     if (!safeLogo) {
-      return `<span class="club-logo-fallback" style="width:${size}px;height:${size}px;background:${safeColor};font-size:${fontSize}px;">${this.escape(initials)}</span>`;
+      return this.clubShieldSvgHtml(rawName, color, size, shortName, false);
     }
 
     return `
@@ -426,7 +505,7 @@ const UI = {
           loading="lazy"
           onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"
         />
-        <span class="club-logo-fallback" style="display:none;width:${size}px;height:${size}px;background:${safeColor};font-size:${fontSize}px;">${this.escape(initials)}</span>
+        ${this.clubShieldSvgHtml(rawName, color, size, shortName, true)}
       </span>
     `;
   },

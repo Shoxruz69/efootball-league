@@ -31,10 +31,10 @@ router.get('/', async (req, res) => {
       return res.status(400).json({ success: false, message: 'Logo URL kiritilmadi.' });
     }
 
-    // 1. Fast & safe local club PNG asset (/assets/clubs/<id>.png)
+    // 1. Fast & safe local club PNG/SVG/JPG/WEBP asset (/assets/clubs/<id>.png)
     if (rawUrl.startsWith('/assets/clubs/')) {
       const cleanRel = rawUrl.split('?')[0];
-      if (!/^\/assets\/clubs\/[a-z0-9_-]+\.(png|jpg|jpeg|webp)$/i.test(cleanRel)) {
+      if (!/^\/assets\/clubs\/[a-z0-9_-]+\.(png|jpg|jpeg|webp|svg)$/i.test(cleanRel)) {
         return res.status(400).json({ success: false, message: 'Noto‘g‘ri lokal logo yo‘li.' });
       }
       const fileName = path.basename(cleanRel);
@@ -42,13 +42,20 @@ router.get('/', async (req, res) => {
       if (!absPath.startsWith(LOCAL_CLUBS_DIR) || !fs.existsSync(absPath)) {
         return res.status(404).json({ success: false, message: 'Logo fayli topilmadi.' });
       }
-      const ext = path.extname(fileName).toLowerCase();
-      const mime = ext === '.webp' ? 'image/webp' : (ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png');
+      const buf = fs.readFileSync(absPath);
+      let mime = 'image/png';
+      if (buf.length >= 4 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+        mime = 'image/jpeg';
+      } else if (buf.length >= 12 && buf.slice(0, 4).toString() === 'RIFF' && buf.slice(8, 12).toString() === 'WEBP') {
+        mime = 'image/webp';
+      } else if (path.extname(fileName).toLowerCase() === '.svg') {
+        mime = 'image/svg+xml';
+      }
       res.setHeader('Content-Type', mime);
       res.setHeader('Access-Control-Allow-Origin', '*');
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       res.setHeader('Cache-Control', 'public, max-age=86400');
-      return fs.createReadStream(absPath).pipe(res);
+      return res.send(buf);
     }
 
     // 2. Strict allowlisted external HTTPS image URL

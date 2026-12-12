@@ -13,7 +13,7 @@ const { sendTelegramNotification, getBotInstance, escapeHtml } = require('../ser
 const { getPaymentConfig, approvePaymentRequest, rejectPaymentRequest } = require('../services/paymentService');
 const { resolveLeague, listActiveDivisions, enrichClubFields, findGlobalClubHolder, getClubsAvailability } = require('../services/leagueHelper');
 const { sendRoundOpenReminders } = require('../services/reminderService');
-const { getClubById, resolveClub, CLUBS } = require('../../data/clubs');
+const { getClubById, resolveClub, CLUBS, CLUB_CATEGORIES } = require('../../data/clubs');
 const { buildGroupTables, enrichCupMatch } = require('./cups');
 const { generatePlayoffBracket, advancePlayoffMatch } = require('../services/playoffService');
 
@@ -276,7 +276,8 @@ router.get('/overview', (req, res) => {
         ucl: loadCup('ucl'),
         challenge: loadCup('challenge')
       },
-      clubs: getClubsAvailability(league.id)
+      clubs: getClubsAvailability(league.id),
+      clubCategories: CLUB_CATEGORIES
     });
   } catch (err) {
     console.error('Admin overview xatoligi:', err);
