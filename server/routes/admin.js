@@ -2100,7 +2100,7 @@ router.put('/matches/:id', async (req, res) => {
       s = (h !== null && a !== null) ? 'submitted' : match.status;
     }
 
-    if (s === 'scheduled') {
+    if (s === 'scheduled' || s === 'cancelled') {
       h = null;
       a = null;
     }
@@ -2122,7 +2122,7 @@ router.put('/matches/:id', async (req, res) => {
     if (s === 'finished') {
       homeConfirmed = 1;
       awayConfirmed = 1;
-    } else if (s === 'scheduled') {
+    } else if (s === 'scheduled' || s === 'cancelled') {
       homeConfirmed = 0;
       awayConfirmed = 0;
     } else if (s === 'submitted') {
@@ -2177,6 +2177,9 @@ router.put('/matches/:id', async (req, res) => {
         }
       } catch (e) {}
 
+      checkAndAdvanceRound(match.league_id);
+      broadcast({ type: 'standings_updated', leagueId: match.league_id });
+    } else if (s === 'cancelled') {
       checkAndAdvanceRound(match.league_id);
       broadcast({ type: 'standings_updated', leagueId: match.league_id });
     } else if (wasFinished) {

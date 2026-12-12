@@ -1,15 +1,22 @@
 /**
- * Kengaytirilgan Dark-Mode Admin Panel (4 ta ichki tab + 4 Liga A/B/C/D boshqaruvi)
- * - Faqat Profil -> Admin Panel tugmasi orqali ochiladi (server-side API.checkAdminAuth() majburiy)
- * - 4 ta ichki pastki tab: Turlar, O'yinchilar, O'yinlar (qizil nizo+chek+so'rov badge), Sozlamalar
- * - Yuqorida doimiy "← Orqaga" tugmasi + A/B/C/D Liga switcher + 4 ta KPI karta
- * - Barcha tasdiqlash/kiritish oynalari custom dark-mode modal va UI.toast() orqali
+ * Admin Panel — Bento Karta Menyusi (Hub -> Ichki Sahifalar)
+ * - Faqat tasdiqlangan adminlar (6876312568, 103037146) uchun ochiq (API.checkAdminAuth() majburiy)
+ * - Doimiy tepa header: shield-check + Admin Panel + jonli liga holati + o'ngda Liga dropdown (A/B/C/D)
+ * - Hub (0 scroll): Tanlangan liga summary kartasi + 2x3 Bento Grid (6 ta karta)
+ * - 6 ta ichki sahifa (sticky "← Orqaga" + sarlavha):
+ *   1. rounds_scores   — Turlar va Hisob (Turlar boshqaruvi, Nizolar, O'yinlar, 3:0 texnik, Bekor qilish)
+ *   2. teams           — Jamoalar (Qidiruv, Qo'shish/Tahrir, Klub, Chetlatilgan, Zaxira)
+ *   3. poster          — Kanal Posteri (HD 1080x1350 PNG + Botga yuborish)
+ *   4. vip_puskas      — VIP va Puskas (VIP/To'lov cheklari, Ko'chirish so'rovlari, Puskas videolari)
+ *   5. rules_settings  — Qoidalar va Sozlama (Rasmiy reglament, Liga parametrlari, Pullik kirish, Mavsum)
+ *   6. schedule_import — Taqvim va Import (1/2 davra Berger generatori, Import, ChL/Chellenj setka)
+ * - 0 emoji (faqat Lucide SVG), custom dark-mode modal/toast (alert/confirm/prompt yo'q)
  */
 const AdminView = {
   state: {
     authorized: false,
     activeLeagueCode: 'A',
-    activeTab: 'rounds', // 'rounds' | 'players' | 'matches' | 'settings'
+    adminView: 'hub', // 'hub' | 'rounds_scores' | 'teams' | 'poster' | 'vip_puskas' | 'rules_settings' | 'schedule_import'
     divisions: [],
     league: null,
     active: [],
@@ -33,7 +40,7 @@ const AdminView = {
     drawUserEdited: false,
     // Filters
     playerSearch: '',
-    matchRoundFilter: 'all',
+    matchRoundFilter: null, // null = default to active current_round; 'all' = all rounds
     // Kanal Posteri Generator state (Admin-only)
     posterLeague: 'A',
     posterType: 'standings', // 'standings' | 'round'
@@ -42,26 +49,58 @@ const AdminView = {
     rulesText: ''
   },
 
+  SUBVIEW_META: {
+    rounds_scores:   { title: 'Turlar va Hisob',     icon: 'swords' },
+    teams:           { title: 'Jamoalar',            icon: 'users' },
+    poster:          { title: 'Kanal Posteri',       icon: 'image-plus' },
+    vip_puskas:      { title: 'VIP va Puskas',       icon: 'crown' },
+    rules_settings:  { title: 'Qoidalar va Sozlama', icon: 'scroll-text' },
+    schedule_import: { title: 'Taqvim va Import',    icon: 'calendar-range' }
+  },
+
   async render(container) {
     if (window.App?.activeLeagueCode && ['A', 'B', 'C', 'D'].includes(App.activeLeagueCode)) {
       this.state.activeLeagueCode = App.activeLeagueCode;
     }
+    this.state.adminView = 'hub';
+    const curCode = this.state.activeLeagueCode || 'A';
 
     container.innerHTML = `
-      <section class="view-section admin-panel-shell" id="adminPanelRoot">
-        <div class="admin-topbar">
-          <button class="admin-back-btn" id="adminBackBtn" onclick="AdminView.exitAdmin()" type="button">
-            <svg class="i" viewBox="0 0 24 24"><path d="M19 12H5"/><polyline points="12 19 5 12 12 5"/></svg>
-            <span>Orqaga</span>
-          </button>
-          <div class="admin-topbar-meta">
-            <span class="admin-topbar-badge">ADMIN PANEL</span>
-            <span class="admin-topbar-league" id="adminTopLeagueName">Tekshirilmoqda...</span>
+      <section class="view-section admin-panel-shell admin-bento-shell" id="adminPanelRoot">
+        <!-- Persistent Compact Admin Header -->
+        <header class="admin-topbar admin-topbar-bento" id="adminTopHeader">
+          <div class="admin-topbar-left">
+            <button
+              class="admin-exit-icon-btn"
+              id="adminBackBtn"
+              onclick="AdminView.handleTopBack()"
+              title="Orqaga"
+              aria-label="Orqaga"
+              type="button"
+            >
+              ${UI.icon('arrow-left', 16)}
+            </button>
+            <span class="admin-shield-badge" aria-hidden="true">${UI.icon('shield-check', 17)}</span>
+            <div class="admin-topbar-meta">
+              <strong class="admin-topbar-title">Admin Panel</strong>
+              <span class="admin-topbar-league" id="adminTopLeagueName">Tekshirilmoqda...</span>
+            </div>
           </div>
-          <button class="admin-icon-btn" onclick="AdminView.loadAdminData()" title="Yangilash" aria-label="Yangilash" type="button">
-            <svg class="i" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-          </button>
-        </div>
+
+          <div class="admin-topbar-right">
+            <select
+              id="adminLeagueDropdown"
+              class="admin-league-select"
+              aria-label="Ligani tanlash"
+              onchange="AdminView.switchDivision(this.value)"
+            >
+              ${['A', 'B', 'C', 'D'].map(c => `<option value="${c}" ${c === curCode ? 'selected' : ''}>${c} Liga</option>`).join('')}
+            </select>
+            <button class="admin-icon-btn" onclick="AdminView.loadAdminData()" title="Yangilash" aria-label="Yangilash" type="button">
+              ${UI.icon('refresh-cw', 15)}
+            </button>
+          </div>
+        </header>
 
         <div id="adminBodyArea">
           <div class="state-box" style="margin-top: 24px;">
@@ -77,10 +116,34 @@ const AdminView = {
     await this.loadAdminData(false);
   },
 
+  handleTopBack() {
+    if (this.state.adminView && this.state.adminView !== 'hub') {
+      this.openSubView('hub');
+      return;
+    }
+    this.exitAdmin();
+  },
+
   exitAdmin() {
     this.unmount();
     if (window.App) {
       App.navigateTo('profile');
+    }
+  },
+
+  openSubView(viewName) {
+    const valid = ['hub', 'rounds_scores', 'teams', 'poster', 'vip_puskas', 'rules_settings', 'schedule_import'];
+    if (!valid.includes(viewName)) return;
+    if (viewName === 'poster' && (!window.App || App.isAdmin !== true)) {
+      UI.toast('Faqat adminlar poster yarata oladi.', 'error');
+      return;
+    }
+    this.state.adminView = viewName;
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.renderDashboardBody();
+    const main = document.getElementById('mainContent');
+    if (main) {
+      try { main.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { main.scrollTop = 0; }
     }
   },
 
@@ -105,7 +168,7 @@ const AdminView = {
     if (!['A', 'B', 'C', 'D'].includes(code)) return;
     this.state.activeLeagueCode = code;
     this.state.drawUserEdited = false;
-    this.state.matchRoundFilter = 'all';
+    this.state.matchRoundFilter = null;
     if (window.App) App.setActiveLeague(code);
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
     this.loadAdminData(true);
@@ -186,13 +249,23 @@ const AdminView = {
       }
 
       const topName = document.getElementById('adminTopLeagueName');
+      const leagueStatusTxt = this.state.roundsInfo.length > 0
+        ? `${this.state.league?.current_round || 1}-tur faol`
+        : "Ro'yxatdan o'tish";
       if (topName) {
         topName.textContent = this.state.league
-          ? `${this.state.league.code || 'A'} Liga • ${this.state.league.season || '1-Mavsum'}`
+          ? `${code} Liga • ${leagueStatusTxt}`
           : 'Faol liga topilmadi';
       }
+      const leagueSelect = document.getElementById('adminLeagueDropdown');
+      if (leagueSelect && leagueSelect.value !== code) {
+        leagueSelect.value = code;
+      }
 
-      this.renderAdminBottomNav();
+      // Ensure legacy bottom nav is removed (Bento Hub replaces 4 bottom tabs)
+      const oldAdminNav = document.getElementById('adminBottomNav');
+      if (oldAdminNav) oldAdminNav.remove();
+
       this.renderDashboardBody();
     } catch (err) {
       console.error('Admin panel yuklash xatosi:', err);
@@ -215,132 +288,187 @@ const AdminView = {
       + (this.state.pendingPuskasCount || 0);
   },
 
-  renderAdminBottomNav() {
-    const appContainer = document.getElementById('appContainer');
-    if (!appContainer) return;
-
-    const alertsTotal = this.getPendingAlertsTotal();
-    const activeTab = this.state.activeTab;
-
-    let nav = document.getElementById('adminBottomNav');
-    if (!nav) {
-      nav = document.createElement('nav');
-      nav.id = 'adminBottomNav';
-      nav.className = 'admin-bottom-nav';
-      nav.setAttribute('aria-label', 'Admin Panel navigatsiyasi');
-      appContainer.appendChild(nav);
-    } else {
-      nav.className = 'admin-bottom-nav';
-    }
-
-    // Strictly 4 Admin Bottom Tabs: Turlar, O'yinchilar, O'yinlar, Sozlamalar
-    nav.innerHTML = `
-      <button class="admin-nav-btn ${activeTab === 'rounds' ? 'on' : ''}" data-admin-tab="rounds" onclick="AdminView.switchTab('rounds')" type="button">
-        <svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
-        <span>Turlar</span>
-      </button>
-
-      <button class="admin-nav-btn ${activeTab === 'players' ? 'on' : ''}" data-admin-tab="players" onclick="AdminView.switchTab('players')" type="button">
-        <svg class="i" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
-        <span>O'yinchilar</span>
-      </button>
-
-      <button class="admin-nav-btn ${activeTab === 'matches' ? 'on' : ''}" data-admin-tab="matches" onclick="AdminView.switchTab('matches')" type="button">
-        <span class="admin-nav-icon-wrap">
-          <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
-          ${alertsTotal > 0 ? `<em class="admin-nav-badge" id="adminAlertsBadge">${alertsTotal}</em>` : ''}
-        </span>
-        <span>O'yinlar</span>
-      </button>
-
-      <button class="admin-nav-btn ${activeTab === 'settings' ? 'on' : ''}" data-admin-tab="settings" onclick="AdminView.switchTab('settings')" type="button">
-        <svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        <span>Sozlamalar</span>
-      </button>
-    `;
+  getVipPuskasPendingCount() {
+    return (this.state.pendingPaymentsCount || 0)
+      + (this.state.pendingPostponesCount || 0)
+      + (this.state.pendingPuskasCount || 0);
   },
 
+  getLeagueFormatLabel() {
+    const l = this.state.league;
+    const code = this.state.activeLeagueCode || 'A';
+    const totRounds = this.state.roundsInfo.length || l?.total_rounds || 0;
+    const limit = l?.participant_limit || (code === 'A' ? 14 : 10);
+    if (totRounds > limit || code === 'A') return '2-davra';
+    return '1-davra';
+  },
+
+  // Backward-compatible tab switcher alias (maps old tab keys to new Bento sub-views)
   switchTab(tabName) {
-    if (!['rounds', 'players', 'matches', 'settings'].includes(tabName)) return;
-    this.state.activeTab = tabName;
-    try { window.TelegramService?.haptic('selection'); } catch (e) { }
-    this.renderAdminBottomNav();
-    this.renderTabContent();
+    const map = {
+      rounds: 'rounds_scores',
+      players: 'teams',
+      matches: 'rounds_scores',
+      settings: 'rules_settings'
+    };
+    this.openSubView(map[tabName] || 'hub');
   },
 
   renderDashboardBody() {
     const bodyArea = document.getElementById('adminBodyArea');
     if (!bodyArea) return;
 
-    const l = this.state.league;
-    const code = this.state.activeLeagueCode || 'A';
-    const activeCount = this.state.active.length;
-    const limit = l?.participant_limit || 14;
-    const curRound = l?.current_round || 1;
-    const totRounds = this.state.roundsInfo.length || l?.total_rounds || 0;
-    const totalMatches = this.state.matches.length;
-    const finishedMatches = this.state.matches.filter(m => m.status === 'finished').length;
-    const alertsTotal = this.getPendingAlertsTotal();
+    if (!this.state.adminView || this.state.adminView === 'hub') {
+      this.renderHubScreen(bodyArea);
+      return;
+    }
 
+    const meta = this.SUBVIEW_META[this.state.adminView] || { title: 'Admin', icon: 'settings' };
     bodyArea.innerHTML = `
-      <!-- 4-Division Switcher inside Admin Panel -->
-      <div class="league-switcher-bar" id="adminLeagueSwitcher" style="margin-bottom: 10px;">
-        ${['A', 'B', 'C', 'D'].map(c => {
-          const dInfo = (this.state.divisions || []).find(d => d.code === c);
-          const cnt = dInfo ? `${dInfo.active_count}` : '';
-          return `
-            <button
-              type="button"
-              class="league-tab-btn ${c === code ? 'active' : ''}"
-              data-admin-div="${c}"
-              onclick="AdminView.switchDivision('${c}')"
-            >
-              ${c} Liga${cnt !== '' ? ` <small style="opacity:0.75;">(${cnt})</small>` : ''}
-            </button>
-          `;
-        }).join('')}
+      <div class="admin-subpage-wrap" id="adminSubpageWrap">
+        <div class="admin-subpage-header" id="adminSubpageHeader">
+          <button type="button" class="admin-sub-back-btn" id="adminSubBackBtn" onclick="AdminView.openSubView('hub')">
+            ${UI.icon('arrow-left', 15)}
+            <span>Orqaga</span>
+          </button>
+          <div class="admin-sub-title">
+            ${UI.icon(meta.icon, 16)}
+            <h2>${this.escape(meta.title)}</h2>
+          </div>
+        </div>
+        <div id="adminTabPanel" class="admin-subpage-content"></div>
       </div>
-
-      <!-- 4 KPI Cards -->
-      <div class="admin-kpi-grid" id="adminKpiGrid">
-        <div class="admin-kpi-card">
-          <span class="admin-kpi-label">O'yinchi</span>
-          <strong class="admin-kpi-val">${activeCount}<span>/${limit}</span></strong>
-        </div>
-        <div class="admin-kpi-card">
-          <span class="admin-kpi-label">Joriy tur</span>
-          <strong class="admin-kpi-val">${totRounds > 0 ? curRound : '—'}<span>${totRounds > 0 ? '/' + totRounds : ''}</span></strong>
-        </div>
-        <div class="admin-kpi-card">
-          <span class="admin-kpi-label">O'yinlar</span>
-          <strong class="admin-kpi-val">${finishedMatches}<span>/${totalMatches}</span></strong>
-        </div>
-        <div class="admin-kpi-card ${alertsTotal > 0 ? 'is-alert' : ''}" onclick="AdminView.switchTab('matches')" style="cursor: pointer;">
-          <span class="admin-kpi-label">Navbat</span>
-          <strong class="admin-kpi-val ${alertsTotal > 0 ? 'text-loss' : ''}">${alertsTotal}</strong>
-        </div>
-      </div>
-
-      <!-- Active Tab Container -->
-      <div id="adminTabPanel"></div>
     `;
 
     this.renderTabContent();
+  },
+
+  /**
+   * 2-Variant: Compact 0-Scroll Bento Hub Screen
+   */
+  renderHubScreen(container) {
+    const l = this.state.league || {};
+    const code = this.state.activeLeagueCode || 'A';
+    const activeCount = this.state.active.length;
+    const limit = l.participant_limit || (code === 'A' ? 14 : 10);
+    const curRound = l.current_round || 1;
+    const hasRounds = this.state.roundsInfo.length > 0;
+    const formatLabel = this.getLeagueFormatLabel();
+    const disputesCount = (this.state.disputes || []).length;
+    const waitlistCount = (this.state.waitlist || []).length;
+    const vipPuskasCount = this.getVipPuskasPendingCount();
+    const isAdminFlag = Boolean(window.App && App.isAdmin === true);
+
+    const roundsSubtitle = hasRounds
+      ? `${curRound}-tur faol`
+      : "Taqvim yo'q";
+    const teamsSubtitle = `${activeCount}/${limit} jamoa`;
+    const vipSubtitle = vipPuskasCount > 0
+      ? `${vipPuskasCount} ta so'rov`
+      : "So'rov yo'q";
+
+    container.innerHTML = `
+      <div class="admin-hub-wrap" id="adminHubRoot">
+        <!-- 1. Compact Selected League Summary Card -->
+        <div class="admin-hub-hero" id="adminHubSummaryCard">
+          <div class="admin-hub-hero-info">
+            <span class="admin-eyebrow">TANLANGAN LIGA</span>
+            <h2>${this.escape(l.name || `${code} Liga`)}</h2>
+            <div class="admin-hub-meta-pills">
+              <span class="admin-hub-pill">${this.escape(formatLabel)}</span>
+              <span class="admin-hub-pill">${activeCount}/${limit} jamoa</span>
+              <span class="admin-hub-pill is-accent">${this.escape(hasRounds ? `${curRound}-tur` : "Ro'yxat")}</span>
+            </div>
+          </div>
+          <div class="admin-hub-letter" aria-hidden="true">${this.escape(code)}</div>
+        </div>
+
+        <!-- 2. 2-Column Bento Menu Grid (6 Cards, 0 Scroll) -->
+        <div class="admin-bento-grid" id="adminBentoGrid">
+          <button type="button" class="admin-bento-card" data-bento="rounds_scores" onclick="AdminView.openSubView('rounds_scores')">
+            <div class="admin-bento-top">
+              <span class="admin-bento-icon is-cyan">${UI.icon('swords', 20)}</span>
+              ${disputesCount > 0 ? `<span class="admin-bento-badge is-danger">${disputesCount}</span>` : ''}
+            </div>
+            <strong class="admin-bento-title">Turlar va Hisob</strong>
+            <span class="admin-bento-sub">${this.escape(roundsSubtitle)}</span>
+          </button>
+
+          <button type="button" class="admin-bento-card" data-bento="teams" onclick="AdminView.openSubView('teams')">
+            <div class="admin-bento-top">
+              <span class="admin-bento-icon is-blue">${UI.icon('users', 20)}</span>
+              ${waitlistCount > 0 ? `<span class="admin-bento-badge is-info">+${waitlistCount}</span>` : ''}
+            </div>
+            <strong class="admin-bento-title">Jamoalar</strong>
+            <span class="admin-bento-sub">${this.escape(teamsSubtitle)}</span>
+          </button>
+
+          ${isAdminFlag ? `
+            <button type="button" class="admin-bento-card" data-bento="poster" onclick="AdminView.openSubView('poster')">
+              <div class="admin-bento-top">
+                <span class="admin-bento-icon is-accent">${UI.icon('image-plus', 20)}</span>
+                <span class="admin-bento-tag">4:5</span>
+              </div>
+              <strong class="admin-bento-title">Kanal Posteri</strong>
+              <span class="admin-bento-sub">HD PNG + Bot</span>
+            </button>
+          ` : ''}
+
+          <button type="button" class="admin-bento-card" data-bento="vip_puskas" onclick="AdminView.openSubView('vip_puskas')">
+            <div class="admin-bento-top">
+              <span class="admin-bento-icon is-gold">${UI.icon('crown', 20)}</span>
+              ${vipPuskasCount > 0 ? `<span class="admin-bento-badge is-danger">${vipPuskasCount}</span>` : ''}
+            </div>
+            <strong class="admin-bento-title">VIP va Puskas</strong>
+            <span class="admin-bento-sub">${this.escape(vipSubtitle)}</span>
+          </button>
+
+          <button type="button" class="admin-bento-card" data-bento="rules_settings" onclick="AdminView.openSubView('rules_settings')">
+            <div class="admin-bento-top">
+              <span class="admin-bento-icon is-win">${UI.icon('scroll-text', 20)}</span>
+            </div>
+            <strong class="admin-bento-title">Qoidalar va Sozlama</strong>
+            <span class="admin-bento-sub">Reglament</span>
+          </button>
+
+          <button type="button" class="admin-bento-card" data-bento="schedule_import" onclick="AdminView.openSubView('schedule_import')">
+            <div class="admin-bento-top">
+              <span class="admin-bento-icon is-purple">${UI.icon('calendar-range', 20)}</span>
+            </div>
+            <strong class="admin-bento-title">Taqvim va Import</strong>
+            <span class="admin-bento-sub">1/2 davra</span>
+          </button>
+        </div>
+      </div>
+    `;
   },
 
   renderTabContent() {
     const panel = document.getElementById('adminTabPanel');
     if (!panel) return;
 
-    if (this.state.activeTab === 'rounds') {
-      this.renderRoundsTab(panel);
-    } else if (this.state.activeTab === 'players') {
+    const v = this.state.adminView;
+    if (v === 'rounds_scores') {
+      this.renderRoundsScoresPage(panel);
+    } else if (v === 'teams') {
       this.renderPlayersTab(panel);
-    } else if (this.state.activeTab === 'matches') {
-      this.renderMatchesTab(panel);
-    } else if (this.state.activeTab === 'settings') {
+    } else if (v === 'poster') {
+      this.renderPosterPage(panel);
+    } else if (v === 'vip_puskas') {
+      this.renderVipPuskasPage(panel);
+    } else if (v === 'rules_settings') {
       this.renderSettingsTab(panel);
+    } else if (v === 'schedule_import') {
+      this.renderScheduleImportPage(panel);
     }
+  },
+
+  renderPosterPage(panel) {
+    if (!window.App || App.isAdmin !== true) {
+      panel.innerHTML = `<div class="admin-card"><div class="admin-empty-text">Faqat adminlar uchun ruxsat etilgan.</div></div>`;
+      return;
+    }
+    panel.innerHTML = this.renderPosterGeneratorCardHtml();
   },
 
   // =========================================================================
@@ -517,9 +645,9 @@ const AdminView = {
   },
 
   // =========================================================================
-  // TAB 1: TURLAR (Auto-Taqvim + Rounds Management + ChL / Chellenj Generator)
+  // SUB-PAGE 6: TAQVIM VA IMPORT (1/2 Davra Berger + Import + ChL/Chellenj)
   // =========================================================================
-  renderRoundsTab(panel) {
+  renderScheduleImportPage(panel) {
     const n = this.state.active.length;
     const code = this.state.activeLeagueCode || 'A';
     const oneCycle = n >= 2 ? (n % 2 === 0 ? n - 1 : n) : 5;
@@ -529,7 +657,6 @@ const AdminView = {
     const totalMatchesEst = perRound * roundsVal;
     const isOdd = n >= 2 && n % 2 !== 0;
 
-    const roundsInfo = this.state.roundsInfo || [];
     const quickChips = [
       { label: `1 davra (${oneCycle})`, val: oneCycle },
       { label: `2 davra (${twoCycle})`, val: twoCycle },
@@ -540,11 +667,8 @@ const AdminView = {
 
     const ucl = this.state.cups?.ucl;
     const challenge = this.state.cups?.challenge;
-    const posterCardHtml = (window.App && App.isAdmin === true) ? this.renderPosterGeneratorCardHtml() : '';
 
     panel.innerHTML = `
-      ${posterCardHtml}
-
       <!-- Auto-Schedule Generator Card -->
       <div class="admin-card">
         <div class="admin-card-head">
@@ -647,55 +771,21 @@ const AdminView = {
         </button>
       </div>
 
-      <!-- Existing Rounds List -->
+      <!-- Bulk Resume / Import Card -->
       <div class="admin-card">
         <div class="admin-card-head">
           <div>
-            <span class="admin-eyebrow">MAVJUD TURLAR (${code} LIGA)</span>
-            <h3>Turlar boshqaruvi (${roundsInfo.length})</h3>
+            <span class="admin-eyebrow">DAVOM ETTIRISH / IMPORT • ${code} LIGA</span>
+            <h3>Kelgan joyidan import qilish</h3>
           </div>
-          <button type="button" class="pill admin-sm-pill" onclick="AdminView.appendRound()" ${n < 2 ? 'disabled' : ''}>
-            +1 Tur qo'shish
-          </button>
         </div>
-
-        ${roundsInfo.length === 0 ? `
-          <div class="admin-empty-text">Hali birorta tur yaratilmagan. Yuqoridan turlar sonini tanlab taqvim tuzing.</div>
-        ` : `
-          <div class="admin-list-stack">
-            ${roundsInfo.map(r => `
-              <div class="admin-round-item ${r.isCurrent ? 'is-current' : ''}">
-                <div class="admin-round-top">
-                  <div class="admin-round-title">
-                    <strong>${r.round}-tur</strong>
-                    ${r.isCurrent ? '<span class="admin-badge badge-cyan">Faol</span>' : ''}
-                    <span class="admin-badge ${r.isLocked ? 'badge-warn' : 'badge-win'}">${r.isLocked ? 'Yopiq' : 'Ochiq'}</span>
-                  </div>
-                  <span class="admin-round-stat">${r.finishedMatches}/${r.totalMatches} o'yin</span>
-                </div>
-
-                <div class="admin-round-actions">
-                  ${r.withdrawnPending > 0 ? `
-                    <button type="button" class="admin-mini-btn btn-win-outline" onclick="AdminView.settleWithdrawnRound(${r.round})" title="Chiqib ketgan jamoaga qarshi o'yinni 3:0 qilish">
-                      3:0 Texnik
-                    </button>
-                  ` : ''}
-                  ${!r.isCurrent ? `
-                    <button type="button" class="admin-mini-btn btn-accent" onclick="AdminView.setCurrentRound(${r.round})">
-                      Faol qilish
-                    </button>
-                  ` : ''}
-                  <button type="button" class="admin-mini-btn" onclick="AdminView.toggleRoundLock(${r.round}, ${!r.isLocked})">
-                    ${r.isLocked ? 'Ochish' : 'Yopish'}
-                  </button>
-                  <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.deleteRound(${r.round})" title="Turni o'chirish" aria-label="${r.round}-turni o'chirish">
-                    ${UI.icon('x', 13)}
-                  </button>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        `}
+        <p style="font-size:12px;color:var(--text-secondary);margin-bottom:12px;line-height:1.45;">
+          Davom etayotgan ligalarning jamoalari, o'ynalgan turlari va ochkolarini CSV / matn formatida bir martada yuklash.
+        </p>
+        <button type="button" class="pill on" style="width:100%;" onclick="AdminView.openImportModal()">
+          ${UI.icon('upload', 15)}
+          <span>Import oynasini ochish</span>
+        </button>
       </div>
 
       <!-- 1-Click ChL & Challenge League Cups Card -->
@@ -1609,119 +1699,37 @@ const AdminView = {
     return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   },
 
-  renderMatchesTab(panel) {
+  // =========================================================================
+  // SUB-PAGE 1: TURLAR VA HISOB (Turlar boshqaruvi + Nizolar + Uchrashuvlar)
+  // =========================================================================
+  renderRoundsScoresPage(panel) {
+    const code = this.state.activeLeagueCode || 'A';
+    const n = this.state.active.length;
+    const roundsInfo = this.state.roundsInfo || [];
     const disputes = this.state.disputes || [];
     const matches = this.state.matches || [];
-    const pendingPayments = (this.state.payments || []).filter(p => p.status === 'pending');
-    const recentPayments = (this.state.payments || []).filter(p => p.status !== 'pending').slice(0, 8);
-    const pendingPostpones = (this.state.postpones || []).filter(p => p.status === 'pending');
-    const pendingPuskas = (this.state.puskasPending || []).filter(g => g.status === 'pending');
+    const curRound = this.state.league?.current_round || 1;
+    const maxRound = roundsInfo.length > 0 ? roundsInfo[roundsInfo.length - 1].round : 0;
+    const nextRoundNum = curRound < maxRound ? curRound + 1 : null;
 
     const rounds = Array.from(new Set(matches.map(m => m.round))).sort((a, b) => a - b);
-    const selectedRound = this.state.matchRoundFilter;
+    const selectedRound = (this.state.matchRoundFilter === null || this.state.matchRoundFilter === undefined)
+      ? (rounds.includes(curRound) ? String(curRound) : 'all')
+      : String(this.state.matchRoundFilter);
     const filteredMatches = selectedRound === 'all'
       ? matches
       : matches.filter(m => String(m.round) === String(selectedRound));
 
     panel.innerHTML = `
-      <!-- 1. Pending Payment & VIP Receipts Queue -->
-      <div class="admin-card ${pendingPayments.length > 0 ? 'admin-card-alert' : ''}" id="adminPaymentsQueueCard">
-        <div class="admin-card-head">
-          <div>
-            <span class="admin-eyebrow ${pendingPayments.length > 0 ? 'text-loss' : ''}">TO'LOV VA VIP CHEKLARI</span>
-            <h3>Kutilayotgan cheklar (${pendingPayments.length})</h3>
-          </div>
-        </div>
-        ${pendingPayments.length === 0 ? `
-          <div class="admin-empty-text">Kutilayotgan to'lov/VIP cheklari yo'q.</div>
-        ` : `
-          <div class="admin-list-stack">
-            ${pendingPayments.map(p => this.renderPaymentCardHtml(p, true)).join('')}
-          </div>
-        `}
-        ${recentPayments.length > 0 ? `
-          <details style="margin-top:10px;">
-            <summary style="font-size:12px;color:var(--text-secondary);cursor:pointer;">Oxirgi ko'rib chiqilgan cheklar (${recentPayments.length})</summary>
-            <div class="admin-list-stack" style="margin-top:8px;">
-              ${recentPayments.map(p => this.renderPaymentCardHtml(p, false)).join('')}
-            </div>
-          </details>
-        ` : ''}
-      </div>
-
-      <!-- 2. VIP Match Postpone Requests -->
-      ${pendingPostpones.length > 0 ? `
+      <!-- 1. Disputes Queue (shown prominently at top when any exist) -->
+      ${disputes.length > 0 ? `
         <div class="admin-card admin-card-alert">
           <div class="admin-card-head">
             <div>
-              <span class="admin-eyebrow text-loss">VIP O'YIN KO'CHIRISH</span>
-              <h3>So'rovlar (${pendingPostpones.length})</h3>
+              <span class="admin-eyebrow text-loss">NIZOLAR NAVBATI</span>
+              <h3>E'tirozli uchrashuvlar (${disputes.length})</h3>
             </div>
           </div>
-          <div class="admin-list-stack">
-            ${pendingPostpones.map(pr => `
-              <div class="admin-dispute-item">
-                <div class="admin-round-top">
-                  <strong class="text-white">${this.escape(pr.league_code || 'A')} Liga • ${pr.round}-tur: ${this.escape(pr.home_club || pr.home_name)} vs ${this.escape(pr.away_club || pr.away_name)}</strong>
-                  <span class="admin-badge badge-warn">VIP</span>
-                </div>
-                <div class="admin-dispute-reason">
-                  So'rovchi: <b>${this.escape(pr.requester_name || '')}</b> • Sabab: ${this.escape(pr.reason)}
-                  ${pr.proposed_time ? `<br>Taklif vaqti: <b>${this.escape(pr.proposed_time)}</b>` : ''}
-                </div>
-                <div class="admin-payment-actions">
-                  <button type="button" class="admin-pay-approve-btn" onclick="AdminView.resolvePostpone(${pr.id}, 'approve')">${UI.icon('check', 13)} <span>Tasdiqlash</span></button>
-                  <button type="button" class="admin-pay-reject-btn" onclick="AdminView.resolvePostpone(${pr.id}, 'reject')">${UI.icon('x', 13)} <span>Rad etish</span></button>
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      ` : ''}
-
-      <!-- 3. Pending Puskas Videos Queue -->
-      ${pendingPuskas.length > 0 ? `
-        <div class="admin-card admin-card-alert">
-          <div class="admin-card-head">
-            <div>
-              <span class="admin-eyebrow text-loss">PUSKAS VIDEOLARI</span>
-              <h3>Tasdiqlash navbati (${pendingPuskas.length})</h3>
-            </div>
-          </div>
-          <div class="admin-list-stack">
-            ${pendingPuskas.map(g => {
-              const safeVid = (g.video_url && (g.video_url.startsWith('/uploads/') || g.video_url.startsWith('/api/media/'))) ? g.video_url : '';
-              return `
-                <div class="admin-dispute-item">
-                  <div class="admin-round-top">
-                    <strong class="text-white">${this.escape(g.title)}</strong>
-                    <span class="admin-badge badge-cyan">${g.duration_sec || 15}s</span>
-                  </div>
-                  <div style="font-size:12px;color:var(--text-secondary);margin:4px 0 8px;">${this.escape(g.player_name)} ${g.club_name ? '• ' + this.escape(g.club_name) : ''}</div>
-                  ${safeVid ? `<video class="puskas-video" controls playsinline preload="metadata" src="${this.escape(safeVid)}" style="margin-bottom:8px;"></video>` : ''}
-                  <div class="admin-payment-actions">
-                    <button type="button" class="admin-pay-approve-btn" onclick="AdminView.resolvePuskas(${g.id}, 'approve')">${UI.icon('check', 13)} <span>Tasdiqlash</span></button>
-                    <button type="button" class="admin-pay-reject-btn" onclick="AdminView.resolvePuskas(${g.id}, 'reject')">${UI.icon('x', 13)} <span>Rad etish</span></button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </div>
-      ` : ''}
-
-      <!-- 4. Disputes Queue -->
-      <div class="admin-card ${disputes.length > 0 ? 'admin-card-alert' : ''}">
-        <div class="admin-card-head">
-          <div>
-            <span class="admin-eyebrow ${disputes.length > 0 ? 'text-loss' : ''}">NIZOLAR NAVBATI</span>
-            <h3>E'tirozli uchrashuvlar (${disputes.length})</h3>
-          </div>
-        </div>
-
-        ${disputes.length === 0 ? `
-          <div class="admin-empty-text">Hozirda nizoli uchrashuvlar yo‘q.</div>
-        ` : `
           <div class="admin-list-stack">
             ${disputes.map(d => `
               <div class="admin-dispute-item">
@@ -1742,27 +1750,32 @@ const AdminView = {
               </div>
             `).join('')}
           </div>
-        `}
-      </div>
+        </div>
+      ` : ''}
 
-      <!-- 5. All Matches by Round Chips -->
+      <!-- 2. Matches & Scores by Round -->
       <div class="admin-card">
         <div class="admin-card-head">
           <div>
-            <span class="admin-eyebrow">TAQVIM VA HISOBLAR (${this.state.activeLeagueCode} LIGA)</span>
-            <h3>Barcha uchrashuvlar (${filteredMatches.length})</h3>
+            <span class="admin-eyebrow">O'YINLAR VA HISOBLAR (${code} LIGA)</span>
+            <h3>Uchrashuvlar (${filteredMatches.length})</h3>
           </div>
+          ${nextRoundNum ? `
+            <button type="button" class="admin-mini-btn btn-accent" onclick="AdminView.setCurrentRound(${nextRoundNum})">
+              ${nextRoundNum}-turga o'tish
+            </button>
+          ` : ''}
         </div>
 
         <div class="chips-scroll-bar" style="padding-bottom: 10px;">
           <button type="button" class="admin-chip ${selectedRound === 'all' ? 'active' : ''}" onclick="AdminView.setMatchRoundFilter('all')">Barchasi</button>
           ${rounds.map(r => `
-            <button type="button" class="admin-chip ${String(selectedRound) === String(r) ? 'active' : ''}" onclick="AdminView.setMatchRoundFilter('${r}')">${r}-tur</button>
+            <button type="button" class="admin-chip ${String(selectedRound) === String(r) ? 'active' : ''}" onclick="AdminView.setMatchRoundFilter('${r}')">${r}-tur${r === curRound ? ' •' : ''}</button>
           `).join('')}
         </div>
 
         ${filteredMatches.length === 0 ? `
-          <div class="admin-empty-text">Uchrashuvlar topilmadi.</div>
+          <div class="admin-empty-text">Uchrashuvlar topilmadi. Taqvim tuzish uchun "Taqvim va Import" bo'limidan foydalaning.</div>
         ` : `
           <div class="admin-list-stack">
             ${filteredMatches.map(m => {
@@ -1795,6 +1808,177 @@ const AdminView = {
             }).join('')}
           </div>
         `}
+      </div>
+
+      <!-- 3. Rounds Management List -->
+      <div class="admin-card">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">MAVJUD TURLAR (${code} LIGA)</span>
+            <h3>Turlar boshqaruvi (${roundsInfo.length})</h3>
+          </div>
+          <button type="button" class="pill admin-sm-pill" onclick="AdminView.appendRound()" ${n < 2 ? 'disabled' : ''}>
+            +1 Tur
+          </button>
+        </div>
+
+        ${roundsInfo.length === 0 ? `
+          <div class="admin-empty-text">Hali birorta tur yaratilmagan. "Taqvim va Import" bo'limidan taqvim tuzing.</div>
+        ` : `
+          <div class="admin-list-stack">
+            ${roundsInfo.map(r => `
+              <div class="admin-round-item ${r.isCurrent ? 'is-current' : ''}">
+                <div class="admin-round-top">
+                  <div class="admin-round-title">
+                    <strong>${r.round}-tur</strong>
+                    ${r.isCurrent ? '<span class="admin-badge badge-cyan">Faol</span>' : ''}
+                    <span class="admin-badge ${r.isLocked ? 'badge-warn' : 'badge-win'}">${r.isLocked ? 'Yopiq' : 'Ochiq'}</span>
+                  </div>
+                  <span class="admin-round-stat">${r.finishedMatches}/${r.totalMatches} o'yin</span>
+                </div>
+
+                <div class="admin-round-actions">
+                  ${r.withdrawnPending > 0 ? `
+                    <button type="button" class="admin-mini-btn btn-win-outline" onclick="AdminView.settleWithdrawnRound(${r.round})" title="Chiqib ketgan jamoaga qarshi o'yinni 3:0 qilish">
+                      3:0 Texnik
+                    </button>
+                  ` : ''}
+                  ${!r.isCurrent ? `
+                    <button type="button" class="admin-mini-btn btn-accent" onclick="AdminView.setCurrentRound(${r.round})">
+                      Faol qilish
+                    </button>
+                  ` : ''}
+                  <button type="button" class="admin-mini-btn" onclick="AdminView.toggleRoundLock(${r.round}, ${!r.isLocked})">
+                    ${r.isLocked ? 'Ochish' : 'Yopish'}
+                  </button>
+                  <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.deleteRound(${r.round})" title="Turni o'chirish" aria-label="${r.round}-turni o'chirish">
+                    ${UI.icon('x', 13)}
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      </div>
+    `;
+  },
+
+  // =========================================================================
+  // SUB-PAGE 4: VIP VA PUSKAS (VIP Cheklar + Ko'chirish + Puskas Videolari)
+  // =========================================================================
+  renderVipPuskasPage(panel) {
+    const pendingPayments = (this.state.payments || []).filter(p => p.status === 'pending');
+    const recentPayments = (this.state.payments || []).filter(p => p.status !== 'pending').slice(0, 10);
+    const pendingPostpones = (this.state.postpones || []).filter(p => p.status === 'pending');
+    const allPuskas = this.state.puskasPending || [];
+    const pendingPuskas = allPuskas.filter(g => g.status === 'pending');
+    const reviewedPuskas = allPuskas.filter(g => g.status !== 'pending').slice(0, 8);
+
+    panel.innerHTML = `
+      <!-- 1. Pending VIP & Entry Payment Receipts Queue -->
+      <div class="admin-card ${pendingPayments.length > 0 ? 'admin-card-alert' : ''}" id="adminPaymentsQueueCard">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow ${pendingPayments.length > 0 ? 'text-loss' : ''}">VIP (29 000 / 49 000) VA TO'LOV CHEKLARI</span>
+            <h3>Kutilayotgan cheklar (${pendingPayments.length})</h3>
+          </div>
+        </div>
+        ${pendingPayments.length === 0 ? `
+          <div class="admin-empty-text">Hozirda kutilayotgan VIP yoki kirish to'lov cheklari yo'q.</div>
+        ` : `
+          <div class="admin-list-stack">
+            ${pendingPayments.map(p => this.renderPaymentCardHtml(p, true)).join('')}
+          </div>
+        `}
+        ${recentPayments.length > 0 ? `
+          <details style="margin-top:10px;">
+            <summary style="font-size:12px;color:var(--text-secondary);cursor:pointer;">Oxirgi ko'rib chiqilgan cheklar (${recentPayments.length})</summary>
+            <div class="admin-list-stack" style="margin-top:8px;">
+              ${recentPayments.map(p => this.renderPaymentCardHtml(p, false)).join('')}
+            </div>
+          </details>
+        ` : ''}
+      </div>
+
+      <!-- 2. VIP Match Postpone Requests -->
+      <div class="admin-card ${pendingPostpones.length > 0 ? 'admin-card-alert' : ''}">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow ${pendingPostpones.length > 0 ? 'text-loss' : ''}">VIP O'YIN KO'CHIRISH</span>
+            <h3>Ko'chirish so'rovlari (${pendingPostpones.length})</h3>
+          </div>
+        </div>
+        ${pendingPostpones.length === 0 ? `
+          <div class="admin-empty-text">Kutilayotgan o'yin ko'chirish so'rovlari yo'q.</div>
+        ` : `
+          <div class="admin-list-stack">
+            ${pendingPostpones.map(pr => `
+              <div class="admin-dispute-item">
+                <div class="admin-round-top">
+                  <strong class="text-white">${this.escape(pr.league_code || 'A')} Liga • ${pr.round}-tur: ${this.escape(pr.home_club || pr.home_name)} vs ${this.escape(pr.away_club || pr.away_name)}</strong>
+                  <span class="admin-badge badge-warn">VIP</span>
+                </div>
+                <div class="admin-dispute-reason">
+                  So'rovchi: <b>${this.escape(pr.requester_name || '')}</b> • Sabab: ${this.escape(pr.reason)}
+                  ${pr.proposed_time ? `<br>Taklif vaqti: <b>${this.escape(pr.proposed_time)}</b>` : ''}
+                </div>
+                <div class="admin-payment-actions">
+                  <button type="button" class="admin-pay-approve-btn" onclick="AdminView.resolvePostpone(${pr.id}, 'approve')">${UI.icon('check', 13)} <span>Tasdiqlash</span></button>
+                  <button type="button" class="admin-pay-reject-btn" onclick="AdminView.resolvePostpone(${pr.id}, 'reject')">${UI.icon('x', 13)} <span>Rad etish</span></button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      </div>
+
+      <!-- 3. Puskas Goal Videos -->
+      <div class="admin-card ${pendingPuskas.length > 0 ? 'admin-card-alert' : ''}">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow ${pendingPuskas.length > 0 ? 'text-loss' : ''}">PUSKAS SOVRINI</span>
+            <h3>Gol videolari (${pendingPuskas.length} kutilmoqda)</h3>
+          </div>
+        </div>
+        ${pendingPuskas.length === 0 ? `
+          <div class="admin-empty-text">Tasdiqlashni kutayotgan Puskas gollari yo'q.</div>
+        ` : `
+          <div class="admin-list-stack">
+            ${pendingPuskas.map(g => {
+              const safeVid = (g.video_url && (g.video_url.startsWith('/uploads/') || g.video_url.startsWith('/api/media/'))) ? g.video_url : '';
+              return `
+                <div class="admin-dispute-item">
+                  <div class="admin-round-top">
+                    <strong class="text-white">${this.escape(g.title)}</strong>
+                    <span class="admin-badge badge-cyan">${g.duration_sec || 15}s</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--text-secondary);margin:4px 0 8px;">${this.escape(g.player_name)} ${g.club_name ? '• ' + this.escape(g.club_name) : ''}</div>
+                  ${safeVid ? `<video class="puskas-video" controls playsinline preload="metadata" src="${this.escape(safeVid)}" style="margin-bottom:8px;"></video>` : ''}
+                  <div class="admin-payment-actions">
+                    <button type="button" class="admin-pay-approve-btn" onclick="AdminView.resolvePuskas(${g.id}, 'approve')">${UI.icon('check', 13)} <span>Tasdiqlash</span></button>
+                    <button type="button" class="admin-pay-reject-btn" onclick="AdminView.resolvePuskas(${g.id}, 'reject')">${UI.icon('x', 13)} <span>Rad etish</span></button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+        ${reviewedPuskas.length > 0 ? `
+          <details style="margin-top:10px;">
+            <summary style="font-size:12px;color:var(--text-secondary);cursor:pointer;">Ko'rib chiqilgan Puskas gollari (${reviewedPuskas.length})</summary>
+            <div class="admin-list-stack" style="margin-top:8px;">
+              ${reviewedPuskas.map(g => `
+                <div class="admin-dispute-item">
+                  <div class="admin-round-top">
+                    <strong class="text-white">${this.escape(g.title)}</strong>
+                    <span class="admin-badge ${g.status === 'approved' ? 'badge-win' : 'badge-loss'}">${g.status === 'approved' ? 'Tasdiqlangan' : 'Rad etilgan'}</span>
+                  </div>
+                  <div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;">${this.escape(g.player_name)} ${g.club_name ? '• ' + this.escape(g.club_name) : ''} • ${g.votes_count || 0} ovoz</div>
+                </div>
+              `).join('')}
+            </div>
+          </details>
+        ` : ''}
       </div>
     `;
   },
@@ -1981,6 +2165,7 @@ const AdminView = {
                 <option value="finished" ${m.status === 'finished' || m.status === 'scheduled' || m.status === 'disputed' ? 'selected' : ''}>Yakunlangan (Jadvalga yoziladi)</option>
                 <option value="submitted" ${m.status === 'submitted' ? 'selected' : ''}>Kiritilgan (Tasdiq kutilmoqda)</option>
                 <option value="scheduled">Kutilmoqda (Hisobni tozalash)</option>
+                <option value="cancelled" ${m.status === 'cancelled' ? 'selected' : ''}>Bekor qilingan (0 ochko)</option>
                 <option value="disputed">Nizoli</option>
               </select>
             </div>
@@ -2014,7 +2199,7 @@ const AdminView = {
     const status = document.getElementById('admEditStatus')?.value || 'finished';
     const btn = document.getElementById('btnSaveAdminMatch');
 
-    if (status !== 'scheduled' && (isNaN(home_score) || isNaN(away_score) || home_score < 0 || away_score < 0)) {
+    if (status !== 'scheduled' && status !== 'cancelled' && (isNaN(home_score) || isNaN(away_score) || home_score < 0 || away_score < 0)) {
       UI.toast("Hisob to'g'ri raqamlarda kiritilishi shart.", 'warning');
       return;
     }
