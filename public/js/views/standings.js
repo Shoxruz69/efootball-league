@@ -603,12 +603,13 @@ const StandingsView = {
       }
 
       const displayClub = p.club_name || p.player_name || "Noma'lum";
-      const showSubPlayer = Boolean(p.club_name && p.player_name && p.club_name !== p.player_name);
+      const isWithdrawn = p.status === 'withdrawn';
+      const showSubPlayer = Boolean(!isWithdrawn && p.club_name && p.player_name && p.club_name !== p.player_name);
       const logoHtml = UI.clubLogoHtml(p.club_logo, displayClub, p.club_badge_color, 26);
 
       return `
         <div
-          class="table-data-row table-row-clickable ${colClass} ${zoneClass} ${isFirst ? 'rank-first' : ''} ${isMe ? 'is-current-user' : ''} ${hasChanged ? 'flash-update' : ''}"
+          class="table-data-row table-row-clickable ${colClass} ${zoneClass} ${isFirst ? 'rank-first' : ''} ${isMe ? 'is-current-user' : ''} ${isWithdrawn ? 'is-withdrawn-row' : ''} ${hasChanged ? 'flash-update' : ''}"
           id="${rowId}"
           data-key="${rowId}"
           role="button"
@@ -622,8 +623,9 @@ const StandingsView = {
             <span class="table-club-text">
               <span class="table-club-title-line">
                 <em>${this.escape(displayClub)}</em>
-                ${!showSubPlayer && p.is_vip ? '<b class="tag-vip">VIP</b>' : ''}
-                ${!showSubPlayer && isMe ? '<b class="tag-siz">SIZ</b>' : ''}
+                ${isWithdrawn ? '<b class="tag-withdrawn">Chiqib ketgan</b>' : ''}
+                ${!isWithdrawn && !showSubPlayer && p.is_vip ? '<b class="tag-vip">VIP</b>' : ''}
+                ${!isWithdrawn && !showSubPlayer && isMe ? '<b class="tag-siz">SIZ</b>' : ''}
               </span>
               ${showSubPlayer ? `
                 <small class="table-player-sub">

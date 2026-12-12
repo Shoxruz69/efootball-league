@@ -271,7 +271,7 @@ const MatchesView = {
       }
 
       const isCurrentRoundLocked = isRoundLockedNum(parseInt(this.currentRound, 10));
-      const pendingInActiveRound = matches.filter(m => parseInt(m.round, 10) === activeRound && m.status !== 'finished');
+      const pendingInActiveRound = matches.filter(m => parseInt(m.round, 10) === activeRound && m.status !== 'finished' && m.status !== 'cancelled');
 
       const myTgId = String(currentUser?.telegram_id || window.TelegramService?.getUser()?.id || '');
       const myParticipantId = currentUser?.id;
@@ -311,6 +311,8 @@ const MatchesView = {
           const isConfirmed = m.status === 'finished';
           const isSubmitted = m.status === 'submitted';
           const isDisputed = m.status === 'disputed';
+          const isCancelled = m.status === 'cancelled';
+          const isVsWithdrawn = !isConfirmed && !isCancelled && (m.home_status === 'withdrawn' || m.away_status === 'withdrawn');
           const hasScore = isConfirmed || isSubmitted;
 
           let statusText = 'Kutilmoqda';
@@ -318,17 +320,25 @@ const MatchesView = {
           if (isConfirmed) {
             statusText = 'Tasdiqlangan';
             statusClass = 'status-confirmed';
+          } else if (isCancelled) {
+            statusText = 'Bekor qilingan';
+            statusClass = 'status-cancelled';
           } else if (isSubmitted) {
             statusText = 'Kiritildi';
             statusClass = 'status-submitted';
           } else if (isDisputed) {
             statusText = "E'tirozli";
             statusClass = 'status-disputed';
+          } else if (isVsWithdrawn) {
+            statusText = 'Texnik 3:0';
+            statusClass = 'status-confirmed';
           }
 
           let scoreText = '-  :  -';
           let scoreClass = '';
-          if (hasScore && m.home_score !== null && m.away_score !== null) {
+          if (isCancelled) {
+            scoreText = '— : —';
+          } else if (hasScore && m.home_score !== null && m.away_score !== null) {
             scoreText = `${m.home_score} - ${m.away_score}`;
             scoreClass = 'score-final';
           }
@@ -336,6 +346,10 @@ const MatchesView = {
           let actionHint = 'Tafsilot';
           if (isConfirmed) {
             actionHint = "Ko'rish";
+          } else if (isCancelled) {
+            actionHint = 'Bekor qilingan';
+          } else if (isVsWithdrawn) {
+            actionHint = 'Texnik 3:0 kutilmoqda';
           } else if (isCurrentRoundLocked) {
             actionHint = 'Qulflangan';
           } else if (isMyMatch) {
@@ -360,24 +374,31 @@ const MatchesView = {
           const oppUsername = isHome ? m.away_username : (isAway ? m.home_username : null);
           const oppTgLink = oppUsername ? `https://t.me/${String(oppUsername).replace(/^@+/, '')}` : '';
 
-          const extrasRowHtml = (restrictedView && isMyMatch && !isConfirmed) ? `
-            <div class="match-extra-actions">
-              <button type="button" class="pill on" style="flex:1;min-height:38px;font-size:12px;" onclick="MatchesView.openMatchModal(${m.id})">
-                ${UI.icon('camera', 14)}
-                <span>Natija yuklash</span>
-              </button>
-              ${oppTgLink ? `
-                <button type="button" class="pill" style="flex:1;min-height:38px;font-size:12px;" data-tg-link="${this.escape(oppTgLink)}" onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))">
-                  ${UI.icon('message-circle', 14)}
-                  <span>Raqib lichkasi</span>
+          const extrasRowHtml = (restrictedView && isMyMatch && !isConfirmed && !isCancelled) ? (
+            isVsWithdrawn ? `
+              <div class="match-withdrawn-note">
+                ${UI.icon('check-circle-2', 14)}
+                <span>Raqib turnirdan chiqib ketgan — sizga 3:0 texnik g'alaba avtomatik yoziladi.</span>
+              </div>
+            ` : `
+              <div class="match-extra-actions">
+                <button type="button" class="pill on" style="flex:1;min-height:38px;font-size:12px;" onclick="MatchesView.openMatchModal(${m.id})">
+                  ${UI.icon('camera', 14)}
+                  <span>Natija yuklash</span>
                 </button>
-              ` : ''}
-            </div>
-            <button type="button" class="pill vip-chip-btn" style="width:100%;min-height:36px;font-size:12px;" onclick="if(window.ExtrasView) ${isVip ? `ExtrasView.openPostponeModal(${m.id}, '${this.escape(homeTitle + ' vs ' + awayTitle)}')` : 'ExtrasView.openVipModal()'}">
-              ${UI.icon('clock', 14)}
-              <span>O'yinni qoldirish so'rovi (VIP)</span>
-            </button>
-          ` : '';
+                ${oppTgLink ? `
+                  <button type="button" class="pill" style="flex:1;min-height:38px;font-size:12px;" data-tg-link="${this.escape(oppTgLink)}" onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))">
+                    ${UI.icon('message-circle', 14)}
+                    <span>Raqib lichkasi</span>
+                  </button>
+                ` : ''}
+              </div>
+              <button type="button" class="pill vip-chip-btn" style="width:100%;min-height:36px;font-size:12px;" onclick="if(window.ExtrasView) ${isVip ? `ExtrasView.openPostponeModal(${m.id}, '${this.escape(homeTitle + ' vs ' + awayTitle)}')` : 'ExtrasView.openVipModal()'}">
+                ${UI.icon('clock', 14)}
+                <span>O'yinni qoldirish so'rovi (VIP)</span>
+              </button>
+            `
+          ) : '';
 
           return `
             <div style="display:flex;flex-direction:column;gap:8px;animation: viewFadeIn 280ms ease-out ${animDelay}ms both;">

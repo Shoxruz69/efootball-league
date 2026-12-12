@@ -482,6 +482,11 @@ const AdminView = {
                 </div>
 
                 <div class="admin-round-actions">
+                  ${r.withdrawnPending > 0 ? `
+                    <button type="button" class="admin-mini-btn btn-win-outline" onclick="AdminView.settleWithdrawnRound(${r.round})" title="Chiqib ketgan jamoaga qarshi o'yinni 3:0 qilish">
+                      3:0 Texnik
+                    </button>
+                  ` : ''}
                   ${!r.isCurrent ? `
                     <button type="button" class="admin-mini-btn btn-accent" onclick="AdminView.setCurrentRound(${r.round})">
                       Faol qilish
@@ -776,6 +781,17 @@ const AdminView = {
     }
   },
 
+  async settleWithdrawnRound(roundNum) {
+    try {
+      const res = await API.adminSettleWithdrawn(roundNum, this.state.activeLeagueCode);
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
+      UI.toast(res.message || `${roundNum}-turda 3:0 texnik g‘alaba yozildi`, 'success', 4200);
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
+    }
+  },
+
   async toggleRoundLock(roundNum, shouldLock) {
     try {
       const res = await API.adminUpdateRound(roundNum, {
@@ -906,10 +922,11 @@ const AdminView = {
       const st = standingsMap.get(p.id) || { rank: '—', won: 0, drawn: 0, lost: 0, points: 0 };
       const handle = p.username ? `@${this.escape(p.username)}` : (p.telegram_id ? `ID: ${this.escape(p.telegram_id)}` : '');
       const isVip = p.vip_type && p.vip_type !== 'none';
+      const isWithdrawn = p.status === 'withdrawn';
       const logoHtml = UI.clubLogoHtml(p.club_logo, p.club_name || p.player_name, p.club_badge_color, 28);
 
       return `
-        <div class="admin-player-card">
+        <div class="admin-player-card ${isWithdrawn ? 'is-withdrawn-row' : ''}">
           <div class="admin-player-info">
             <div class="admin-player-name-row">
               <span class="admin-rank-pill">#${st.rank}</span>
@@ -917,7 +934,8 @@ const AdminView = {
               <div style="min-width:0;">
                 <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                   ${this.escape(p.club_name || p.player_name)}
-                  ${isVip ? '<span class="tag-vip" style="margin-left:4px;">VIP</span>' : ''}
+                  ${isWithdrawn ? '<span class="tag-withdrawn" style="margin-left:4px;">Chiqib ketgan</span>' : ''}
+                  ${!isWithdrawn && isVip ? '<span class="tag-vip" style="margin-left:4px;">VIP</span>' : ''}
                 </strong>
                 <div class="admin-player-meta">${this.escape(p.player_name)}${handle ? ' • ' + handle : ''}</div>
               </div>
@@ -1554,6 +1572,7 @@ const AdminView = {
             ${filteredMatches.map(m => {
               const statusMap = {
                 finished: { text: 'Yakunlangan', cls: 'badge-win' },
+                cancelled: { text: 'Bekor qilingan', cls: 'badge-muted' },
                 submitted: { text: 'Kiritildi', cls: 'badge-warn' },
                 disputed: { text: 'Nizoli', cls: 'badge-loss' },
                 scheduled: { text: 'Kutilmoqda', cls: 'badge-muted' }

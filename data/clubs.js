@@ -1,13 +1,16 @@
 /**
- * Top 5 European Leagues — 32 Club Catalog
- * Local logos stored in /assets/clubs/<id>.png (downloaded from ESPN CDN)
+ * Top 5 European Leagues + International Clubs — 35 Club Catalog
+ * Local logos stored in /assets/clubs/<id>.png
  */
 const CLUB_LEAGUES = [
   'Premier League',
   'La Liga',
   'Serie A',
   'Bundesliga',
-  'Ligue 1'
+  'Ligue 1',
+  'Saudi Pro League',
+  'Super Lig',
+  'Brasileirao'
 ];
 
 const CLUBS = [
@@ -51,10 +54,22 @@ const CLUBS = [
   { id: 'marseille', name: 'Olympique Marseille', shortName: 'OM', league: 'Ligue 1', country: 'France', espnId: 176, color: '#2faee0', logo: '/assets/clubs/marseille.png' },
   { id: 'monaco', name: 'AS Monaco', shortName: 'MON', league: 'Ligue 1', country: 'France', espnId: 174, color: '#e51b22', logo: '/assets/clubs/monaco.png' },
   { id: 'lille', name: 'Lille', shortName: 'LIL', league: 'Ligue 1', country: 'France', espnId: 166, color: '#e01e13', logo: '/assets/clubs/lille.png' },
-  { id: 'lyon', name: 'Olympique Lyon', shortName: 'OL', league: 'Ligue 1', country: 'France', espnId: 167, color: '#1b63c6', logo: '/assets/clubs/lyon.png' }
+  { id: 'lyon', name: 'Olympique Lyon', shortName: 'OL', league: 'Ligue 1', country: 'France', espnId: 167, color: '#1b63c6', logo: '/assets/clubs/lyon.png' },
+
+  // International Clubs (3)
+  { id: 'hil', name: 'Al Hilol', shortName: 'HIL', league: 'Saudi Pro League', country: 'Saudi Arabia', espnId: 929, color: '#0047ab', logo: '/assets/clubs/hil.png', externalLogo: 'https://a.espncdn.com/i/teamlogos/soccer/500/929.png' },
+  { id: 'gal', name: 'Galatasaray', shortName: 'GAL', league: 'Super Lig', country: 'Turkey', espnId: 432, color: '#fdb912', logo: '/assets/clubs/gal.png', externalLogo: 'https://a.espncdn.com/i/teamlogos/soccer/500/432.png' },
+  { id: 'san', name: 'Santos', shortName: 'SAN', league: 'Brasileirao', country: 'Brazil', espnId: null, color: '#d6dce5', logo: '/assets/clubs/san.png', externalLogo: 'https://ssl.gstatic.com/onebox/media/sports/logos/optimized/VHdNOT6wWOw_vJ38GMjMzg_500x500.png' }
 ];
 
-const CLUB_MAP = new Map(CLUBS.map(c => [c.id, c]));
+const CLUB_MAP = new Map();
+for (const c of CLUBS) {
+  CLUB_MAP.set(c.id.toLowerCase(), c);
+  if (c.shortName) {
+    const sn = c.shortName.toLowerCase();
+    if (!CLUB_MAP.has(sn)) CLUB_MAP.set(sn, c);
+  }
+}
 
 function getClubById(clubId) {
   if (!clubId) return null;
@@ -64,6 +79,17 @@ function getClubById(clubId) {
 function getClubByName(clubName) {
   if (!clubName) return null;
   const q = String(clubName).trim().toLowerCase();
+  const aliases = {
+    milan: 'ac_milan',
+    inter: 'inter',
+    monaco: 'monaco',
+    'al hilal': 'hil',
+    'al-hilal': 'hil',
+    'al-hilol': 'hil'
+  };
+  if (aliases[q] && CLUB_MAP.has(aliases[q])) {
+    return CLUB_MAP.get(aliases[q]);
+  }
   return CLUBS.find(c =>
     c.name.toLowerCase() === q ||
     c.shortName.toLowerCase() === q ||

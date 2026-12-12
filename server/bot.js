@@ -6,6 +6,7 @@ const { approvePaymentRequest, rejectPaymentRequest, formatCurrencyAmount } = re
 const { analyzeMatchScreenshot } = require('./services/ocrService');
 const { scheduleNeonSync } = require('./services/neonSync');
 const { setArchiveChatId, getArchiveInfo } = require('./services/telegramMedia');
+const { autoLinkParticipantByUsername } = require('./middleware/auth');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -44,6 +45,7 @@ function initBot() {
   // /start command
   bot.start(async (ctx) => {
     const user = ctx.from;
+    autoLinkParticipantByUsername(user);
     const miniAppUrl = config.miniAppUrl;
 
     const welcomeText = `👋 <b>Assalomu alaykum, ${user.first_name || 'do‘stim'}!</b>\n\n` +
@@ -154,7 +156,7 @@ function initBot() {
       return ctx.reply('Hozirda faol liga mavjud emas.');
     }
 
-    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(league.id);
+    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").all(league.id);
     const matches = db.prepare("SELECT * FROM matches WHERE league_id = ?").all(league.id);
 
     const { calculateStandings } = require('./services/fixtureGenerator');
@@ -172,7 +174,7 @@ function initBot() {
     msg += `<code>O'  Ishtirokchi       O' G' D M  TF  Och</code>\n`;
     msg += `<code>-----------------------------------</code>\n`;
 
-    standings.slice(0, 10).forEach(s => {
+    standings.slice(0, 14).forEach(s => {
       const rank = String(s.rank).padEnd(2, ' ');
       const name = (s.player_name + ' (' + s.club_name.substring(0, 3) + ')').padEnd(16, ' ').substring(0, 16);
       const played = String(s.played).padStart(2, ' ');
@@ -196,6 +198,7 @@ function initBot() {
 
   // /oyinim command
   bot.command('oyinim', async (ctx) => {
+    autoLinkParticipantByUsername(ctx.from);
     const telegramId = String(ctx.from.id);
     const participant = db.prepare("SELECT * FROM participants WHERE telegram_id = ? AND status = 'active' LIMIT 1").get(telegramId);
 
@@ -215,7 +218,7 @@ function initBot() {
       JOIN participants h ON m.home_participant_id = h.id
       JOIN participants a ON m.away_participant_id = a.id
       WHERE (m.home_participant_id = ? OR m.away_participant_id = ?)
-        AND m.status != 'finished'
+        AND m.status NOT IN ('finished', 'cancelled')
       ORDER BY m.round ASC, m.id ASC
       LIMIT 1
     `).get(participant.id, participant.id);

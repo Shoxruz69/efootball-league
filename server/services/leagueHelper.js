@@ -55,7 +55,7 @@ function listActiveDivisions() {
     const league = resolveLeague(code);
     if (!league) return null;
     const activeCount = db.prepare(
-      "SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'active'"
+      "SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')"
     ).get(league.id).count;
     const waitlistCount = db.prepare(
       "SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'waitlist'"
@@ -150,9 +150,9 @@ function enrichClubFields(obj) {
  */
 function getClubsAvailability(leagueId) {
   const activePlayers = db.prepare(`
-    SELECT id, player_name, username, club_id, club_name
+    SELECT id, player_name, username, club_id, club_name, status
     FROM participants
-    WHERE league_id = ? AND status = 'active'
+    WHERE league_id = ? AND status IN ('active', 'withdrawn')
   `).all(leagueId);
 
   const takenMap = new Map();
@@ -161,7 +161,7 @@ function getClubsAvailability(leagueId) {
     if (club && !takenMap.has(club.id)) {
       takenMap.set(club.id, {
         participant_id: p.id,
-        player_name: p.player_name,
+        player_name: p.status === 'withdrawn' ? `${p.player_name} (Chiqib ketgan)` : p.player_name,
         username: p.username || null
       });
     }

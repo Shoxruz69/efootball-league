@@ -13,7 +13,7 @@ router.get('/current', (req, res) => {
       return res.status(404).json({ success: false, message: 'Liga topilmadi.' });
     }
 
-    const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'active'").get(league.id).count;
+    const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").get(league.id).count;
     const waitlistCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'waitlist'").get(league.id).count;
     const totalMatches = db.prepare("SELECT COUNT(*) as count FROM matches WHERE league_id = ?").get(league.id).count;
     const finishedMatches = db.prepare("SELECT COUNT(*) as count FROM matches WHERE league_id = ? AND status = 'finished'").get(league.id).count;

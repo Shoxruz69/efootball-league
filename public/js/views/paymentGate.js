@@ -13,7 +13,7 @@ const PaymentGateView = {
     clubFilter: 'ALL',
     clubSearch: '',
     clubs: [],
-    leaguesList: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1'],
+    leaguesList: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1', 'Saudi Pro League', 'Super Lig', 'Brasileirao'],
     nickname: '',
     receiptFile: null,
     receiptPreviewUrl: null,
@@ -452,7 +452,7 @@ const PaymentGateView = {
             oninput="PaymentGateView.onStep3ClubSearch(this.value)"
           />
           <div class="club-filter-chips" id="pgClubFilterChips">
-            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('ALL')">Hammasi (32)</button>
+            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('ALL')">Hammasi (${(this.state.clubs || []).length || 35})</button>
             ${this.state.leaguesList.map(lg => `
               <button type="button" class="club-filter-chip ${this.state.clubFilter === lg ? 'active' : ''}" onclick="PaymentGateView.setStep3ClubFilter('${this.escape(lg)}')">${this.escape(lg)}</button>
             `).join('')}

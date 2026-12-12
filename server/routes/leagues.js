@@ -112,7 +112,7 @@ router.get('/:code/standings', (req, res) => {
     }
 
     const participants = db.prepare(
-      "SELECT * FROM participants WHERE league_id = ? AND status = 'active'"
+      "SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')"
     ).all(league.id);
     const matches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
 
@@ -157,7 +157,7 @@ router.get('/:code/scorers', (req, res) => {
     }
 
     const participants = db.prepare(
-      "SELECT * FROM participants WHERE league_id = ? AND status = 'active'"
+      "SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')"
     ).all(league.id);
     const matches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
     const standings = calculateStandings(participants, matches);
@@ -278,6 +278,7 @@ router.get('/:code/matches', (req, res) => {
         h.club_badge_color as home_badge_color,
         h.avatar_url as home_avatar_url,
         h.username as home_username,
+        h.status as home_status,
         h.telegram_id as home_telegram_id,
         a.player_name as away_player_name,
         a.club_id as away_club_id,
@@ -285,6 +286,7 @@ router.get('/:code/matches', (req, res) => {
         a.club_badge_color as away_badge_color,
         a.avatar_url as away_avatar_url,
         a.username as away_username,
+        a.status as away_status,
         a.telegram_id as away_telegram_id
       FROM matches m
       LEFT JOIN participants h ON m.home_participant_id = h.id

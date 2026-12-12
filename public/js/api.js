@@ -414,6 +414,12 @@ const API = {
       body: JSON.stringify(data)
     });
   },
+  adminSettleWithdrawn(roundNumber, leagueCode = 'A') {
+    return this.request(`/api/admin/rounds/${roundNumber}/settle-withdrawn`, {
+      method: 'POST',
+      body: JSON.stringify({ league_code: leagueCode || 'A' })
+    });
+  },
   adminDeleteRound(roundNumber, leagueCode = 'A') {
     return this.request(`/api/admin/rounds/${roundNumber}?league=${encodeURIComponent(leagueCode || 'A')}`, {
       method: 'DELETE'

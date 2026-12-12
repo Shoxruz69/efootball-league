@@ -20,7 +20,7 @@ const RegisterModal = {
     clubs: [],
     loadingClubs: false,
     submitting: false,
-    leaguesList: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1']
+    leaguesList: ['Premier League', 'La Liga', 'Serie A', 'Bundesliga', 'Ligue 1', 'Saudi Pro League', 'Super Lig', 'Brasileirao']
   },
 
   async show(initialLeagueCode = null) {
@@ -269,7 +269,7 @@ const RegisterModal = {
 
         <div class="club-filter-chips" id="regClubFilterChips">
           <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="RegisterModal.setFilter('ALL')">
-            Hammasi (32)
+            Hammasi (${(this.state.clubs || []).length || 35})
           </button>
           ${this.state.leaguesList.map(lg => `
             <button type="button" class="club-filter-chip ${this.state.clubFilter === lg ? 'active' : ''}" data-filter="${this.escape(lg)}" onclick="RegisterModal.setFilter('${this.escape(lg)}')">

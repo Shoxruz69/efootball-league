@@ -212,6 +212,7 @@ function calculateStandings(participants, matches) {
     stats[p.id] = {
       id: p.id,
       participant_id: p.id,
+      status: p.status || 'active',
       player_name: p.player_name,
       club_id: club ? club.id : (p.club_id || null),
       club_name: club ? club.name : (p.club_name || ''),

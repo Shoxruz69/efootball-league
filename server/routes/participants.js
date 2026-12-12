@@ -24,9 +24,9 @@ router.get('/', (req, res) => {
     }
 
     const active = db.prepare(`
-      SELECT id, username, first_name, player_name, club_id, club_name, club_badge_color, avatar_url, vip_type, vip_expires_at, registered_at
+      SELECT id, username, first_name, player_name, club_id, club_name, club_badge_color, avatar_url, vip_type, vip_expires_at, status, registered_at
       FROM participants
-      WHERE league_id = ? AND status = 'active'
+      WHERE league_id = ? AND status IN ('active', 'withdrawn')
       ORDER BY registered_at ASC
     `).all(league.id).map(enrichClubFields);
 
@@ -118,7 +118,7 @@ router.get('/me', requireAuth, (req, res) => {
     const totalSeasons = Math.max(totalSeasonsRow?.count || 1, 1);
 
     // 2. Current season standings & stats (includes base_* imported stats + played matches)
-    const activeParticipants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(league.id);
+    const activeParticipants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").all(league.id);
     const activeMatches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
     const standings = calculateStandings(activeParticipants, activeMatches);
     const myStanding = standings.find(s => s.participant_id === participant.id);
@@ -219,7 +219,7 @@ router.get('/:id/profile', (req, res) => {
       return res.status(404).json({ success: false, message: 'O‘yinchi topilmadi.' });
     }
 
-    const activeParticipants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(row.league_id);
+    const activeParticipants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").all(row.league_id);
     const leagueMatches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(row.league_id);
     const standings = calculateStandings(activeParticipants, leagueMatches);
     const st = standings.find(s => s.participant_id === row.id);
@@ -232,6 +232,7 @@ router.get('/:id/profile', (req, res) => {
       success: true,
       profile: {
         id: enriched.id,
+        status: row.status || 'active',
         player_name: enriched.player_name,
         first_name: row.first_name || null,
         username: cleanUsername,
@@ -357,7 +358,7 @@ router.post('/register', requireAuth, (req, res) => {
     // 3. Strict Club Uniqueness Check -> HTTP 409 CLUB_TAKEN
     const clubHolder = db.prepare(`
       SELECT id, player_name FROM participants
-      WHERE league_id = ? AND status = 'active' AND club_id = ?
+      WHERE league_id = ? AND status IN ('active', 'withdrawn') AND club_id = ?
       LIMIT 1
     `).get(league.id, chosenClub.id);
 
@@ -373,7 +374,7 @@ router.post('/register', requireAuth, (req, res) => {
     }
 
     // 4. Check slots limit
-    const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'active'").get(league.id).count;
+    const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").get(league.id).count;
     const isFull = activeCount >= league.participant_limit;
 
     let status = 'active';
@@ -445,7 +446,7 @@ router.post('/register', requireAuth, (req, res) => {
     } catch (dbErr) {
       if (String(dbErr.message || '').includes('UNIQUE constraint failed')) {
         const holder = db.prepare(
-          "SELECT player_name FROM participants WHERE league_id = ? AND status = 'active' AND club_id = ? LIMIT 1"
+          "SELECT player_name FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn') AND club_id = ? LIMIT 1"
         ).get(league.id, chosenClub.id);
         return res.status(409).json({
           success: false,

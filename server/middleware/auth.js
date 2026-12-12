@@ -1,5 +1,88 @@
 const crypto = require('crypto');
 const config = require('../config');
+const db = require('../db');
+const { scheduleNeonSync } = require('../services/neonSync');
+
+/**
+ * Automatically binds a verified Telegram user's numeric telegram_id to a
+ * pre-seeded participant row matching LOWER(username) when telegram_id is
+ * not yet linked (NULL, empty, or placeholder like pending_* / import_* / manual_*).
+ */
+function autoLinkParticipantByUsername(tgUser) {
+  if (!tgUser || tgUser.id === undefined || tgUser.id === null) return 0;
+  const tgId = String(tgUser.id).trim();
+  if (!/^\d+$/.test(tgId)) return 0;
+
+  const rawUsername = tgUser.username ? String(tgUser.username).trim().replace(/^@+/, '') : '';
+  if (!rawUsername) return 0;
+
+  try {
+    const candidates = db.prepare(`
+      SELECT id, league_id, telegram_id, username, first_name, player_name
+      FROM participants
+      WHERE status != 'removed'
+        AND username IS NOT NULL
+        AND TRIM(username) != ''
+        AND LOWER(TRIM(REPLACE(username, '@', ''))) = LOWER(?)
+        AND (
+          telegram_id IS NULL
+          OR TRIM(telegram_id) = ''
+          OR telegram_id LIKE 'pending_%'
+          OR telegram_id LIKE 'import_%'
+          OR telegram_id LIKE 'manual_%'
+        )
+    `).all(rawUsername);
+
+    if (!candidates || candidates.length === 0) return 0;
+
+    const cleanFirstName = tgUser.first_name ? String(tgUser.first_name).trim().slice(0, 64) : null;
+    let linkedCount = 0;
+
+    const linkTx = db.transaction(() => {
+      for (const row of candidates) {
+        // Ensure no other non-removed row in the same league already holds this telegram_id
+        const activeConflict = db.prepare(`
+          SELECT id FROM participants
+          WHERE league_id = ? AND telegram_id = ? AND id != ? AND status != 'removed'
+          LIMIT 1
+        `).get(row.league_id, tgId, row.id);
+        if (activeConflict) continue;
+
+        // If an old removed row holds this (league_id, telegram_id), vacate its key safely
+        const removedConflict = db.prepare(`
+          SELECT id FROM participants
+          WHERE league_id = ? AND telegram_id = ? AND id != ? AND status = 'removed'
+          LIMIT 1
+        `).get(row.league_id, tgId, row.id);
+        if (removedConflict) {
+          db.prepare('UPDATE participants SET telegram_id = ? WHERE id = ?')
+            .run(`removed_${tgId}_${removedConflict.id}`, removedConflict.id);
+        }
+
+        db.prepare(`
+          UPDATE participants
+          SET telegram_id = ?,
+              username = ?,
+              first_name = COALESCE(NULLIF(?, ''), first_name)
+          WHERE id = ?
+        `).run(tgId, rawUsername, cleanFirstName || '', row.id);
+
+        linkedCount += 1;
+        console.log(`🔗 [AUTO-LINK] @${rawUsername} -> telegram_id=${tgId} (participant #${row.id}, league #${row.league_id})`);
+      }
+    });
+
+    linkTx();
+
+    if (linkedCount > 0) {
+      scheduleNeonSync('auto_link_telegram_id');
+    }
+    return linkedCount;
+  } catch (err) {
+    console.warn('Auto-link username warning:', err.message);
+    return 0;
+  }
+}
 
 // In-memory server-side session store for Web Admin (token -> { createdAt, expiresAt })
 const adminSessions = new Map();
@@ -154,6 +237,8 @@ function authMiddleware(req, res, next) {
   if (initData && config.botToken) {
     const validatedUser = validateTelegramInitData(initData, config.botToken);
     if (validatedUser) {
+      // Auto-link pre-seeded participant by LOWER(username) if telegram_id not yet bound
+      autoLinkParticipantByUsername(validatedUser);
       req.telegramUser = validatedUser;
       req.isAuthenticated = true;
       // Grant admin ONLY if verified Telegram ID matches ADMIN_TELEGRAM_IDS
@@ -183,6 +268,7 @@ module.exports = {
   authMiddleware,
   requireAuth,
   validateTelegramInitData,
+  autoLinkParticipantByUsername,
   createAdminSession,
   validateAdminSession,
   destroyAdminSession

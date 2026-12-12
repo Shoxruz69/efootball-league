@@ -404,7 +404,7 @@ router.get('/table/standings', (req, res) => {
       return res.json({ success: true, standings: [] });
     }
 
-    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(league.id);
+    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").all(league.id);
     const matches = db.prepare("SELECT * FROM matches WHERE league_id = ?").all(league.id);
 
     const standings = calculateStandings(participants, matches).map(({ telegram_id, ...safeRow }) => ({

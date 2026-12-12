@@ -39,7 +39,7 @@ async function sendRoundOpenReminders(leagueId, roundNumber) {
       FROM matches m
       JOIN participants h ON m.home_participant_id = h.id
       JOIN participants a ON m.away_participant_id = a.id
-      WHERE m.league_id = ? AND m.round = ? AND m.status != 'finished'
+      WHERE m.league_id = ? AND m.round = ? AND m.status NOT IN ('finished', 'cancelled') AND h.status = 'active' AND a.status = 'active'
     `).all(leagueId, roundNumber);
 
     let sent = 0;
@@ -118,7 +118,7 @@ async function checkUpcomingDeadlines() {
         FROM matches m
         JOIN participants h ON m.home_participant_id = h.id
         JOIN participants a ON m.away_participant_id = a.id
-        WHERE m.league_id = ? AND m.round = ? AND m.status = 'scheduled'
+        WHERE m.league_id = ? AND m.round = ? AND m.status = 'scheduled' AND h.status = 'active' AND a.status = 'active'
       `).all(league.id, curRound);
 
       const divLabel = `${(league.code || 'A').toUpperCase()} Liga`;

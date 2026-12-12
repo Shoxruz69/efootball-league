@@ -8,7 +8,7 @@ const config = require('../config');
 const { broadcast, broadcastMatchEvent } = require('../services/websocket');
 const { createAdminSession, destroyAdminSession } = require('../middleware/auth');
 const { generateRoundRobinFixtures, generateSingleRoundFixtures, calculateStandings } = require('../services/fixtureGenerator');
-const { parseRoundLocks, isRoundLockedForLeague, checkAndAdvanceRound } = require('../services/roundManager');
+const { parseRoundLocks, isRoundLockedForLeague, settleWithdrawnMatchesInRound, checkAndAdvanceRound } = require('../services/roundManager');
 const { sendTelegramNotification, escapeHtml } = require('../services/botNotifier');
 const { getPaymentConfig, approvePaymentRequest, rejectPaymentRequest } = require('../services/paymentService');
 const { resolveLeague, listActiveDivisions, enrichClubFields, getClubsAvailability } = require('../services/leagueHelper');
@@ -118,11 +118,11 @@ router.get('/overview', (req, res) => {
     const active = db.prepare(`
       SELECT id, telegram_id, username, first_name, player_name,
              club_id, club_name, club_badge_color, avatar_url,
-             vip_type, vip_expires_at, tech_losses,
+             vip_type, vip_expires_at, tech_losses, status,
              base_played, base_won, base_drawn, base_lost, base_gf, base_ga, base_points,
              registered_at
       FROM participants
-      WHERE league_id = ? AND status = 'active'
+      WHERE league_id = ? AND status IN ('active', 'withdrawn')
       ORDER BY registered_at ASC
     `).all(league.id).map(enrichClubFields);
 
@@ -138,8 +138,8 @@ router.get('/overview', (req, res) => {
     const matches = db.prepare(`
       SELECT 
         m.*,
-        h.player_name as home_player_name, h.club_id as home_club_id, h.club_name as home_club_name,
-        a.player_name as away_player_name, a.club_id as away_club_id, a.club_name as away_club_name
+        h.player_name as home_player_name, h.club_id as home_club_id, h.club_name as home_club_name, h.status as home_status,
+        a.player_name as away_player_name, a.club_id as away_club_id, a.club_name as away_club_name, a.status as away_status
       FROM matches m
       LEFT JOIN participants h ON m.home_participant_id = h.id
       LEFT JOIN participants a ON m.away_participant_id = a.id
@@ -154,15 +154,19 @@ router.get('/overview', (req, res) => {
     const roundsInfo = [];
     for (let r = 1; r <= maxRound; r++) {
       const rMatches = matches.filter(m => m.round === r);
-      const finishedCount = rMatches.filter(m => m.status === 'finished').length;
+      const finishedCount = rMatches.filter(m => m.status === 'finished' || m.status === 'cancelled').length;
       const disputedCount = rMatches.filter(m => m.status === 'disputed').length;
+      const withdrawnPending = rMatches.filter(
+        m => m.status === 'scheduled' && (m.home_status === 'withdrawn' || m.away_status === 'withdrawn')
+      ).length;
       roundsInfo.push({
         round: r,
         isCurrent: r === (league.current_round || 1),
         isLocked: isRoundLockedForLeague(league, r),
         totalMatches: rMatches.length,
         finishedMatches: finishedCount,
-        disputedMatches: disputedCount
+        disputedMatches: disputedCount,
+        withdrawnPending
       });
     }
 
@@ -276,9 +280,9 @@ router.get('/participants', (req, res) => {
     }
 
     const active = db.prepare(`
-      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, avatar_url, registered_at
+      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, avatar_url, status, registered_at
       FROM participants
-      WHERE league_id = ? AND status = 'active'
+      WHERE league_id = ? AND status IN ('active', 'withdrawn')
       ORDER BY registered_at ASC
     `).all(league.id);
 
@@ -587,6 +591,7 @@ router.patch('/rounds/:roundNumber', (req, res) => {
     `).run(newCurrentRound, JSON.stringify(locks), nextDeadline, league.id);
 
     if (set_current === true) {
+      settleWithdrawnMatchesInRound(league.id, roundNumber);
       sendRoundOpenReminders(league.id, roundNumber).catch(() => {});
     }
 
@@ -607,6 +612,43 @@ router.patch('/rounds/:roundNumber', (req, res) => {
     });
   } catch (err) {
     console.error('Turni yangilashda xatolik:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6c-2. One-click settle 3:0 technical win for scheduled matches against withdrawn participants in a round
+router.post('/rounds/:roundNumber/settle-withdrawn', (req, res) => {
+  try {
+    const roundNumber = parseInt(req.params.roundNumber, 10);
+    if (!Number.isFinite(roundNumber) || roundNumber < 1) {
+      return res.status(400).json({ success: false, message: 'Noto‘g‘ri tur raqami.' });
+    }
+
+    const league = resolveLeague(req.body?.league_code || req.body?.league || req.query.league || 'A');
+    if (!league || league.status === 'completed') {
+      return res.status(404).json({ success: false, message: 'Faol liga topilmadi.' });
+    }
+
+    const result = settleWithdrawnMatchesInRound(league.id, roundNumber);
+    if (result.settledCount === 0) {
+      return res.json({
+        success: true,
+        settledCount: 0,
+        message: `${roundNumber}-turda chiqib ketgan jamoaga qarshi ochiq o‘yin topilmadi.`
+      });
+    }
+
+    const advanceResult = checkAndAdvanceRound(league.id);
+    res.json({
+      success: true,
+      settledCount: result.settledCount,
+      matches: result.matches,
+      roundAdvanced: Boolean(advanceResult?.advanced),
+      newRound: advanceResult?.newRound || league.current_round,
+      message: `${roundNumber}-turda ${result.settledCount} ta o‘yin 3:0 texnik g‘alaba bilan yakunlandi.`
+    });
+  } catch (err) {
+    console.error('Chiqib ketgan jamoa o‘yinini 3:0 qilishda xatolik:', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -859,7 +901,7 @@ router.post('/participants/add', (req, res) => {
     if (chosenClub) {
       const clubHolder = db.prepare(`
         SELECT id, player_name FROM participants
-        WHERE league_id = ? AND status = 'active' AND club_id = ?
+        WHERE league_id = ? AND status IN ('active', 'withdrawn') AND club_id = ?
         LIMIT 1
       `).get(league.id, chosenClub.id);
       if (clubHolder) {
@@ -873,7 +915,7 @@ router.post('/participants/add', (req, res) => {
       }
     }
 
-    const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'active'").get(league.id).count;
+    const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").get(league.id).count;
     let status = 'active';
     let waitlistOrder = 0;
 
@@ -1106,7 +1148,7 @@ router.patch('/participants/:id', (req, res) => {
         }
         const holder = db.prepare(`
           SELECT id, player_name FROM participants
-          WHERE league_id = ? AND status = 'active' AND club_id = ? AND id != ?
+          WHERE league_id = ? AND status IN ('active', 'withdrawn') AND club_id = ? AND id != ?
           LIMIT 1
         `).get(participant.league_id, club.id, participantId);
         if (holder) {
