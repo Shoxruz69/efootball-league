@@ -333,6 +333,9 @@ function initSchema() {
 
     addColumnIfMissing('payment_requests', 'club_id', 'TEXT DEFAULT NULL');
     addColumnIfMissing('payment_requests', 'request_type', "TEXT NOT NULL DEFAULT 'entry'");
+
+    addColumnIfMissing('matches', 'home_postpone_req', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('matches', 'away_postpone_req', 'INTEGER NOT NULL DEFAULT 0');
   } catch (err) {
     console.warn('Database column migration warning:', err.message);
   }

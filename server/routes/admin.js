@@ -164,7 +164,8 @@ router.get('/overview', (req, res) => {
     const roundsInfo = [];
     for (let r = 1; r <= maxRound; r++) {
       const rMatches = matches.filter(m => m.round === r);
-      const finishedCount = rMatches.filter(m => m.status === 'finished' || m.status === 'cancelled').length;
+      const finishedCount = rMatches.filter(m => m.status === 'finished' || m.status === 'cancelled' || m.status === 'postponed').length;
+      const postponedCount = rMatches.filter(m => m.status === 'postponed').length;
       const disputedCount = rMatches.filter(m => m.status === 'disputed').length;
       const withdrawnPending = rMatches.filter(
         m => m.status === 'scheduled' && (m.home_status === 'withdrawn' || m.away_status === 'withdrawn')
@@ -175,6 +176,7 @@ router.get('/overview', (req, res) => {
         isLocked: isRoundLockedForLeague(league, r),
         totalMatches: rMatches.length,
         finishedMatches: finishedCount,
+        postponedMatches: postponedCount,
         disputedMatches: disputedCount,
         withdrawnPending
       });
@@ -266,6 +268,7 @@ router.get('/overview', (req, res) => {
       matches,
       roundsInfo,
       disputes,
+      postponedMatches: matches.filter(m => m.status === 'postponed' || (m.status === 'scheduled' && (Number(m.home_postpone_req) === 1 || Number(m.away_postpone_req) === 1))),
       payments,
       pendingPaymentsCount,
       postpones,
@@ -2108,7 +2111,7 @@ router.put('/matches/:id', async (req, res) => {
       s = (h !== null && a !== null) ? 'submitted' : match.status;
     }
 
-    if (s === 'scheduled' || s === 'cancelled') {
+    if (s === 'scheduled' || s === 'cancelled' || s === 'postponed') {
       h = null;
       a = null;
     }
@@ -2127,12 +2130,23 @@ router.put('/matches/:id', async (req, res) => {
     // Confirmation flags:
     let homeConfirmed = 0;
     let awayConfirmed = 0;
+    let homePostponeReq = Number(match.home_postpone_req) ? 1 : 0;
+    let awayPostponeReq = Number(match.away_postpone_req) ? 1 : 0;
     if (s === 'finished') {
       homeConfirmed = 1;
       awayConfirmed = 1;
+      homePostponeReq = 0;
+      awayPostponeReq = 0;
     } else if (s === 'scheduled' || s === 'cancelled') {
       homeConfirmed = 0;
       awayConfirmed = 0;
+      homePostponeReq = 0;
+      awayPostponeReq = 0;
+    } else if (s === 'postponed') {
+      homeConfirmed = 0;
+      awayConfirmed = 0;
+      homePostponeReq = 1;
+      awayPostponeReq = 1;
     } else if (s === 'submitted') {
       if (isSubmitterHome) {
         homeConfirmed = 1;
@@ -2160,10 +2174,12 @@ router.put('/matches/:id', async (req, res) => {
           stats_json = ?,
           home_confirmed = ?,
           away_confirmed = ?,
+          home_postpone_req = ?,
+          away_postpone_req = ?,
           dispute_reason = NULL,
           updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
-    `).run(h, a, s, scUrl, statsJson, homeConfirmed, awayConfirmed, matchId);
+    `).run(h, a, s, scUrl, statsJson, homeConfirmed, awayConfirmed, homePostponeReq, awayPostponeReq, matchId);
 
     // If submitted, notify ONLY opponent (exclude submitter from receiving bot message)
     if (s === 'submitted' && h !== null && a !== null) {
@@ -2187,7 +2203,7 @@ router.put('/matches/:id', async (req, res) => {
 
       checkAndAdvanceRound(match.league_id);
       broadcast({ type: 'standings_updated', leagueId: match.league_id });
-    } else if (s === 'cancelled') {
+    } else if (s === 'cancelled' || s === 'postponed') {
       checkAndAdvanceRound(match.league_id);
       broadcast({ type: 'standings_updated', leagueId: match.league_id });
     } else if (wasFinished) {

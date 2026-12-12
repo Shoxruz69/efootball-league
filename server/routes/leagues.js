@@ -53,6 +53,8 @@ function formatMatchRow(m, league, isAdmin) {
     away_club_short: awayClub ? awayClub.shortName : '',
     away_club_logo: awayClub ? awayClub.logo : null,
     away_badge_color: awayClub ? awayClub.color : (m.away_badge_color || '#19c9ff'),
+    home_postpone_req: Number(m.home_postpone_req) ? 1 : 0,
+    away_postpone_req: Number(m.away_postpone_req) ? 1 : 0,
     isLocked: isRoundLockedForLeague(league, m.round),
     stats,
     live_state: liveState
@@ -342,6 +344,7 @@ router.get('/:code/matches', (req, res) => {
         isLocked: isRoundLockedForLeague(league, r)
       }));
 
+      const postponedRows = rows.filter(m => m.status === 'postponed');
       return res.json({
         success: true,
         leagueId: league.id,
@@ -353,7 +356,8 @@ router.get('/:code/matches', (req, res) => {
         roundLocks,
         rounds,
         roundsInfo,
-        matches: rows.map(m => formatMatchRow(m, league, true))
+        matches: rows.map(m => formatMatchRow(m, league, true)),
+        postponedMatches: postponedRows.map(m => formatMatchRow(m, league, true))
       });
     }
 
@@ -407,6 +411,13 @@ router.get('/:code/matches', (req, res) => {
       LIMIT 1
     `).all(league.id, curRound, myParticipant.id, myParticipant.id);
 
+    const ownPostponedMatches = db.prepare(`
+      ${baseSelect}
+      AND m.status = 'postponed'
+      AND (m.home_participant_id = ? OR m.away_participant_id = ?)
+      ORDER BY m.round DESC, m.id ASC
+    `).all(league.id, myParticipant.id, myParticipant.id);
+
     const hasSchedule = db.prepare('SELECT COUNT(*) as c FROM matches WHERE league_id = ?').get(league.id).c > 0;
     const isByeRound = hasSchedule && ownCurrentMatches.length === 0;
 
@@ -425,6 +436,7 @@ router.get('/:code/matches', (req, res) => {
       rounds: hasSchedule ? [curRound] : [],
       roundsInfo: hasSchedule ? [{ round: curRound, isCurrent: true, isCompleted: false, isLocked: isRoundLockedForLeague(league, curRound) }] : [],
       matches: ownCurrentMatches.map(m => formatMatchRow(m, league, false)),
+      postponedMatches: ownPostponedMatches.map(m => formatMatchRow(m, league, false)),
       notice: isByeRound
         ? `${curRound}-turda siz dam olasiz (BYE). Keyingi tur ochilishini kuting.`
         : "Faqat joriy turdagi o‘z uchrashuvingiz ko‘rsatilmoqda. Boshqa natijalar rasmiy kanalda e‘lon qilinadi."

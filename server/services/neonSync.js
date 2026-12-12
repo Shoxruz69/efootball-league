@@ -45,6 +45,7 @@ const TABLES_CONFIG = [
       'id', 'league_id', 'round', 'home_participant_id', 'away_participant_id',
       'home_score', 'away_score', 'status', 'scheduled_date', 'uploader_participant_id',
       'screenshot_url', 'stats_json', 'ai_summary', 'home_confirmed', 'away_confirmed',
+      'home_postpone_req', 'away_postpone_req',
       'dispute_reason', 'live_state_json', 'created_at', 'updated_at'
     ]
   },
@@ -190,6 +191,8 @@ const PG_SCHEMA_SQL = `
     ai_summary TEXT,
     home_confirmed INTEGER NOT NULL DEFAULT 0,
     away_confirmed INTEGER NOT NULL DEFAULT 0,
+    home_postpone_req INTEGER NOT NULL DEFAULT 0,
+    away_postpone_req INTEGER NOT NULL DEFAULT 0,
     dispute_reason TEXT,
     live_state_json TEXT,
     created_at TEXT,
@@ -342,6 +345,9 @@ const PG_SCHEMA_SQL = `
     created_at TEXT,
     last_seen_at TEXT
   );
+
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS home_postpone_req INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS away_postpone_req INTEGER NOT NULL DEFAULT 0;
 `;
 
 const PG_GLOBAL_CLUB_INDEX_SQL = `

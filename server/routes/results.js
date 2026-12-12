@@ -276,6 +276,8 @@ async function handleSubmitMatchResult(req, res) {
           status = 'submitted',
           home_confirmed = ?,
           away_confirmed = ?,
+          home_postpone_req = 0,
+          away_postpone_req = 0,
           dispute_reason = NULL,
           updated_at = CURRENT_TIMESTAMP
       WHERE id = ?

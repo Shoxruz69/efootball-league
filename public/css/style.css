@@ -7578,6 +7578,101 @@ select.form-control option {
 }
 
 /* --------------------------------------------------------------------------
+   Mutual Match Postponement & Postponed Matches Section
+   -------------------------------------------------------------------------- */
+.status-pill.status-postponed {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  border-color: rgba(251, 191, 36, 0.38);
+}
+
+.match-postpone-btn {
+  border-color: rgba(251, 191, 36, 0.32) !important;
+  color: #fde68a !important;
+  background: rgba(251, 191, 36, 0.08) !important;
+}
+
+.match-postpone-btn.is-waiting {
+  border-color: rgba(251, 191, 36, 0.52) !important;
+  background: rgba(251, 191, 36, 0.16) !important;
+  color: #fef3c7 !important;
+}
+
+.match-postpone-btn.is-urgent {
+  border-color: rgba(255, 77, 109, 0.62) !important;
+  background: rgba(255, 77, 109, 0.18) !important;
+  color: #ffe4e8 !important;
+}
+
+.match-postponed-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(251, 191, 36, 0.09);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.modal-postpone-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.modal-postpone-info {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  text-align: left;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #fde68a;
+}
+
+.postponed-matches-section {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.postponed-section-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 2px;
+  font-size: 13px;
+  color: #fbbf24;
+}
+
+.postponed-section-icon {
+  display: inline-flex;
+  color: #fbbf24;
+}
+
+.postponed-section-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.match-card.is-postponed-card {
+  border-color: rgba(251, 191, 36, 0.3) !important;
+}
+
+.admin-card.admin-card-warn {
+  border-color: rgba(251, 191, 36, 0.34);
+  background: linear-gradient(180deg, rgba(251, 191, 36, 0.07) 0%, rgba(16, 19, 30, 0.96) 100%);
+}
+
+/* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {

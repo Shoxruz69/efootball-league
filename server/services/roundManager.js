@@ -69,7 +69,7 @@ function checkRoundLocked(leagueId, matchRound) {
       FROM matches m
       LEFT JOIN participants h ON m.home_participant_id = h.id
       LEFT JOIN participants a ON m.away_participant_id = a.id
-      WHERE m.league_id = ? AND m.round = ? AND m.status NOT IN ('finished', 'cancelled')
+      WHERE m.league_id = ? AND m.round = ? AND m.status NOT IN ('finished', 'cancelled', 'postponed')
       ORDER BY m.id ASC
     `).all(league.id, league.current_round);
 
@@ -213,7 +213,7 @@ function checkAndAdvanceRound(leagueId) {
     JOIN participants a ON m.away_participant_id = a.id
     WHERE m.league_id = ?
       AND m.round = ?
-      AND m.status NOT IN ('finished', 'cancelled')
+      AND m.status NOT IN ('finished', 'cancelled', 'postponed')
       AND h.status != 'withdrawn'
       AND a.status != 'withdrawn'
   `).get(league.id, league.current_round).count;
@@ -225,7 +225,7 @@ function checkAndAdvanceRound(leagueId) {
   const unfinishedCount = db.prepare(`
     SELECT COUNT(*) as count 
     FROM matches 
-    WHERE league_id = ? AND round = ? AND status NOT IN ('finished', 'cancelled')
+    WHERE league_id = ? AND round = ? AND status NOT IN ('finished', 'cancelled', 'postponed')
   `).get(league.id, league.current_round).count;
 
   if (unfinishedCount === 0) {

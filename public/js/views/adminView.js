@@ -25,6 +25,7 @@ const AdminView = {
     matches: [],
     roundsInfo: [],
     disputes: [],
+    postponedMatches: [],
     payments: [],
     pendingPaymentsCount: 0,
     postpones: [],
@@ -221,6 +222,7 @@ const AdminView = {
       this.state.matches = overview.matches || [];
       this.state.roundsInfo = overview.roundsInfo || [];
       this.state.disputes = overview.disputes || [];
+      this.state.postponedMatches = overview.postponedMatches || [];
       this.state.payments = overview.payments || [];
       this.state.pendingPaymentsCount = overview.pendingPaymentsCount ?? this.state.payments.filter(p => p.status === 'pending').length;
       this.state.postpones = overview.postpones || [];
@@ -363,12 +365,13 @@ const AdminView = {
     const hasRounds = this.state.roundsInfo.length > 0;
     const formatLabel = this.getLeagueFormatLabel();
     const disputesCount = (this.state.disputes || []).length;
+    const postponedCount = (this.state.postponedMatches || []).filter(m => m.status === 'postponed').length;
     const waitlistCount = (this.state.waitlist || []).length;
     const vipPuskasCount = this.getVipPuskasPendingCount();
     const isAdminFlag = Boolean(window.App && App.isAdmin === true);
 
     const roundsSubtitle = hasRounds
-      ? `${curRound}-tur faol`
+      ? (postponedCount > 0 ? `${curRound}-tur • ${postponedCount} qoldirilgan` : `${curRound}-tur faol`)
       : "Taqvim yo'q";
     const teamsSubtitle = `${activeCount}/${limit} jamoa`;
     const vipSubtitle = vipPuskasCount > 0
@@ -553,8 +556,8 @@ const AdminView = {
           >
             ${UI.icon('calendar-days', 15)}
             <div>
-              <strong>Tur Natijalari / Taqvimi</strong>
-              <small>Tanlangan tur juftliklari va hisoblari</small>
+              <strong>Tur O'yinlari posteri</strong>
+              <small>Tanlangan tur juftliklari, hisoblari va bekor qilinganlar</small>
             </div>
           </button>
         </div>
@@ -1902,6 +1905,7 @@ const AdminView = {
     const n = this.state.active.length;
     const roundsInfo = this.state.roundsInfo || [];
     const disputes = this.state.disputes || [];
+    const postponedMatches = this.state.postponedMatches || [];
     const matches = this.state.matches || [];
     const curRound = this.state.league?.current_round || 1;
     const maxRound = roundsInfo.length > 0 ? roundsInfo[roundsInfo.length - 1].round : 0;
@@ -1913,7 +1917,9 @@ const AdminView = {
       : String(this.state.matchRoundFilter);
     const filteredMatches = selectedRound === 'all'
       ? matches
-      : matches.filter(m => String(m.round) === String(selectedRound));
+      : selectedRound === 'postponed'
+        ? matches.filter(m => m.status === 'postponed' || (m.status === 'scheduled' && (Number(m.home_postpone_req) === 1 || Number(m.away_postpone_req) === 1)))
+        : matches.filter(m => String(m.round) === String(selectedRound));
 
     panel.innerHTML = `
       <!-- 1. Disputes Queue (shown prominently at top when any exist) -->
@@ -1948,6 +1954,48 @@ const AdminView = {
         </div>
       ` : ''}
 
+      <!-- 1.5 Postponed Matches Queue (Visible to Admin whenever any match is postponed or 1/2 requested) -->
+      ${postponedMatches.length > 0 ? `
+        <div class="admin-card admin-card-warn" id="adminPostponedMatchesCard">
+          <div class="admin-card-head">
+            <div>
+              <span class="admin-eyebrow" style="color:#fbbf24;">QOLDIRILGAN O'YINLAR</span>
+              <h3>Qoldirilgan va so'ralgan (${postponedMatches.length})</h3>
+            </div>
+          </div>
+          <div class="admin-list-stack">
+            ${postponedMatches.map(pm => {
+              const isConfirmedPostponed = pm.status === 'postponed';
+              const reqBy = Number(pm.home_postpone_req) === 1
+                ? (pm.home_club_name || pm.home_player_name || 'Mezbon')
+                : (pm.away_club_name || pm.away_player_name || 'Mehmon');
+              return `
+                <div class="admin-dispute-item">
+                  <div class="admin-round-top">
+                    <strong class="text-white">${pm.round}-tur: ${this.escape(pm.home_club_name || pm.home_player_name)} vs ${this.escape(pm.away_club_name || pm.away_player_name)}</strong>
+                    <span class="admin-badge ${isConfirmedPostponed ? 'badge-warn' : 'badge-muted'}">${isConfirmedPostponed ? 'Qoldirilgan (2/2)' : 'So‘rov (1/2)'}</span>
+                  </div>
+                  <div class="admin-dispute-reason">
+                    ${isConfirmedPostponed
+                      ? "Har ikki o'yinchi roziligi bilan qoldirilgan (posterda BEKOR QILINDI deb chiqadi)."
+                      : `${this.escape(reqBy)} qoldirishni so'ragan — raqib tasdig'i kutilmoqda.`}
+                  </div>
+                  <div class="admin-dispute-actions">
+                    <button type="button" class="admin-mini-btn btn-accent" onclick="AdminView.openMatchEditModal(${pm.id})">Hisob kiritish</button>
+                    <button type="button" class="admin-mini-btn btn-win-outline" onclick="AdminView.quickSetMatchStatus(${pm.id}, 'scheduled')">Qayta ochish</button>
+                    ${!isConfirmedPostponed ? `
+                      <button type="button" class="admin-mini-btn btn-warn-outline" onclick="AdminView.quickSetMatchStatus(${pm.id}, 'postponed')">Qoldirish</button>
+                    ` : `
+                      <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.quickSetMatchStatus(${pm.id}, 'cancelled')">Bekor qilish</button>
+                    `}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
+
       <!-- 2. Matches & Scores by Round -->
       <div class="admin-card">
         <div class="admin-card-head">
@@ -1964,6 +2012,7 @@ const AdminView = {
 
         <div class="chips-scroll-bar" style="padding-bottom: 10px;">
           <button type="button" class="admin-chip ${selectedRound === 'all' ? 'active' : ''}" onclick="AdminView.setMatchRoundFilter('all')">Barchasi</button>
+          <button type="button" class="admin-chip ${selectedRound === 'postponed' ? 'active' : ''}" onclick="AdminView.setMatchRoundFilter('postponed')">Qoldirilgan (${postponedMatches.length})</button>
           ${rounds.map(r => `
             <button type="button" class="admin-chip ${String(selectedRound) === String(r) ? 'active' : ''}" onclick="AdminView.setMatchRoundFilter('${r}')">${r}-tur${r === curRound ? ' •' : ''}</button>
           `).join('')}
@@ -1976,18 +2025,22 @@ const AdminView = {
             ${filteredMatches.map(m => {
               const statusMap = {
                 finished: { text: 'Yakunlangan', cls: 'badge-win' },
+                postponed: { text: 'Qoldirilgan', cls: 'badge-warn' },
                 cancelled: { text: 'Bekor qilingan', cls: 'badge-muted' },
                 submitted: { text: 'Kiritildi', cls: 'badge-warn' },
                 disputed: { text: 'Nizoli', cls: 'badge-loss' },
                 scheduled: { text: 'Kutilmoqda', cls: 'badge-muted' }
               };
               const st = statusMap[m.status] || statusMap.scheduled;
-              const scoreTxt = (m.home_score !== null && m.away_score !== null) ? `${m.home_score} : ${m.away_score}` : '— : —';
+              const scoreTxt = m.status === 'postponed'
+                ? 'QOLD.'
+                : ((m.home_score !== null && m.away_score !== null) ? `${m.home_score} : ${m.away_score}` : '— : —');
+              const partialPostpone = m.status === 'scheduled' && (Number(m.home_postpone_req) === 1 || Number(m.away_postpone_req) === 1);
               return `
                 <div class="admin-match-item">
                   <div class="admin-round-top">
                     <span class="admin-match-round">${m.round}-tur</span>
-                    <span class="admin-badge ${st.cls}">${st.text}</span>
+                    <span class="admin-badge ${st.cls}">${partialPostpone ? 'Qoldirish so‘rovi (1/2)' : st.text}</span>
                   </div>
                   <div class="admin-match-vs">
                     <span class="team-left">${this.escape(m.home_club_name || m.home_player_name || 'Mezbon')}</span>
@@ -2360,6 +2413,7 @@ const AdminView = {
                 <option value="finished" ${m.status === 'finished' || m.status === 'scheduled' || m.status === 'disputed' ? 'selected' : ''}>Yakunlangan (Jadvalga yoziladi)</option>
                 <option value="submitted" ${m.status === 'submitted' ? 'selected' : ''}>Kiritilgan (Tasdiq kutilmoqda)</option>
                 <option value="scheduled">Kutilmoqda (Hisobni tozalash)</option>
+                <option value="postponed" ${m.status === 'postponed' ? 'selected' : ''}>Qoldirilgan (0 ochko • Posterda BEKOR QILINDI)</option>
                 <option value="cancelled" ${m.status === 'cancelled' ? 'selected' : ''}>Bekor qilingan (0 ochko)</option>
                 <option value="disputed">Nizoli</option>
               </select>
@@ -2387,6 +2441,20 @@ const AdminView = {
     UI.toast(`Texnik hisob tanlandi: ${homeScore}–${awayScore}. Saqlash tugmasini bosing.`, 'info', 2200);
   },
 
+  async quickSetMatchStatus(matchId, newStatus) {
+    try {
+      const res = await API.adminUpdateMatchScore(matchId, { status: newStatus });
+      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      const label = newStatus === 'scheduled'
+        ? "O'yin qayta ochildi!"
+        : (newStatus === 'postponed' ? "O'yin qoldirildi!" : "O'yin bekor qilindi!");
+      UI.toast(res.message || label, 'success');
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
+    }
+  },
+
   async submitMatchEdit(e, matchId) {
     e.preventDefault();
     const home_score = parseInt(document.getElementById('admEditHome')?.value || '0', 10);
@@ -2394,7 +2462,7 @@ const AdminView = {
     const status = document.getElementById('admEditStatus')?.value || 'finished';
     const btn = document.getElementById('btnSaveAdminMatch');
 
-    if (status !== 'scheduled' && status !== 'cancelled' && (isNaN(home_score) || isNaN(away_score) || home_score < 0 || away_score < 0)) {
+    if (status !== 'scheduled' && status !== 'cancelled' && status !== 'postponed' && (isNaN(home_score) || isNaN(away_score) || home_score < 0 || away_score < 0)) {
       UI.toast("Hisob to'g'ri raqamlarda kiritilishi shart.", 'warning');
       return;
     }

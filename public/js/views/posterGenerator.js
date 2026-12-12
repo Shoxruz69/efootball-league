@@ -565,7 +565,7 @@ const PosterGenerator = {
     const roundMatches = allMatches.filter(m => parseInt(m.round, 10) === round);
 
     const finishedCount = roundMatches.filter(m => m.status === 'finished').length;
-    const cancelledCount = roundMatches.filter(m => m.status === 'cancelled').length;
+    const cancelledCount = roundMatches.filter(m => m.status === 'cancelled' || m.status === 'postponed').length;
     const pendingCount = roundMatches.length - finishedCount - cancelledCount;
     const isResultsMode = finishedCount > 0 || cancelledCount > 0;
 
@@ -587,7 +587,7 @@ const PosterGenerator = {
 
     this.drawStadiumBackdrop(ctx);
     this.drawPosterHeader(ctx, {
-      title: isResultsMode ? `${round}-TUR NATIJALARI` : `${round}-TUR O'YINLARI`,
+      title: `${round}-TUR O'YINLARI`,
       rightPillText: `${code} LIGA • ${String(league.season || '1-MAVSUM').toUpperCase()}`
     });
 
@@ -615,7 +615,7 @@ const PosterGenerator = {
         const cy = y + cardH / 2;
 
         const isFinished = m.status === 'finished' && m.home_score !== null && m.away_score !== null;
-        const isCancelled = m.status === 'cancelled';
+        const isCancelled = m.status === 'cancelled' || m.status === 'postponed';
         const homeWon = isFinished && m.home_score > m.away_score;
         const awayWon = isFinished && m.away_score > m.home_score;
 
@@ -699,24 +699,43 @@ const PosterGenerator = {
         });
 
         // Center Score / VS / BEKOR QILINDI Pill
-        const pillW = isCancelled ? 204 : 176;
+        const pillW = isCancelled ? 248 : 176;
         const pillH = Math.min(64, cardH - 28);
         const pillX = centerX - pillW / 2;
         const pillY = cy - pillH / 2;
 
         this.roundRect(ctx, pillX, pillY, pillW, pillH, 16);
         if (isCancelled) {
-          ctx.fillStyle = 'rgba(255, 77, 109, 0.16)';
+          const cancelGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + pillH);
+          cancelGrad.addColorStop(0, '#c8102e');
+          cancelGrad.addColorStop(1, '#990f24');
+          ctx.fillStyle = cancelGrad;
           ctx.fill();
-          ctx.lineWidth = 1.5;
-          ctx.strokeStyle = 'rgba(255, 77, 109, 0.58)';
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = 'rgba(255, 160, 176, 0.72)';
           ctx.stroke();
 
-          ctx.font = '700 18px Rubik, sans-serif';
-          ctx.fillStyle = '#ff6b86';
-          ctx.textAlign = 'center';
+          // Clean white ban-circle vector icon inside pill (left of text)
+          const iconCx = pillX + 32;
+          const iconR = 13;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(iconCx, cy, iconR, 0, Math.PI * 2);
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+          const diag = iconR * 0.68;
+          ctx.beginPath();
+          ctx.moveTo(iconCx - diag, cy - diag);
+          ctx.lineTo(iconCx + diag, cy + diag);
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.font = '700 20px Rubik, sans-serif';
+          ctx.fillStyle = '#ffffff';
+          ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
-          ctx.fillText('BEKOR QILINDI', centerX, cy + 1);
+          ctx.fillText('BEKOR QILINDI', pillX + 55, cy + 1);
         } else if (isFinished) {
           ctx.fillStyle = 'rgba(5, 9, 22, 0.94)';
           ctx.fill();
@@ -819,8 +838,8 @@ const PosterGenerator = {
 
     return {
       dataUrl: canvas.toDataURL('image/png'),
-      filename: `efootball_${code.toLowerCase()}_liga_${round}tur_${isResultsMode ? 'natijalar' : 'oyinlar'}.png`,
-      caption: `<b>${code} LIGA • ${round}-TUR ${isResultsMode ? 'NATIJALARI' : "O'YINLARI"}</b>\n\n@efootballleagueuz`
+      filename: `efootball_${code.toLowerCase()}_liga_${round}tur_oyinlar.png`,
+      caption: `<b>${code} LIGA • ${round}-TUR O'YINLARI</b>\n\n@efootballleagueuz`
     };
   },
 

@@ -198,6 +198,12 @@ const API = {
   getMatch(id) {
     return this.request(`/api/matches/${id}`);
   },
+  votePostponeMatch(matchId, cancel = false) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/postpone-vote`, {
+      method: 'POST',
+      body: JSON.stringify({ cancel: Boolean(cancel) })
+    });
+  },
   getStandings(leagueCode = null) {
     if (leagueCode) {
       return this.getLeagueStandings(leagueCode);
