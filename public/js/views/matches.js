@@ -375,8 +375,58 @@ const MatchesView = {
             ? UI.withdrawnBadgeHtml(26)
             : UI.clubLogoHtml(m.away_club_logo, awayTitle, m.away_badge_color, 26);
 
+          const oppParticipantId = isHome ? m.away_participant_id : (isAway ? m.home_participant_id : null);
           const oppUsername = isHome ? m.away_username : (isAway ? m.home_username : null);
-          const oppTgLink = oppUsername ? `https://t.me/${String(oppUsername).replace(/^@+/, '')}` : '';
+          const oppTgLink = isHome
+            ? (m.away_telegram_link || (m.away_username ? `https://t.me/${String(m.away_username).replace(/^@+/, '')}` : ''))
+            : (isAway
+              ? (m.home_telegram_link || (m.home_username ? `https://t.me/${String(m.home_username).replace(/^@+/, '')}` : ''))
+              : '');
+          const oppCanPing = isHome ? Boolean(m.away_can_ping) : (isAway ? Boolean(m.home_can_ping) : false);
+
+          const oppContactHtml = oppUsername && oppTgLink
+            ? `
+                <button type="button" class="pill" style="flex:1;min-height:38px;font-size:12px;" data-tg-link="${this.escape(oppTgLink)}" onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))">
+                  ${UI.icon('message-circle', 14)}
+                  <span>Raqib lichkasi</span>
+                </button>
+              `
+            : '';
+
+          const oppFallbackRowHtml = (!oppUsername && (oppTgLink || oppCanPing))
+            ? `
+              <div class="match-no-username-box">
+                <div class="match-no-username-label">
+                  ${UI.icon('alert-triangle', 13)}
+                  <span>Raqibda @username qo'yilmagan</span>
+                </div>
+                <div class="match-extra-actions">
+                  ${oppTgLink ? `
+                    <a
+                      href="${this.escape(oppTgLink)}"
+                      class="pill"
+                      style="flex:1;min-height:36px;font-size:12px;text-decoration:none;"
+                      onclick="StandingsView.openTelegramDm(this.getAttribute('href')); return false;"
+                    >
+                      ${UI.icon('message-circle', 13)}
+                      <span>Lichkani ochish</span>
+                    </a>
+                  ` : ''}
+                  ${oppCanPing && oppParticipantId ? `
+                    <button
+                      type="button"
+                      class="pill match-ping-btn"
+                      style="flex:1;min-height:36px;font-size:12px;"
+                      onclick="StandingsView.pingPlayer(${oppParticipantId}, this, ${m.id})"
+                    >
+                      ${UI.icon('bell', 13)}
+                      <span>Chaqirish</span>
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+            `
+            : '';
 
           const extrasRowHtml = (restrictedView && isMyMatch && !isConfirmed && !isCancelled) ? (
             isVsWithdrawn ? `
@@ -390,13 +440,9 @@ const MatchesView = {
                   ${UI.icon('camera', 14)}
                   <span>Natija yuklash</span>
                 </button>
-                ${oppTgLink ? `
-                  <button type="button" class="pill" style="flex:1;min-height:38px;font-size:12px;" data-tg-link="${this.escape(oppTgLink)}" onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))">
-                    ${UI.icon('message-circle', 14)}
-                    <span>Raqib lichkasi</span>
-                  </button>
-                ` : ''}
+                ${oppContactHtml}
               </div>
+              ${oppFallbackRowHtml}
               <button type="button" class="pill vip-chip-btn" style="width:100%;min-height:36px;font-size:12px;" onclick="if(window.ExtrasView) ${isVip ? `ExtrasView.openPostponeModal(${m.id}, '${this.escape(homeTitle + ' vs ' + awayTitle)}')` : 'ExtrasView.openVipModal()'}">
                 ${UI.icon('clock', 14)}
                 <span>O'yinni qoldirish so'rovi (VIP)</span>

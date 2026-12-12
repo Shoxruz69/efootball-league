@@ -6,7 +6,7 @@ const { approvePaymentRequest, rejectPaymentRequest, formatCurrencyAmount } = re
 const { analyzeMatchScreenshot } = require('./services/ocrService');
 const { scheduleNeonSync } = require('./services/neonSync');
 const { setArchiveChatId, getArchiveInfo } = require('./services/telegramMedia');
-const { autoLinkParticipantByUsername } = require('./middleware/auth');
+const { autoLinkParticipantByUsername, syncParticipantTelegramProfile } = require('./middleware/auth');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -27,7 +27,7 @@ function isBotAdmin(telegramId) {
       const dbAdmins = String(row.value).split(',').map(s => s.trim()).filter(Boolean);
       if (dbAdmins.includes(idStr)) return true;
     }
-  } catch (e) {}
+  } catch (e) { }
   return false;
 }
 
@@ -53,7 +53,7 @@ function getCachedGuideVideoFileId() {
     if (row && String(row.value || '').trim()) {
       return String(row.value).trim();
     }
-  } catch (e) {}
+  } catch (e) { }
   if (config.guideVideoFileId) {
     return config.guideVideoFileId;
   }
@@ -161,6 +161,7 @@ function initBot() {
   bot.start(async (ctx) => {
     const user = ctx.from;
     autoLinkParticipantByUsername(user);
+    syncParticipantTelegramProfile(user);
     const miniAppUrl = config.miniAppUrl;
     const isAdmin = isBotAdmin(user?.id);
     const firstName = escapeHtml(user?.first_name || 'do‘stim');
@@ -182,7 +183,7 @@ function initBot() {
         type: 'web_app',
         text: '🏆 Turnirni ochish',
         web_app: { url: miniAppUrl }
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     const inlineKeyboard = [
@@ -255,7 +256,7 @@ function initBot() {
         chat.id,
         `✅ <b>Media arxiv kanali ulandi!</b>\n📌 Kanal: <b>${escapeHtml(title)}</b>\n🆔 Chat ID: <code>${escapeHtml(String(chat.id))}</code>`,
         { parse_mode: 'HTML' }
-      ).catch(() => {});
+      ).catch(() => { });
     } catch (err) {
       console.error('channel_post /setmedia xatoligi:', err.message);
     }
@@ -418,7 +419,7 @@ function initBot() {
       );
     } catch (err) {
       console.error('/set_guide_video xatoligi:', err.message);
-      await ctx.reply('⚠️ Videoni saqlashda xatolik yuz berdi.').catch(() => {});
+      await ctx.reply('⚠️ Videoni saqlashda xatolik yuz berdi.').catch(() => { });
     }
   });
 
@@ -452,7 +453,7 @@ function initBot() {
 
   // Callback query: rules_and_guide (and legacy view_rules for older /start messages)
   bot.action(['rules_and_guide', 'view_rules'], async (ctx) => {
-    await ctx.answerCbQuery().catch(() => {});
+    await ctx.answerCbQuery().catch(() => { });
     await sendRulesAndGuide(ctx);
   });
 
@@ -513,7 +514,7 @@ function initBot() {
           if (typeof settlePredictions === 'function') {
             settlePredictions(matchId, match.home_score, match.away_score);
           }
-        } catch (e) {}
+        } catch (e) { }
 
         const { notifyResultConfirmed } = require('./services/botNotifier');
         const scoreText = `${match.home_score} - ${match.away_score}`;
@@ -546,7 +547,7 @@ function initBot() {
               ]
             }
           }
-        ).catch(() => {});
+        ).catch(() => { });
       } else {
         // Only one player confirmed, waiting for the opponent
         db.prepare(`
@@ -583,11 +584,11 @@ function initBot() {
               ]
             }
           }
-        ).catch(() => {});
+        ).catch(() => { });
       }
     } catch (err) {
       console.error('confirm_match xatoligi:', err);
-      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => { });
     }
   });
 
@@ -653,7 +654,7 @@ function initBot() {
                 [createAppButton('⚙️ Admin panelda ko‘rish', buildMiniAppUrl({ tab: 'admin' }))]
               ]
             }
-          ).catch(() => {});
+          ).catch(() => { });
         }
       }
 
@@ -671,10 +672,10 @@ function initBot() {
             ]
           }
         }
-      ).catch(() => {});
+      ).catch(() => { });
     } catch (err) {
       console.error('dispute_match xatoligi:', err);
-      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => { });
     }
   });
 
@@ -700,7 +701,7 @@ function initBot() {
         ? 'Kutish ro‘yxatiga qo‘shildi'
         : 'Asosiy tarkibga qo‘shildi';
 
-      await ctx.answerCbQuery(`✅ ${result.message}`, { show_alert: true }).catch(() => {});
+      await ctx.answerCbQuery(`✅ ${result.message}`, { show_alert: true }).catch(() => { });
       await ctx.editMessageCaption(
         `✅ <b>TO‘LOV TASDIQLANDI (#${p.id})</b>\n\n` +
         `👤 Nickname: <b>${escapeHtml(result.participant?.player_name || p.nickname)}</b>\n` +
@@ -715,10 +716,10 @@ function initBot() {
             ]
           }
         }
-      ).catch(() => {});
+      ).catch(() => { });
     } catch (err) {
       console.error('approve_payment callback xatoligi:', err);
-      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => { });
     }
   });
 
@@ -744,7 +745,7 @@ function initBot() {
       const p = result.payment;
       const amountText = formatCurrencyAmount(p.amount, p.currency);
 
-      await ctx.answerCbQuery(`❌ ${result.message}`, { show_alert: true }).catch(() => {});
+      await ctx.answerCbQuery(`❌ ${result.message}`, { show_alert: true }).catch(() => { });
       await ctx.editMessageCaption(
         `❌ <b>TO‘LOV RAD ETILDI (#${p.id})</b>\n\n` +
         `👤 Nickname: <b>${escapeHtml(p.nickname)}</b>\n` +
@@ -758,10 +759,10 @@ function initBot() {
             ]
           }
         }
-      ).catch(() => {});
+      ).catch(() => { });
     } catch (err) {
       console.error('reject_payment callback xatoligi:', err);
-      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => { });
     }
   });
 
@@ -847,7 +848,7 @@ function initBot() {
 
       replyText += `\nNatijani tekshirish, raqibga yuborish va yakuniy tasdiqlash uchun Mini App'ga o'ting:`;
 
-      await ctx.telegram.deleteMessage(ctx.chat.id, waitMsg.message_id).catch(() => {});
+      await ctx.telegram.deleteMessage(ctx.chat.id, waitMsg.message_id).catch(() => { });
       await ctx.reply(replyText, {
         parse_mode: 'HTML',
         reply_markup: {
@@ -892,8 +893,8 @@ function initBot() {
   launchWithRetry();
 
   // Enable graceful stop
-  process.once('SIGINT', () => { try { bot && bot.stop('SIGINT'); } catch (e) {} });
-  process.once('SIGTERM', () => { try { bot && bot.stop('SIGTERM'); } catch (e) {} });
+  process.once('SIGINT', () => { try { bot && bot.stop('SIGINT'); } catch (e) { } });
+  process.once('SIGTERM', () => { try { bot && bot.stop('SIGTERM'); } catch (e) { } });
 
   return bot;
 }

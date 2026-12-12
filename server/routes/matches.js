@@ -9,6 +9,22 @@ const { resolveLeague, getUserVipStatus } = require('../services/leagueHelper');
 const { formatMatchRow } = require('./leagues');
 const { requireAuth } = require('../middleware/auth');
 const { handleSubmitMatchResult } = require('./results');
+const { pingOpponent } = require('../services/pingService');
+
+// Ping opponent via Telegram bot (for opponents without @username or direct call-out)
+router.post('/ping-opponent', requireAuth, async (req, res) => {
+  try {
+    const result = await pingOpponent({
+      req,
+      targetParticipantId: req.body?.participant_id || req.body?.player_id || null,
+      matchId: req.body?.match_id || null
+    });
+    return res.status(result.status).json(result.body);
+  } catch (err) {
+    console.error('Match ping-opponent xatoligi:', err);
+    return res.status(500).json({ success: false, message: 'Raqibni chaqirishda xatolik yuz berdi.' });
+  }
+});
 
 // Get matches for selected league (?league=A|B|C|D) with strict non-admin visibility filter
 router.get('/', (req, res) => {

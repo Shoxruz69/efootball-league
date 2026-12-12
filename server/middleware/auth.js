@@ -84,6 +84,90 @@ function autoLinkParticipantByUsername(tgUser) {
   }
 }
 
+/**
+ * Automatically synchronizes a verified Telegram user's latest @username and first_name
+ * into all of their non-removed participant rows whenever they open the Mini App or bot.
+ * Also upgrades auto-generated player_name ('ID_...', '@old_username', or old first_name)
+ * when the player sets or changes their Telegram @username.
+ * Only writes & triggers Neon sync when something actually changed.
+ */
+function syncParticipantTelegramProfile(tgUser) {
+  if (!tgUser || tgUser.id === undefined || tgUser.id === null) return 0;
+  const tgId = String(tgUser.id).trim();
+  if (!/^\d+$/.test(tgId)) return 0;
+
+  const newUsername = tgUser.username ? String(tgUser.username).trim().replace(/^@+/, '') : null;
+  const newFirstName = tgUser.first_name ? String(tgUser.first_name).trim().slice(0, 64) : null;
+
+  try {
+    const rows = db.prepare(`
+      SELECT id, league_id, username, first_name, player_name
+      FROM participants
+      WHERE telegram_id = ? AND status != 'removed'
+    `).all(tgId);
+
+    if (!rows || rows.length === 0) return 0;
+
+    let updatedCount = 0;
+    const syncTx = db.transaction(() => {
+      for (const row of rows) {
+        const curUsername = row.username ? String(row.username).trim().replace(/^@+/, '') : null;
+        const curFirstName = row.first_name ? String(row.first_name).trim() : null;
+        const curPlayerName = String(row.player_name || '').trim();
+
+        const usernameChanged = (curUsername || null) !== (newUsername || null);
+        const firstNameChanged = Boolean(newFirstName) && curFirstName !== newFirstName;
+
+        let nextPlayerName = curPlayerName;
+        if (newUsername && usernameChanged) {
+          const isAutoName =
+            !curPlayerName ||
+            curPlayerName === `ID_${tgId}` ||
+            (curUsername && curPlayerName.toLowerCase() === `@${curUsername.toLowerCase()}`) ||
+            (curFirstName && curPlayerName.toLowerCase() === curFirstName.toLowerCase());
+          if (isAutoName) {
+            const candidate = `@${newUsername}`;
+            const dup = db.prepare(`
+              SELECT id FROM participants
+              WHERE league_id = ? AND id != ? AND status != 'removed' AND LOWER(TRIM(player_name)) = LOWER(?)
+              LIMIT 1
+            `).get(row.league_id, row.id, candidate);
+            if (!dup) {
+              nextPlayerName = candidate;
+            }
+          }
+        }
+
+        const playerNameChanged = nextPlayerName !== curPlayerName;
+        if (!usernameChanged && !firstNameChanged && !playerNameChanged) {
+          continue;
+        }
+
+        db.prepare(`
+          UPDATE participants
+          SET username = ?,
+              first_name = COALESCE(NULLIF(?, ''), first_name),
+              player_name = ?
+          WHERE id = ?
+        `).run(newUsername, newFirstName || '', nextPlayerName, row.id);
+
+        updatedCount += 1;
+        console.log(`🔄 [PROFILE-SYNC] telegram_id=${tgId} (participant #${row.id}): @${curUsername || 'none'} -> @${newUsername || 'none'}`);
+      }
+    });
+
+    syncTx();
+
+    if (updatedCount > 0) {
+      scheduleNeonSync('sync_telegram_profile');
+    }
+    return updatedCount;
+  } catch (err) {
+    console.warn('Telegram profile sync warning:', err.message);
+    return 0;
+  }
+}
+
 // In-memory server-side session store for Web Admin (token -> { createdAt, expiresAt })
 const adminSessions = new Map();
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -239,6 +323,8 @@ function authMiddleware(req, res, next) {
     if (validatedUser) {
       // Auto-link pre-seeded participant by LOWER(username) if telegram_id not yet bound
       autoLinkParticipantByUsername(validatedUser);
+      // Auto-sync latest Telegram @username & first_name if the player added/changed them
+      syncParticipantTelegramProfile(validatedUser);
       req.telegramUser = validatedUser;
       req.isAuthenticated = true;
       // Grant admin ONLY if verified Telegram ID matches ADMIN_TELEGRAM_IDS
@@ -269,6 +355,7 @@ module.exports = {
   requireAuth,
   validateTelegramInitData,
   autoLinkParticipantByUsername,
+  syncParticipantTelegramProfile,
   createAdminSession,
   validateAdminSession,
   destroyAdminSession

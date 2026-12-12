@@ -142,7 +142,9 @@ app.use('/api', (req, res, next) => {
   if (
     ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
     !req.path.startsWith('/keep-alive') &&
-    req.path !== '/admin/send-poster'
+    req.path !== '/admin/send-poster' &&
+    req.path !== '/matches/ping-opponent' &&
+    !/^\/players\/\d+\/ping$/.test(req.path)
   ) {
     res.on('finish', () => {
       if (res.statusCode >= 200 && res.statusCode < 400) {
@@ -157,6 +159,7 @@ app.use('/api', (req, res, next) => {
 app.use('/api/league', require('./routes/league'));
 app.use('/api/leagues', require('./routes/leagues'));
 app.use('/api/participants', require('./routes/participants'));
+app.use('/api/players', require('./routes/players'));
 app.use('/api/matches', require('./routes/matches'));
 app.use('/api/results', require('./routes/results'));
 app.use('/api/live', require('./routes/live'));

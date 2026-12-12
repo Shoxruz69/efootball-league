@@ -843,6 +843,7 @@ const StandingsView = {
           <div class="pp-player-name">
             <span>${this.escape(pr.player_name)}</span>
             ${pr.username && pr.player_name !== '@' + pr.username ? `<span class="pp-username">@${this.escape(pr.username)}</span>` : ''}
+            ${!pr.username && pr.status !== 'withdrawn' ? `<span class="contact-no-username-pill">@username qo'yilmagan</span>` : ''}
           </div>
           ${pr.club_league ? `<div class="pp-club-league">${this.escape(pr.club_league)}</div>` : ''}
         </div>
@@ -866,7 +867,7 @@ const StandingsView = {
           </div>
         </div>
 
-        ${pr.telegram_link ? `
+        ${pr.username && pr.telegram_link ? `
           <button
             type="button"
             class="pill on pp-tg-btn"
@@ -875,8 +876,31 @@ const StandingsView = {
             onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))"
           >
             ${UI.icon('send', 15)}
-            <span>Telegram lichkasiga yozish (${this.escape(pr.username ? '@' + pr.username : pr.player_name)})</span>
+            <span>Telegram lichkasiga yozish (@${this.escape(pr.username)})</span>
           </button>
+        ` : (!pr.username && (pr.telegram_link || pr.can_ping)) ? `
+          <div class="pp-fallback-actions">
+            ${pr.telegram_link ? `
+              <a
+                href="${this.escape(pr.telegram_link)}"
+                class="pill pp-tg-fallback-btn"
+                onclick="StandingsView.openTelegramDm(this.getAttribute('href')); return false;"
+              >
+                ${UI.icon('message-circle', 14)}
+                <span>Lichkani ochish</span>
+              </a>
+            ` : ''}
+            ${pr.can_ping && window.App?.currentUser?.id !== pr.id ? `
+              <button
+                type="button"
+                class="pill on pp-ping-btn"
+                onclick="StandingsView.pingPlayer(${pr.id}, this)"
+              >
+                ${UI.icon('bell', 14)}
+                <span>Bot orqali chaqirish</span>
+              </button>
+            ` : ''}
+          </div>
         ` : `
           <div class="pp-no-username">Ushbu o'yinchi uchun Telegram lichka havolasi mavjud emas.</div>
         `}
@@ -962,20 +986,54 @@ const StandingsView = {
     list.innerHTML = this.renderContactsItems(filtered, true);
   },
 
+  async pingPlayer(participantId, btnEl = null, matchId = null) {
+    if (!participantId) return;
+    const prevHtml = btnEl ? btnEl.innerHTML : '';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.innerHTML = `${UI.icon('clock', 12)} <span>...</span>`;
+    }
+    try {
+      const res = matchId
+        ? await API.pingMatchOpponent(matchId, participantId)
+        : await API.pingPlayer(participantId);
+      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      UI.toast(res.message || "Raqibingizga bot orqali chaqiruv yuborildi!", 'success', 4200);
+      if (btnEl) {
+        btnEl.innerHTML = `${UI.icon('check', 12)} <span>Yuborildi</span>`;
+        setTimeout(() => {
+          if (btnEl && btnEl.isConnected) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = prevHtml;
+          }
+        }, 4500);
+      }
+    } catch (err) {
+      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      UI.toast(err.message || "Chaqiruv yuborib bo'lmadi", err.status === 429 ? 'warning' : 'error', 4200);
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.innerHTML = prevHtml;
+      }
+    }
+  },
+
   renderContactsItems(items, fromModal = false) {
     if (!items || items.length === 0) {
       return `<div class="admin-empty-text">Mos o'yinchi topilmadi.</div>`;
     }
-    return items.map(c => `
-      <div class="contact-item-row">
-        <div class="contact-item-left" onclick="${fromModal ? "UI.closeModal('contactsModal'); " : ''}StandingsView.openPlayerProfile(${c.participant_id})" style="cursor:pointer;">
-          ${UI.clubLogoHtml(c.club_logo, c.club_name || c.player_name, c.club_badge_color, 30)}
-          <div class="contact-item-text">
-            <strong>${this.escape(c.club_name || c.player_name)} ${c.is_vip ? '<b class="tag-vip">VIP</b>' : ''}</strong>
-            <small>${this.escape(c.player_name)}${c.username && c.player_name !== '@' + c.username ? ' • @' + this.escape(c.username) : ''}</small>
-          </div>
-        </div>
-        ${c.telegram_link ? `
+    const myParticipantId = window.App?.currentUser?.id || null;
+    return items.map(c => {
+      const hasUsername = Boolean(c.username);
+      const hasFallbackLink = !hasUsername && Boolean(c.telegram_link);
+      const canPing = !hasUsername && Boolean(c.can_ping) && myParticipantId !== c.participant_id;
+      const subtitleHtml = hasUsername
+        ? `<small>${this.escape(c.player_name)}${c.player_name !== '@' + c.username ? ' • @' + this.escape(c.username) : ''}</small>`
+        : `<small class="contact-no-username-note">@username qo'yilmagan</small>`;
+
+      let actionsHtml = `<span class="contact-no-dm">Ulanmagan</span>`;
+      if (hasUsername && c.telegram_link) {
+        actionsHtml = `
           <button
             type="button"
             class="contact-dm-btn"
@@ -985,9 +1043,47 @@ const StandingsView = {
             ${UI.icon('message-circle', 13)}
             <span>Yozish</span>
           </button>
-        ` : `<span class="contact-no-dm">Yo'q</span>`}
-      </div>
-    `).join('');
+        `;
+      } else if (hasFallbackLink || canPing) {
+        actionsHtml = `
+          <div class="contact-actions-pair">
+            ${hasFallbackLink ? `
+              <a
+                href="${this.escape(c.telegram_link)}"
+                class="contact-dm-btn contact-dm-btn-subtle"
+                onclick="StandingsView.openTelegramDm(this.getAttribute('href')); return false;"
+              >
+                ${UI.icon('message-circle', 12)}
+                <span>Lichka</span>
+              </a>
+            ` : ''}
+            ${canPing ? `
+              <button
+                type="button"
+                class="contact-ping-btn"
+                onclick="StandingsView.pingPlayer(${c.participant_id}, this)"
+              >
+                ${UI.icon('bell', 12)}
+                <span>Chaqirish</span>
+              </button>
+            ` : ''}
+          </div>
+        `;
+      }
+
+      return `
+        <div class="contact-item-row">
+          <div class="contact-item-left" onclick="${fromModal ? "UI.closeModal('contactsModal'); " : ''}StandingsView.openPlayerProfile(${c.participant_id})" style="cursor:pointer;">
+            ${UI.clubLogoHtml(c.club_logo, c.club_name || c.player_name, c.club_badge_color, 30)}
+            <div class="contact-item-text">
+              <strong>${this.escape(c.club_name || c.player_name)} ${c.is_vip ? '<b class="tag-vip">VIP</b>' : ''}</strong>
+              ${subtitleHtml}
+            </div>
+          </div>
+          ${actionsHtml}
+        </div>
+      `;
+    }).join('');
   },
 
   recordRowPositions() {

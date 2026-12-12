@@ -7415,6 +7415,169 @@ select.form-control option {
 }
 
 /* --------------------------------------------------------------------------
+   No-Username Fallback Actions (Lichkalar, O'yinlarim, Register, Admin)
+   -------------------------------------------------------------------------- */
+.contact-no-username-note {
+  color: #fbbf24 !important;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.contact-no-username-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.contact-actions-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.contact-dm-btn-subtle {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: #e2e8f0 !important;
+  padding: 6px 9px !important;
+  font-size: 11.5px !important;
+  text-decoration: none;
+}
+
+.contact-ping-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(25, 201, 255, 0.38);
+  background: linear-gradient(135deg, rgba(21, 105, 255, 0.85), rgba(25, 201, 255, 0.78));
+  color: #ffffff;
+  font-family: var(--font-family);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.contact-ping-btn:active {
+  transform: scale(0.96);
+}
+
+.contact-ping-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.pp-fallback-actions {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  margin-top: 12px;
+}
+
+.pp-tg-fallback-btn,
+.pp-ping-btn {
+  flex: 1;
+  min-height: 42px;
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  text-decoration: none;
+}
+
+.match-no-username-box {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: rgba(251, 191, 36, 0.07);
+  border: 1px solid rgba(251, 191, 36, 0.24);
+}
+
+.match-no-username-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #fbbf24;
+}
+
+.match-ping-btn {
+  background: linear-gradient(135deg, rgba(21, 105, 255, 0.24), rgba(25, 201, 255, 0.22)) !important;
+  border-color: rgba(25, 201, 255, 0.48) !important;
+  color: #ffffff !important;
+}
+
+.reg-no-username-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 13px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(251, 191, 36, 0.11);
+  border: 1px solid rgba(251, 191, 36, 0.38);
+  color: #fde68a;
+}
+
+.reg-no-username-icon {
+  display: inline-flex;
+  color: #fbbf24;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.reg-no-username-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.reg-no-username-text strong {
+  color: #fef3c7;
+  font-size: 12.5px;
+}
+
+.reg-tg-ready-badge.is-warn {
+  background: rgba(251, 191, 36, 0.16) !important;
+  border-color: rgba(251, 191, 36, 0.4) !important;
+  color: #fbbf24 !important;
+}
+
+.tag-no-username {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.34);
+  vertical-align: middle;
+}
+
+.admin-mini-btn.btn-warn-outline {
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.1);
+}
+
+/* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {

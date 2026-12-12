@@ -21,15 +21,33 @@ function formatMatchRow(m, league, isAdmin) {
   const homeClub = resolveClub(m.home_club_id, m.home_club_name);
   const awayClub = resolveClub(m.away_club_id, m.away_club_name);
 
+  const cleanHomeU = m.home_username ? String(m.home_username).trim().replace(/^@+/, '') : '';
+  const cleanAwayU = m.away_username ? String(m.away_username).trim().replace(/^@+/, '') : '';
+  const cleanHomeId = m.home_telegram_id !== undefined && m.home_telegram_id !== null ? String(m.home_telegram_id).trim() : '';
+  const cleanAwayId = m.away_telegram_id !== undefined && m.away_telegram_id !== null ? String(m.away_telegram_id).trim() : '';
+
+  const homeTelegramLink = cleanHomeU
+    ? `https://t.me/${cleanHomeU}`
+    : (/^\d+$/.test(cleanHomeId) ? `tg://user?id=${cleanHomeId}` : null);
+  const awayTelegramLink = cleanAwayU
+    ? `https://t.me/${cleanAwayU}`
+    : (/^\d+$/.test(cleanAwayId) ? `tg://user?id=${cleanAwayId}` : null);
+
   const { home_telegram_id, away_telegram_id, ...safeMatch } = m;
   return {
     ...safeMatch,
     ...(isAdmin ? { home_telegram_id, away_telegram_id } : {}),
+    home_username: cleanHomeU || null,
+    home_telegram_link: homeTelegramLink,
+    home_can_ping: /^\d+$/.test(cleanHomeId),
     home_club_id: homeClub ? homeClub.id : (m.home_club_id || null),
     home_club_name: homeClub ? homeClub.name : (m.home_club_name || ''),
     home_club_short: homeClub ? homeClub.shortName : '',
     home_club_logo: homeClub ? homeClub.logo : null,
     home_badge_color: homeClub ? homeClub.color : (m.home_badge_color || '#19c9ff'),
+    away_username: cleanAwayU || null,
+    away_telegram_link: awayTelegramLink,
+    away_can_ping: /^\d+$/.test(cleanAwayId),
     away_club_id: awayClub ? awayClub.id : (m.away_club_id || null),
     away_club_name: awayClub ? awayClub.name : (m.away_club_name || ''),
     away_club_short: awayClub ? awayClub.shortName : '',
@@ -220,9 +238,10 @@ router.get('/:code/contacts', (req, res) => {
     const contacts = standings.map(s => {
       const cleanU = s.username ? String(s.username).trim().replace(/^@+/, '') : '';
       const cleanId = s.telegram_id !== undefined && s.telegram_id !== null ? String(s.telegram_id).trim() : '';
+      const hasNumericTgId = /^\d+$/.test(cleanId);
       const tgLink = cleanU
         ? `https://t.me/${cleanU}`
-        : (/^\d+$/.test(cleanId) ? `tg://user?id=${cleanId}` : null);
+        : (hasNumericTgId ? `tg://user?id=${cleanId}` : null);
       return {
         participant_id: s.participant_id,
         rank: s.rank,
@@ -230,6 +249,8 @@ router.get('/:code/contacts', (req, res) => {
         player_name: s.player_name,
         username: cleanU || null,
         telegram_link: tgLink,
+        has_telegram_id: hasNumericTgId,
+        can_ping: hasNumericTgId,
         club_id: s.club_id,
         club_name: s.club_name,
         club_logo: s.club_logo,

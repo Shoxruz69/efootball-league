@@ -1132,6 +1132,13 @@ router.patch('/participants/:id', (req, res) => {
       ? (String(req.body.username).trim().replace(/^@+/, '') || null)
       : participant.username;
 
+    if (newUsername && !/^[a-zA-Z0-9_]{3,32}$/.test(newUsername)) {
+      return res.status(400).json({
+        success: false,
+        message: "Telegram @username 3 dan 32 tagacha harf, raqam yoki '_' dan iborat bo‘lishi kerak."
+      });
+    }
+
     if (!newName || newName.length < 2 || newName.length > 32) {
       return res.status(400).json({ success: false, message: 'Nickname 2 dan 32 tagacha belgidan iborat bo‘lishi kerak.' });
     }

@@ -158,6 +158,21 @@ const API = {
   getPlayerProfile(participantId) {
     return this.request(`/api/participants/${participantId}/profile`);
   },
+  pingPlayer(participantId, matchId = null) {
+    return this.request(`/api/players/${encodeURIComponent(participantId)}/ping`, {
+      method: 'POST',
+      body: JSON.stringify(matchId ? { match_id: matchId } : {})
+    });
+  },
+  pingMatchOpponent(matchId, participantId = null) {
+    return this.request('/api/matches/ping-opponent', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(matchId ? { match_id: matchId } : {}),
+        ...(participantId ? { participant_id: participantId } : {})
+      })
+    });
+  },
   getMyProfile(leagueCode = null) {
     const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
     return this.request(`/api/participants/me${q}`);

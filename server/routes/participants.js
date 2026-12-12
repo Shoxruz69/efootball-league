@@ -3,7 +3,7 @@ const router = express.Router();
 const db = require('../db');
 const { broadcast } = require('../services/websocket');
 const { sendTelegramNotification } = require('../services/botNotifier');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, syncParticipantTelegramProfile } = require('../middleware/auth');
 const config = require('../config');
 const { getClubById, resolveClub } = require('../../data/clubs');
 const { calculateStandings } = require('../services/fixtureGenerator');
@@ -64,6 +64,11 @@ router.get('/me', requireAuth, (req, res) => {
     const telegramId = String(req.telegramUser?.id || '');
     if (!telegramId) {
       return res.status(401).json({ success: false, message: 'Autentifikatsiya talab qilinadi.' });
+    }
+
+    // Explicitly guarantee latest Telegram @username & first_name are synced on every /me request
+    if (req.telegramUser && /^\d+$/.test(telegramId)) {
+      syncParticipantTelegramProfile(req.telegramUser);
     }
 
     const preferredCode = req.query.league || req.query.code || null;
@@ -227,6 +232,7 @@ router.get('/:id/profile', (req, res) => {
 
     const enriched = enrichClubFields(row);
     const cleanUsername = row.username ? String(row.username).trim().replace(/^@+/, '') : null;
+    const hasNumericTgId = /^\d+$/.test(String(row.telegram_id || '').trim());
     const telegramLink = buildTelegramLink(cleanUsername, row.telegram_id);
 
     res.json({
@@ -238,6 +244,8 @@ router.get('/:id/profile', (req, res) => {
         first_name: row.first_name || null,
         username: cleanUsername,
         telegram_link: telegramLink,
+        has_telegram_id: hasNumericTgId,
+        can_ping: hasNumericTgId && row.status === 'active',
         club_id: enriched.club_id,
         club_name: enriched.club_name,
         club_short: enriched.club_short,

@@ -91,12 +91,19 @@ const TelegramService = {
 
   openTelegramLink(url) {
     if (!url || (!url.startsWith('https://t.me/') && !url.startsWith('tg://user?id='))) return;
+    // Telegram WebApp SDK openTelegramLink accepts https://t.me/*; for tg://user?id=* navigate natively
+    if (url.startsWith('tg://')) {
+      try {
+        window.location.href = url;
+        return;
+      } catch (e) {}
+    }
     if (tgApp && typeof tgApp.openTelegramLink === 'function') {
       try {
         tgApp.openTelegramLink(url);
         return;
       } catch (e) {
-        // Fallback for clients where tg://user?id= is rejected by openTelegramLink
+        // Fallback if client rejects link format
       }
     }
     if (url.startsWith('tg://')) {

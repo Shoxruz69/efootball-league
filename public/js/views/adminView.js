@@ -1212,6 +1212,7 @@ const AdminView = {
     return players.map((p) => {
       const st = standingsMap.get(p.id) || { rank: '—', won: 0, drawn: 0, lost: 0, points: 0 };
       const handle = p.username ? `@${this.escape(p.username)}` : (p.telegram_id ? `ID: ${this.escape(p.telegram_id)}` : '');
+      const hasUsername = Boolean(p.username && String(p.username).trim());
       const isVip = p.vip_type && p.vip_type !== 'none';
       const isWithdrawn = p.status === 'withdrawn';
       const logoHtml = isWithdrawn
@@ -1229,6 +1230,7 @@ const AdminView = {
                   ${this.escape(p.club_name || p.player_name)}
                   ${isWithdrawn ? '<span class="tag-withdrawn" style="margin-left:4px;">Chiqib ketgan</span>' : ''}
                   ${!isWithdrawn && isVip ? '<span class="tag-vip" style="margin-left:4px;">VIP</span>' : ''}
+                  ${!isWithdrawn && !hasUsername ? '<span class="tag-no-username" style="margin-left:4px;">@username yo‘q</span>' : ''}
                 </strong>
                 <div class="admin-player-meta">${this.escape(p.player_name)}${handle ? ' • ' + handle : ''}</div>
               </div>
@@ -1246,6 +1248,7 @@ const AdminView = {
           <div class="admin-player-actions" style="flex-direction:column;align-items:stretch;">
             <div style="display:flex;gap:5px;">
               <button type="button" class="admin-mini-btn" onclick="AdminView.openEditPlayerModal(${p.id})">Tahrir</button>
+              <button type="button" class="admin-mini-btn ${!hasUsername ? 'btn-warn-outline' : ''}" onclick="AdminView.openEditUsernameModal(${p.id})" title="Telegram @username tahrirlash">@user</button>
               <button type="button" class="admin-mini-btn ${isVip ? 'btn-accent' : ''}" onclick="AdminView.openVipAssignModal(${p.id})">VIP</button>
             </div>
             <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.openKickPlayerModal(${p.id})">Chiqarish</button>
@@ -1763,6 +1766,35 @@ const AdminView = {
     } catch (err) {
       UI.toast(err.message || 'Saqlashda xatolik', 'error');
       if (btn) { btn.disabled = false; btn.textContent = 'Saqlash'; }
+    }
+  },
+
+  async openEditUsernameModal(participantId) {
+    const p = this.state.active.find(x => x.id === participantId);
+    if (!p) return;
+    const raw = await UI.prompt(
+      `${p.club_name || p.player_name} (${p.player_name}) uchun Telegram @username kiriting (bo'sh qoldirsangiz o'chiriladi):`,
+      p.username ? `@${p.username}` : '',
+      {
+        title: "Telegram @username tahrirlash",
+        placeholder: '@username',
+        confirmText: 'Saqlash',
+        cancelText: 'Bekor qilish'
+      }
+    );
+    if (raw === null) return;
+    const clean = String(raw).trim().replace(/^@+/, '');
+    if (clean && !/^[a-zA-Z0-9_]{3,32}$/.test(clean)) {
+      UI.toast("Telegram @username 3-32 ta harf, raqam yoki '_' dan iborat bo'lishi kerak.", 'warning');
+      return;
+    }
+    try {
+      await API.adminUpdateParticipant(participantId, { username: clean });
+      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      UI.toast(clean ? `@${clean} saqlandi!` : "@username tozalandi.", 'success');
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || "@username saqlashda xatolik", 'error');
     }
   },
 

@@ -161,11 +161,21 @@ const RegisterModal = {
       </div>
 
       <div class="reg-wiz-body">
+        ${!tg.hasUsername ? `
+          <div class="reg-no-username-banner" id="regNoUsernameBanner" role="alert">
+            <span class="reg-no-username-icon">${UI.icon('alert-triangle', 16)}</span>
+            <div class="reg-no-username-text">
+              <strong>Sizda Telegram @username yo'q.</strong>
+              <span>Raqiblar sizni topa olishi uchun Telegram Sozlamalaridan @username qo'ying.</span>
+            </div>
+          </div>
+        ` : ''}
+
         <!-- Auto-detected Telegram Identity Card -->
         <div class="reg-tg-card" id="regTgAutoCard">
           <div class="reg-tg-card-top">
             <span class="reg-tg-check" style="display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>Telegram avtomatik aniqlandi</span></span>
-            <span class="reg-tg-ready-badge">Lichka tayyor</span>
+            <span class="reg-tg-ready-badge ${tg.hasUsername ? '' : 'is-warn'}">${tg.hasUsername ? 'Lichka tayyor' : '@username yo‘q'}</span>
           </div>
 
           <div class="reg-tg-user-row">
@@ -177,7 +187,7 @@ const RegisterModal = {
               ` : `
                 <strong>${this.escape(tg.firstName || 'Telegram foydalanuvchi')} ${tg.id ? `• ID: ${this.escape(tg.id)}` : ''}</strong>
                 <div class="reg-tg-warn-note">
-                  Username yo'q — o'yinchilar sizga Telegram ID orqali lichkaga yozishadi.
+                  Username yo'q — o'yinchilar sizga bot orqali chaqiruv yuborishadi. Keyinchalik @username qo'ysangiz avtomatik yangilanadi.
                 </div>
               `}
             </div>
