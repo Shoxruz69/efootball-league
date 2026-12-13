@@ -96,7 +96,8 @@ app.use((req, res, next) => {
   if (
     req.path === '/api/admin/restore-upload' ||
     req.path === '/api/admin/import-backup' ||
-    req.path === '/api/admin/send-poster'
+    req.path === '/api/admin/send-poster' ||
+    req.path === '/api/admin/poster/send-to-me'
   ) {
     return next();
   }
@@ -143,6 +144,7 @@ app.use('/api', (req, res, next) => {
     ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) &&
     !req.path.startsWith('/keep-alive') &&
     req.path !== '/admin/send-poster' &&
+    req.path !== '/admin/poster/send-to-me' &&
     req.path !== '/matches/ping-opponent' &&
     !/^\/players\/\d+\/ping$/.test(req.path)
   ) {

@@ -156,9 +156,9 @@ async function handleSubmitMatchResult(req, res) {
     const match = db.prepare(`
       SELECT 
         m.*,
-        h.player_name as home_name, h.telegram_id as home_tg, h.status as home_status,
-        a.player_name as away_name, a.telegram_id as away_tg, a.status as away_status,
-        l.status as league_status, l.current_round as league_current_round, l.round_locks_json
+        h.player_name as home_name, h.first_name as home_first_name, h.username as home_username, h.club_name as home_club, h.telegram_id as home_tg, h.status as home_status,
+        a.player_name as away_name, a.first_name as away_first_name, a.username as away_username, a.club_name as away_club, a.telegram_id as away_tg, a.status as away_status,
+        l.code as league_code, l.name as league_name, l.status as league_status, l.current_round as league_current_round, l.round_locks_json
       FROM matches m
       JOIN leagues l ON m.league_id = l.id
       JOIN participants h ON m.home_participant_id = h.id
@@ -328,9 +328,11 @@ router.post('/confirm/:id', requireAuth, async (req, res) => {
     const match = db.prepare(`
       SELECT 
         m.*,
-        h.player_name as home_name, h.telegram_id as home_tg,
-        a.player_name as away_name, a.telegram_id as away_tg
+        h.player_name as home_name, h.first_name as home_first_name, h.username as home_username, h.club_name as home_club, h.telegram_id as home_tg,
+        a.player_name as away_name, a.first_name as away_first_name, a.username as away_username, a.club_name as away_club, a.telegram_id as away_tg,
+        l.code as league_code, l.name as league_name
       FROM matches m
+      JOIN leagues l ON m.league_id = l.id
       JOIN participants h ON m.home_participant_id = h.id
       JOIN participants a ON m.away_participant_id = a.id
       WHERE m.id = ?
@@ -381,10 +383,16 @@ router.post('/confirm/:id', requireAuth, async (req, res) => {
         settlePredictions(matchId, match.home_score, match.away_score);
       } catch (e) { }
 
-      // Notify BOTH players that result is officially confirmed
+      // Notify BOTH players that result is officially confirmed (with club names)
       const { notifyResultConfirmed } = require('../services/botNotifier');
-      const scoreText = `${match.home_score} - ${match.away_score}`;
-      await notifyResultConfirmed(match.home_tg, match.away_tg, match.home_name, match.away_name, scoreText);
+      const scoreText = `${match.home_score} : ${match.away_score}`;
+      await notifyResultConfirmed(
+        match.home_tg,
+        match.away_tg,
+        match.home_club || match.home_name,
+        match.away_club || match.away_name,
+        scoreText
+      );
 
       // Broadcast match finished & standings update
       broadcastMatchEvent(matchId, {
@@ -396,11 +404,11 @@ router.post('/confirm/:id', requireAuth, async (req, res) => {
       });
       broadcast({ type: 'standings_updated', leagueId: match.league_id });
 
-      // Check if current round is complete and automatically advance!
-      const advanceInfo = checkAndAdvanceRound(match.league_id);
+      // Check round completion ONLY (NO auto-advance; Admin opens next round manually)
+      const completionInfo = checkAndAdvanceRound(match.league_id);
       let successMsg = 'Ikkala o‘yinchi ham hisobni tasdiqladi! Natija rasman turnir jadvaliga qo‘shildi.';
-      if (advanceInfo?.advanced) {
-        successMsg += ` ${match.round}-turning barcha o‘yinlari yakunlandi, ${advanceInfo.newRound}-tur avtomatik ochildi!`;
+      if (completionInfo?.roundCompleted) {
+        successMsg += ` ${match.round}-turning barcha o‘yinlari yakunlandi!`;
       }
 
       return res.json({
@@ -409,8 +417,9 @@ router.post('/confirm/:id', requireAuth, async (req, res) => {
         message: successMsg,
         matchId,
         status: 'finished',
-        roundAdvanced: Boolean(advanceInfo?.advanced),
-        newRound: advanceInfo?.newRound || null
+        roundCompleted: Boolean(completionInfo?.roundCompleted),
+        roundAdvanced: false,
+        newRound: null
       });
 
     } else {
@@ -451,7 +460,7 @@ router.post('/confirm/:id', requireAuth, async (req, res) => {
 });
 
 // 4. Opponent disputes result
-router.post('/dispute/:id', requireAuth, (req, res) => {
+router.post('/dispute/:id', requireAuth, async (req, res) => {
   try {
     const matchId = parseInt(req.params.id, 10);
     const { reason } = req.body;
@@ -460,9 +469,11 @@ router.post('/dispute/:id', requireAuth, (req, res) => {
     const match = db.prepare(`
       SELECT 
         m.*,
-        h.player_name as home_name, h.telegram_id as home_tg,
-        a.player_name as away_name, a.telegram_id as away_tg
+        h.player_name as home_name, h.first_name as home_first_name, h.username as home_username, h.club_name as home_club, h.telegram_id as home_tg,
+        a.player_name as away_name, a.first_name as away_first_name, a.username as away_username, a.club_name as away_club, a.telegram_id as away_tg,
+        l.code as league_code, l.name as league_name
       FROM matches m
+      JOIN leagues l ON m.league_id = l.id
       JOIN participants h ON m.home_participant_id = h.id
       JOIN participants a ON m.away_participant_id = a.id
       WHERE m.id = ?
@@ -479,8 +490,8 @@ router.post('/dispute/:id', requireAuth, (req, res) => {
       return res.status(403).json({ success: false, message: 'Faqat ishtirokchilar e\'tiroz bildira oladi.' });
     }
 
-    const playerName = isHome ? match.home_name : match.away_name;
-    const disputeReason = reason || `${playerName} hisob yoki skrinshotga e'tiroz bildirdi.`;
+    const disputerClub = isHome ? (match.home_club || match.home_name) : (match.away_club || match.away_name);
+    const disputeReason = reason || `${disputerClub} hisob yoki skrinshotga e'tiroz bildirdi.`;
 
     db.prepare(`
       UPDATE matches
@@ -496,6 +507,11 @@ router.post('/dispute/:id', requireAuth, (req, res) => {
       status: 'disputed',
       reason: disputeReason
     });
+
+    try {
+      const { notifyMatchDisputed } = require('../services/notificationsService');
+      await notifyMatchDisputed(match, isHome, disputeReason);
+    } catch (e) {}
 
     res.json({
       success: true,

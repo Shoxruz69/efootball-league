@@ -49,11 +49,16 @@ const AdminView = {
     matchRoundFilter: null, // null = default to active current_round; 'all' = all rounds
     // Kanal Posteri Generator state (Admin-only)
     posterLeague: 'A',
-    posterType: 'standings', // 'standings' | 'round'
+    posterType: 'standings', // 'standings' | 'round_announce' | 'round_results'
     posterRound: null,
     posterRoundsCache: {},
-    rulesText: ''
+    rulesText: '',
+    notificationSettings: {
+      reminders_enabled: true,
+      events_enabled: true
+    }
   },
+  _editMatchTechLoss: false,
 
   SUBVIEW_META: {
     rounds_scores:   { title: 'Turlar va Hisob',     icon: 'swords' },
@@ -161,6 +166,7 @@ const AdminView = {
       'adminEditPlayerModal',
       'adminKickModal',
       'adminMatchEditModal',
+      'adminNextRoundModal',
       'adminImportModal',
       'adminVipModal',
       'adminCupMatchModal'
@@ -235,6 +241,12 @@ const AdminView = {
         this.state.clubCategories = overview.clubCategories;
       }
       this.state.rulesText = overview.rules_text || overview.league?.rules || '';
+      if (overview.notificationSettings) {
+        this.state.notificationSettings = {
+          reminders_enabled: overview.notificationSettings.reminders_enabled !== false,
+          events_enabled: overview.notificationSettings.events_enabled !== false
+        };
+      }
 
       if (window.App && this.state.league) {
         if (this.state.league.code === 'A') {
@@ -370,8 +382,11 @@ const AdminView = {
     const vipPuskasCount = this.getVipPuskasPendingCount();
     const isAdminFlag = Boolean(window.App && App.isAdmin === true);
 
+    const roundCompleted = Boolean(l.round_completed);
     const roundsSubtitle = hasRounds
-      ? (postponedCount > 0 ? `${curRound}-tur • ${postponedCount} qoldirilgan` : `${curRound}-tur faol`)
+      ? (roundCompleted
+          ? `${curRound}-tur yakunlandi`
+          : (postponedCount > 0 ? `${curRound}-tur • ${postponedCount} qoldirilgan` : `${curRound}-tur faol`))
       : "Taqvim yo'q";
     const teamsSubtitle = `${activeCount}/${limit} jamoa`;
     const vipSubtitle = vipPuskasCount > 0
@@ -534,7 +549,7 @@ const AdminView = {
         </div>
 
         <div class="poster-gen-label" style="margin-top:12px;">Poster turi</div>
-        <div class="poster-type-grid" id="posterTypeGrid">
+        <div class="poster-type-grid poster-type-grid-3" id="posterTypeGrid">
           <button
             type="button"
             class="poster-type-btn ${pType === 'standings' ? 'active' : ''}"
@@ -550,19 +565,32 @@ const AdminView = {
 
           <button
             type="button"
-            class="poster-type-btn ${pType === 'round' ? 'active' : ''}"
-            id="btnPosterTypeRound"
-            onclick="AdminView.selectPosterType('round')"
+            class="poster-type-btn ${pType === 'round_announce' ? 'active' : ''}"
+            id="btnPosterTypeAnnounce"
+            onclick="AdminView.selectPosterType('round_announce')"
           >
             ${UI.icon('calendar-days', 15)}
             <div>
-              <strong>Tur O'yinlari posteri</strong>
-              <small>Tanlangan tur juftliklari, hisoblari va bekor qilinganlar</small>
+              <strong>TUR ANONSI</strong>
+              <small>Juftliklar (VS), hisoblar yashirin, 23:30 muddat</small>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="poster-type-btn ${(pType === 'round_results' || pType === 'round') ? 'active' : ''}"
+            id="btnPosterTypeResults"
+            onclick="AdminView.selectPosterType('round_results')"
+          >
+            ${UI.icon('swords', 15)}
+            <div>
+              <strong>TUR NATIJALARI</strong>
+              <small>Hisoblar, 0:3 texnik, Qoldirildi va Bekor qilindi</small>
             </div>
           </button>
         </div>
 
-        ${pType === 'round' ? `
+        ${(pType === 'round_announce' || pType === 'round_results' || pType === 'round') ? `
           <div class="poster-round-select-wrap" id="posterRoundSelectWrap">
             <label class="poster-gen-label" for="posterRoundSelect" style="margin-top:12px;">Turni tanlang</label>
             <select
@@ -618,13 +646,14 @@ const AdminView = {
   },
 
   selectPosterType(type) {
-    if (!['standings', 'round'].includes(type)) return;
-    this.state.posterType = type;
+    const normalized = type === 'round' ? 'round_results' : type;
+    if (!['standings', 'round_announce', 'round_results'].includes(normalized)) return;
+    this.state.posterType = normalized;
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
 
     const pLeague = this.state.posterLeague || this.state.activeLeagueCode || 'A';
     const cached = this.state.posterRoundsCache[pLeague];
-    if (type === 'round' && (!this.state.posterRound || !(cached?.roundsInfo || []).some(r => r.round === Number(this.state.posterRound)))) {
+    if (normalized !== 'standings' && (!this.state.posterRound || !(cached?.roundsInfo || []).some(r => r.round === Number(this.state.posterRound)))) {
       this.state.posterRound = cached?.currentRound || (cached?.roundsInfo?.[0]?.round || 1);
     }
     this.refreshPosterCardInDom();
@@ -1908,8 +1937,12 @@ const AdminView = {
     const postponedMatches = this.state.postponedMatches || [];
     const matches = this.state.matches || [];
     const curRound = this.state.league?.current_round || 1;
+    const roundCompleted = Boolean(this.state.league?.round_completed);
     const maxRound = roundsInfo.length > 0 ? roundsInfo[roundsInfo.length - 1].round : 0;
     const nextRoundNum = curRound < maxRound ? curRound + 1 : null;
+    const unfinishedCurRoundCount = matches.filter(
+      m => Number(m.round) === curRound && !['finished', 'cancelled', 'postponed'].includes(m.status)
+    ).length;
 
     const rounds = Array.from(new Set(matches.map(m => m.round))).sort((a, b) => a - b);
     const selectedRound = (this.state.matchRoundFilter === null || this.state.matchRoundFilter === undefined)
@@ -1922,6 +1955,32 @@ const AdminView = {
         : matches.filter(m => String(m.round) === String(selectedRound));
 
     panel.innerHTML = `
+      <!-- 0. Manual Next Round Control Card (Auto-advance disabled) -->
+      ${maxRound > 0 ? `
+        <div class="admin-card ${roundCompleted ? 'admin-card-ready-next' : ''}" id="adminNextRoundControlCard">
+          <div class="admin-card-head" style="margin-bottom:8px;">
+            <div>
+              <span class="admin-eyebrow ${roundCompleted ? 'text-win' : ''}">${roundCompleted ? 'TUR YAKUNLANDI' : 'JORIY TUR BOSHQARUVI'} • ${code} LIGA</span>
+              <h3>${curRound}-tur ${roundCompleted ? 'tugadi' : `(${unfinishedCurRoundCount} o'yin qoldi)`}</h3>
+            </div>
+            <span class="admin-badge ${roundCompleted ? 'badge-win' : 'badge-cyan'}">${curRound}/${maxRound}</span>
+          </div>
+          <p style="font-size:12px;color:var(--text-secondary);margin:0 0 11px;line-height:1.45;">
+            ${nextRoundNum
+              ? (roundCompleted
+                ? `${curRound}-turning barcha o'yinlari yakunlandi. Keyingi (${nextRoundNum}-tur) turni qo'lda ochishingiz mumkin.`
+                : `Keyingi turga avtomatik o'tish o'chirilgan. Tayyor bo'lgach ${nextRoundNum}-turni shu yerdan oching.`)
+              : `${curRound}-tur oxirgi tur hisoblanadi. Barcha o'yinlar tugagach Sozlamalardan mavsumni yakunlashingiz mumkin.`}
+          </p>
+          ${nextRoundNum ? `
+            <button type="button" class="pill on" id="btnOpenNextRoundModal" style="width:100%;min-height:42px;" onclick="AdminView.openNextRoundModal()">
+              ${UI.icon('play', 14)}
+              <span>Keyingi turni ochish (${nextRoundNum}-tur)</span>
+            </button>
+          ` : ''}
+        </div>
+      ` : ''}
+
       <!-- 1. Disputes Queue (shown prominently at top when any exist) -->
       ${disputes.length > 0 ? `
         <div class="admin-card admin-card-alert">
@@ -1977,7 +2036,7 @@ const AdminView = {
                   </div>
                   <div class="admin-dispute-reason">
                     ${isConfirmedPostponed
-                      ? "Har ikki o'yinchi roziligi bilan qoldirilgan (posterda BEKOR QILINDI deb chiqadi)."
+                      ? "Har ikki o'yinchi roziligi bilan qoldirilgan (posterda sariq QOLDIRILDI deb chiqadi)."
                       : `${this.escape(reqBy)} qoldirishni so'ragan — raqib tasdig'i kutilmoqda.`}
                   </div>
                   <div class="admin-dispute-actions">
@@ -2004,8 +2063,8 @@ const AdminView = {
             <h3>Uchrashuvlar (${filteredMatches.length})</h3>
           </div>
           ${nextRoundNum ? `
-            <button type="button" class="admin-mini-btn btn-accent" onclick="AdminView.setCurrentRound(${nextRoundNum})">
-              ${nextRoundNum}-turga o'tish
+            <button type="button" class="admin-mini-btn btn-accent" onclick="AdminView.openNextRoundModal()">
+              Keyingi turni ochish
             </button>
           ` : ''}
         </div>
@@ -2370,9 +2429,146 @@ const AdminView = {
     }
   },
 
+  openNextRoundModal() {
+    const l = this.state.league;
+    if (!l) return;
+    const code = this.state.activeLeagueCode || l.code || 'A';
+    const curRound = Number(l.current_round) || 1;
+    const roundsInfo = this.state.roundsInfo || [];
+    const maxRound = Math.max(
+      roundsInfo.length > 0 ? roundsInfo[roundsInfo.length - 1].round : 0,
+      Number(l.total_rounds) || 0
+    );
+    if (curRound >= maxRound) {
+      UI.toast(`${curRound}-tur oxirgi tur hisoblanadi.`, 'warning');
+      return;
+    }
+
+    const nextRound = curRound + 1;
+    const unfinished = (this.state.matches || []).filter(
+      m => Number(m.round) === curRound && !['finished', 'cancelled', 'postponed'].includes(m.status)
+    );
+
+    this.closeAdminModal('adminNextRoundModal');
+    const html = `
+      <div class="modal-overlay ui-dialog-overlay" id="adminNextRoundModal" onclick="if(event.target===this) AdminView.closeAdminModal('adminNextRoundModal')">
+        <div class="modal-dialog" style="max-width:440px;text-align:left;">
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px;">
+            <div>
+              <span class="admin-eyebrow">KEYINGI TURNI OCHISH • ${this.escape(code)} LIGA</span>
+              <h3 style="margin:3px 0 0;">${curRound}-tur → ${nextRound}-tur</h3>
+            </div>
+            <button type="button" class="pp-close-btn" onclick="AdminView.closeAdminModal('adminNextRoundModal')" aria-label="Yopish">
+              ${UI.icon('x', 15)}
+            </button>
+          </div>
+
+          ${unfinished.length > 0 ? `
+            <div class="admin-next-round-warn" id="nextRoundUnfinishedWarn">
+              <div class="admin-next-round-warn-head">
+                ${UI.icon('alert-triangle', 15)}
+                <strong>${curRound}-turda ${unfinished.length} ta tugamagan o'yin bor!</strong>
+              </div>
+              <ul class="admin-next-round-warn-list">
+                ${unfinished.slice(0, 5).map(m => `
+                  <li>${this.escape(m.home_club_name || m.home_player_name || 'Mezbon')} vs ${this.escape(m.away_club_name || m.away_player_name || 'Mehmon')}</li>
+                `).join('')}
+                ${unfinished.length > 5 ? `<li>...va yana ${unfinished.length - 5} ta o'yin</li>` : ''}
+              </ul>
+              <label class="admin-force-check-row">
+                <input type="checkbox" id="nextRoundForceChk" />
+                <span>Tugamagan o'yinlar bo'lsa ham ${nextRound}-turni ochishni tasdiqlayman</span>
+              </label>
+            </div>
+          ` : `
+            <div class="admin-next-round-ok">
+              ${UI.icon('check-circle', 15)}
+              <span>${curRound}-turdagi barcha o'yinlar yakunlangan. ${nextRound}-turni ochishga tayyor!</span>
+            </div>
+          `}
+
+          <form onsubmit="AdminView.submitOpenNextRound(event)">
+            <div class="form-group" style="margin-top:12px;">
+              <label class="form-label" for="nextRoundDeadlineInput">Muddat (Toshkent vaqti)</label>
+              <input
+                type="text"
+                id="nextRoundDeadlineInput"
+                class="form-control"
+                value="23:30"
+                placeholder="23:30 yoki DD.MM.YYYY 23:30"
+                maxlength="40"
+                autocomplete="off"
+              />
+              <small style="display:block;margin-top:4px;font-size:11px;color:var(--text-secondary);">
+                Faqat soat yozsangiz (masalan 23:30), ertangi kun 23:30 (Asia/Tashkent) qilib saqlanadi.
+              </small>
+            </div>
+
+            <div class="admin-switches-box" style="margin-bottom:14px;">
+              <label class="admin-switch-row">
+                <div>
+                  <strong>O'yinchilarga xabar yuborish</strong>
+                  <small>Har bir o'yinchiga botdan raqibi va muddati yuboriladi</small>
+                </div>
+                <span class="admin-switch">
+                  <input type="checkbox" id="nextRoundNotifyChk" checked />
+                  <span class="admin-switch-slider"></span>
+                </span>
+              </label>
+            </div>
+
+            <div class="ui-dialog-actions">
+              <button type="button" class="pill ui-dialog-btn" onclick="AdminView.closeAdminModal('adminNextRoundModal')">Bekor qilish</button>
+              <button type="submit" id="btnConfirmNextRound" class="pill on ui-dialog-btn">${nextRound}-turni ochish</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+  },
+
+  async submitOpenNextRound(e) {
+    e.preventDefault();
+    const l = this.state.league;
+    if (!l) return;
+    const code = this.state.activeLeagueCode || l.code || 'A';
+    const deadline = (document.getElementById('nextRoundDeadlineInput')?.value || '23:30').trim() || '23:30';
+    const notifyPlayers = Boolean(document.getElementById('nextRoundNotifyChk')?.checked);
+    const forceEl = document.getElementById('nextRoundForceChk');
+    const force = forceEl ? Boolean(forceEl.checked) : false;
+
+    const btn = document.getElementById('btnConfirmNextRound');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Ochilmoqda...';
+    }
+
+    try {
+      const res = await API.adminOpenNextRound(l.id || code, {
+        deadline,
+        notifyPlayers,
+        force
+      });
+      try { window.TelegramService?.haptic('success'); } catch (err) {}
+      this.closeAdminModal('adminNextRoundModal');
+      UI.toast(res.message || `${res.currentRound || ''}-tur ochildi!`, 'success', 4500);
+      this.state.matchRoundFilter = null;
+      await this.loadAdminData(true);
+    } catch (err) {
+      try { window.TelegramService?.haptic('error'); } catch (e2) {}
+      UI.toast(err.message || 'Keyingi turni ochishda xatolik', 'warning', 4500);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = `${(Number(l.current_round) || 1) + 1}-turni ochish`;
+      }
+    }
+  },
+
   openMatchEditModal(matchId) {
     const m = this.state.matches.find(x => x.id === matchId);
     if (!m) return;
+    this._editMatchTechLoss = false;
     const hVal = m.home_score !== null && m.home_score !== undefined ? m.home_score : 0;
     const aVal = m.away_score !== null && m.away_score !== undefined ? m.away_score : 0;
     const homeName = m.home_club_name || m.home_player_name || 'Mezbon';
@@ -2399,11 +2595,11 @@ const AdminView = {
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
               <div class="form-group" style="margin: 0;">
                 <label class="form-label" for="admEditHome">${this.escape(homeName)}</label>
-                <input type="number" id="admEditHome" class="form-control" min="0" max="99" value="${hVal}" required style="text-align: center; font-size: 18px; font-weight: 700;" />
+                <input type="number" id="admEditHome" class="form-control" min="0" max="99" value="${hVal}" required oninput="AdminView._editMatchTechLoss = false" style="text-align: center; font-size: 18px; font-weight: 700;" />
               </div>
               <div class="form-group" style="margin: 0;">
                 <label class="form-label" for="admEditAway">${this.escape(awayName)}</label>
-                <input type="number" id="admEditAway" class="form-control" min="0" max="99" value="${aVal}" required style="text-align: center; font-size: 18px; font-weight: 700;" />
+                <input type="number" id="admEditAway" class="form-control" min="0" max="99" value="${aVal}" required oninput="AdminView._editMatchTechLoss = false" style="text-align: center; font-size: 18px; font-weight: 700;" />
               </div>
             </div>
 
@@ -2413,8 +2609,8 @@ const AdminView = {
                 <option value="finished" ${m.status === 'finished' || m.status === 'scheduled' || m.status === 'disputed' ? 'selected' : ''}>Yakunlangan (Jadvalga yoziladi)</option>
                 <option value="submitted" ${m.status === 'submitted' ? 'selected' : ''}>Kiritilgan (Tasdiq kutilmoqda)</option>
                 <option value="scheduled">Kutilmoqda (Hisobni tozalash)</option>
-                <option value="postponed" ${m.status === 'postponed' ? 'selected' : ''}>Qoldirilgan (0 ochko • Posterda BEKOR QILINDI)</option>
-                <option value="cancelled" ${m.status === 'cancelled' ? 'selected' : ''}>Bekor qilingan (0 ochko)</option>
+                <option value="postponed" ${m.status === 'postponed' ? 'selected' : ''}>Qoldirilgan (0 ochko • Posterda QOLDIRILDI)</option>
+                <option value="cancelled" ${m.status === 'cancelled' ? 'selected' : ''}>Bekor qilingan (0 ochko • Posterda BEKOR QILINDI)</option>
                 <option value="disputed">Nizoli</option>
               </select>
             </div>
@@ -2437,6 +2633,7 @@ const AdminView = {
     if (hInput) hInput.value = String(homeScore);
     if (aInput) aInput.value = String(awayScore);
     if (stSelect) stSelect.value = 'finished';
+    this._editMatchTechLoss = true;
     try { window.TelegramService?.haptic('selection'); } catch (e) { }
     UI.toast(`Texnik hisob tanlandi: ${homeScore}–${awayScore}. Saqlash tugmasini bosing.`, 'info', 2200);
   },
@@ -2469,7 +2666,16 @@ const AdminView = {
 
     if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
     try {
-      const res = await API.adminUpdateMatchScore(matchId, { home_score, away_score, status });
+      const isTechLoss = Boolean(this._editMatchTechLoss)
+        && status === 'finished'
+        && ((home_score === 3 && away_score === 0) || (home_score === 0 && away_score === 3));
+      const res = await API.adminUpdateMatchScore(matchId, {
+        home_score,
+        away_score,
+        status,
+        is_technical_loss: isTechLoss
+      });
+      this._editMatchTechLoss = false;
       try { window.TelegramService?.haptic('success'); } catch (err) { }
       this.closeAdminModal('adminMatchEditModal');
       UI.toast(res.message || 'Hisob saqlandi!', 'success');
@@ -2489,8 +2695,49 @@ const AdminView = {
     const regOpen = l.registration_open !== false && l.registration_open !== 0;
     const paidEnabled = Boolean(l.paid_entry_enabled);
     const rulesVal = this.state.rulesText || l.rules || '';
+    const notifCfg = this.state.notificationSettings || { reminders_enabled: true, events_enabled: true };
+    const notifRemindersOn = notifCfg.reminders_enabled !== false;
+    const notifEventsOn = notifCfg.events_enabled !== false;
 
     panel.innerHTML = `
+      <!-- Auto-Notifications Toggle Card (4H) -->
+      <div class="admin-card" id="adminNotificationsSettingsCard">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">TELEGRAM BOT (ASIA/TASHKENT)</span>
+            <h3 style="display:flex;align-items:center;gap:7px;">
+              ${UI.icon('bell', 16)}
+              <span>Avto-bildirishnomalar</span>
+            </h3>
+          </div>
+          <span class="admin-badge badge-cyan">BOT</span>
+        </div>
+
+        <div class="admin-switches-box">
+          <label class="admin-switch-row">
+            <div>
+              <strong>16:00 va 21:00 eslatmalar</strong>
+              <small>O'ynamagan o'yinchilarga Toshkent vaqti bilan kunlik shaxsiy eslatma</small>
+            </div>
+            <span class="admin-switch">
+              <input type="checkbox" id="setNotifReminders" ${notifRemindersOn ? 'checked' : ''} onchange="AdminView.toggleNotificationSetting()" />
+              <span class="admin-switch-slider"></span>
+            </span>
+          </label>
+
+          <label class="admin-switch-row">
+            <div>
+              <strong>Tur/Qur'a avto-xabarlari</strong>
+              <small>Tur tugashi, yangi tur ochilishi, qur'a va mavsum yakuni xabarlari</small>
+            </div>
+            <span class="admin-switch">
+              <input type="checkbox" id="setNotifEvents" ${notifEventsOn ? 'checked' : ''} onchange="AdminView.toggleNotificationSetting()" />
+              <span class="admin-switch-slider"></span>
+            </span>
+          </label>
+        </div>
+      </div>
+
       <!-- Dedicated Official Rules / Reglament Editor Card -->
       <div class="admin-card" id="adminRulesEditorCard">
         <div class="admin-card-head">
@@ -2637,6 +2884,31 @@ const AdminView = {
     `;
   },
 
+  async toggleNotificationSetting() {
+    const remEl = document.getElementById('setNotifReminders');
+    const evEl = document.getElementById('setNotifEvents');
+    const prev = { ...(this.state.notificationSettings || { reminders_enabled: true, events_enabled: true }) };
+    const next = {
+      reminders_enabled: remEl ? Boolean(remEl.checked) : prev.reminders_enabled,
+      events_enabled: evEl ? Boolean(evEl.checked) : prev.events_enabled
+    };
+    this.state.notificationSettings = next;
+
+    try {
+      const res = await API.adminUpdateNotificationSettings(next);
+      if (res.notificationSettings) {
+        this.state.notificationSettings = res.notificationSettings;
+      }
+      try { window.TelegramService?.haptic('selection'); } catch (e) {}
+      UI.toast(res.message || 'Avto-bildirishnoma sozlamalari saqlandi', 'success', 2600);
+    } catch (err) {
+      this.state.notificationSettings = prev;
+      if (remEl) remEl.checked = prev.reminders_enabled;
+      if (evEl) evEl.checked = prev.events_enabled;
+      UI.toast(err.message || 'Bildirishnoma sozlamasini saqlab bo‘lmadi', 'error');
+    }
+  },
+
   async saveRulesOnly() {
     const textarea = document.getElementById('setGlobalRulesText');
     const btn = document.getElementById('btnSaveRulesOnly');
@@ -2717,7 +2989,7 @@ const AdminView = {
     );
     if (!ok) return;
     try {
-      const res = await API.adminCompleteSeason();
+      const res = await API.adminCompleteSeason(this.state.activeLeagueCode);
       try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || 'Mavsum yakunlandi va arxivga saqlandi!', 'success', 4500);
       await this.loadAdminData(true);

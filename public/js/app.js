@@ -502,6 +502,7 @@ const App = {
       t === 'match_reset' ||
       t === 'match_event' ||
       t === 'round_updated' ||
+      t === 'round_completed' ||
       t === 'round_advanced' ||
       t === 'cups_updated' ||
       t === 'playoffs_updated' ||

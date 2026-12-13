@@ -180,13 +180,16 @@ function settleWithdrawnMatchesInRound(leagueId, roundNumber) {
 }
 
 /**
- * Verifies if all matches in the current round of an active league are finished.
- * If only withdrawn-opponent matches remain unfinished in the current round, settles them 3:0 automatically.
- * If all are finished/cancelled, automatically advances the league to the next round,
- * settles any withdrawn-opponent match in the newly opened round, updates standings, and broadcasts WebSocket events.
+ * Checks whether all matches in the current round of an active league are finished/cancelled/postponed.
+ * IMPORTANT: Auto-advance is DISABLED by design — `current_round` NEVER increments automatically.
+ * Only an Admin can open the next round via `POST /api/admin/leagues/:leagueId/next-round`.
+ * When the current round finishes:
+ *  - Sets `leagues.round_completed = 1` (keeping `current_round` unchanged)
+ *  - Notifies league players ("Tur tugadi") and Admins ("Keyingi turni Admin Paneldan ochishingiz mumkin")
+ *  - If this was the final round (`current_round >= total_rounds`), triggers Season Completed notifications
  *
  * @param {number} leagueId
- * @returns {{ advanced: boolean, newRound?: number, allRoundsCompleted?: boolean, currentRound?: number }}
+ * @returns {{ advanced: false, roundCompleted?: boolean, isLastRound?: boolean, currentRound?: number }}
  */
 function checkAndAdvanceRound(leagueId) {
   const league = db.prepare('SELECT * FROM leagues WHERE id = ?').get(leagueId);
@@ -229,51 +232,51 @@ function checkAndAdvanceRound(leagueId) {
   `).get(league.id, league.current_round).count;
 
   if (unfinishedCount === 0) {
-    if (league.current_round < league.total_rounds) {
-      const nextRound = league.current_round + 1;
-      const locks = parseRoundLocks(league);
-      if (locks[String(nextRound)] === true) {
-        // Respect explicit admin lock on the next round
-        broadcast({ type: 'standings_updated', leagueId: league.id });
-        return { advanced: false, currentRound: league.current_round };
-      }
+    const wasAlreadyCompleted = Number(league.round_completed) === 1;
+    const isLastRound = (league.current_round || 1) >= (league.total_rounds || 1);
 
-      const nextDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    if (!wasAlreadyCompleted) {
       db.prepare(`
-        UPDATE leagues 
-        SET current_round = ?, round_deadline_at = ?, updated_at = CURRENT_TIMESTAMP 
+        UPDATE leagues
+        SET round_completed = 1, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?
-      `).run(nextRound, nextDeadline, league.id);
+      `).run(league.id);
+      scheduleNeonSync('round_completed');
 
-      // Automatically grant 3:0 technical win vs withdrawn teams in the newly opened round
-      settleWithdrawnMatchesInRound(league.id, nextRound);
+      console.log(`🏁 [ROUND COMPLETED] Liga #${league.id}: ${league.current_round}-tur to‘liq yakunlandi (avto-o'tish o'chirilgan — Admin ochishi kutilmoqda).`);
 
-      console.log(`⚡ [AUTO ROUND ADVANCE] Liga #${league.id}: ${league.current_round}-tur to‘liq yakunlandi. ${nextRound}-tur avtomatik ochildi!`);
-
-      // Send private DM reminders to players for the newly opened round (no channel auto-posts)
       try {
-        const { sendRoundOpenReminders } = require('./reminderService');
-        sendRoundOpenReminders(league.id, nextRound).catch(() => {});
+        const { notifyRoundCompleted, notifySeasonCompleted } = require('./notificationsService');
+        notifyRoundCompleted(league.id, league.current_round).catch(() => {});
+        if (isLastRound) {
+          notifySeasonCompleted(league.id).catch(() => {});
+        }
       } catch (e) {}
 
       broadcast({
-        type: 'round_advanced',
+        type: 'round_completed',
         leagueId: league.id,
-        previousRound: league.current_round,
-        newRound: nextRound,
-        message: `${league.current_round}-turning barcha uchrashuvlari yakunlandi! ${nextRound}-tur rasman boshlandi.`
+        round: league.current_round,
+        isLastRound,
+        message: `${league.current_round}-turning barcha uchrashuvlari yakunlandi! Keyingi turni Admin Paneldan ochish mumkin.`
       });
-      broadcast({ type: 'standings_updated', leagueId: league.id });
-
-      return { advanced: true, newRound: nextRound };
-    } else {
-      console.log(`🏆 [LEAGUE STAGE] Liga #${league.id}: Barcha ${league.total_rounds} ta turning o‘yinlari to‘liq yakunlandi.`);
-      broadcast({ type: 'standings_updated', leagueId: league.id });
-      return { advanced: false, allRoundsCompleted: true, currentRound: league.current_round };
     }
+
+    broadcast({ type: 'standings_updated', leagueId: league.id });
+    return {
+      advanced: false,
+      roundCompleted: true,
+      isLastRound,
+      currentRound: league.current_round
+    };
   }
 
-  return { advanced: false, currentRound: league.current_round };
+  // If a match was reopened/disputed in current_round, clear round_completed flag
+  if (Number(league.round_completed) === 1) {
+    db.prepare('UPDATE leagues SET round_completed = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(league.id);
+  }
+
+  return { advanced: false, roundCompleted: false, currentRound: league.current_round };
 }
 
 module.exports = {

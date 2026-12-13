@@ -312,6 +312,7 @@ function initSchema() {
     addColumnIfMissing('leagues', 'match_duration', 'INTEGER NOT NULL DEFAULT 10');
     addColumnIfMissing('leagues', 'round_deadline_at', 'TEXT DEFAULT NULL');
     addColumnIfMissing('leagues', 'round_locks_json', "TEXT DEFAULT '{}'");
+    addColumnIfMissing('leagues', 'round_completed', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('leagues', 'entry_fee_uzs', 'INTEGER NOT NULL DEFAULT 20000');
     addColumnIfMissing('leagues', 'entry_fee_kgs', 'INTEGER NOT NULL DEFAULT 150');
     addColumnIfMissing('leagues', 'uzs_card_number', "TEXT DEFAULT ''");
@@ -336,6 +337,8 @@ function initSchema() {
 
     addColumnIfMissing('matches', 'home_postpone_req', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('matches', 'away_postpone_req', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('matches', 'reminded16_at', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('matches', 'reminded21_at', 'TEXT DEFAULT NULL');
   } catch (err) {
     console.warn('Database column migration warning:', err.message);
   }
@@ -528,6 +531,38 @@ function backfillBotUsersFromParticipants() {
   }
 }
 
+function getNotificationSettings() {
+  try {
+    const r1 = db.prepare("SELECT value FROM system_settings WHERE key = 'notif_reminders_enabled'").get();
+    const r2 = db.prepare("SELECT value FROM system_settings WHERE key = 'notif_events_enabled'").get();
+    return {
+      reminders_enabled: r1 ? String(r1.value) !== '0' : true,
+      events_enabled: r2 ? String(r2.value) !== '0' : true
+    };
+  } catch (e) {
+    return { reminders_enabled: true, events_enabled: true };
+  }
+}
+
+function setNotificationSettings({ reminders_enabled, events_enabled } = {}) {
+  const cur = getNotificationSettings();
+  const nextRem = typeof reminders_enabled === 'boolean' ? reminders_enabled : cur.reminders_enabled;
+  const nextEvt = typeof events_enabled === 'boolean' ? events_enabled : cur.events_enabled;
+
+  const tx = db.transaction(() => {
+    db.prepare(`
+      INSERT INTO system_settings (key, value) VALUES ('notif_reminders_enabled', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(nextRem ? '1' : '0');
+    db.prepare(`
+      INSERT INTO system_settings (key, value) VALUES ('notif_events_enabled', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(nextEvt ? '1' : '0');
+  });
+  tx();
+  return { reminders_enabled: nextRem, events_enabled: nextEvt };
+}
+
 initSchema();
 backfillBotUsersFromParticipants();
 
@@ -539,5 +574,7 @@ db.setRulesText = setRulesText;
 db.upsertBotUser = upsertBotUser;
 db.markBotUserBlocked = markBotUserBlocked;
 db.backfillBotUsersFromParticipants = backfillBotUsersFromParticipants;
+db.getNotificationSettings = getNotificationSettings;
+db.setNotificationSettings = setNotificationSettings;
 
 module.exports = db;

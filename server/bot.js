@@ -718,9 +718,11 @@ function initBot() {
       const match = db.prepare(`
         SELECT 
           m.*,
-          h.player_name as home_name, h.telegram_id as home_tg,
-          a.player_name as away_name, a.telegram_id as away_tg
+          h.player_name as home_name, h.first_name as home_first_name, h.username as home_username, h.club_name as home_club, h.telegram_id as home_tg,
+          a.player_name as away_name, a.first_name as away_first_name, a.username as away_username, a.club_name as away_club, a.telegram_id as away_tg,
+          l.code as league_code, l.name as league_name
         FROM matches m
+        JOIN leagues l ON m.league_id = l.id
         JOIN participants h ON m.home_participant_id = h.id
         JOIN participants a ON m.away_participant_id = a.id
         WHERE m.id = ?
@@ -769,8 +771,10 @@ function initBot() {
         } catch (e) { }
 
         const { notifyResultConfirmed } = require('./services/botNotifier');
-        const scoreText = `${match.home_score} - ${match.away_score}`;
-        await notifyResultConfirmed(match.home_tg, match.away_tg, match.home_name, match.away_name, scoreText);
+        const scoreText = `${match.home_score} : ${match.away_score}`;
+        const homeClubLabel = match.home_club || match.home_name;
+        const awayClubLabel = match.away_club || match.away_name;
+        await notifyResultConfirmed(match.home_tg, match.away_tg, homeClubLabel, awayClubLabel, scoreText);
 
         const { broadcast, broadcastMatchEvent } = require('./services/websocket');
         broadcastMatchEvent(matchId, {
@@ -788,14 +792,12 @@ function initBot() {
 
         await ctx.answerCbQuery('✅ Natija tasdiqlandi! Turnir jadvali yangilandi.', { show_alert: true });
         await ctx.editMessageCaption(
-          `✅ <b>Uchrashuv natijasi ikkala o‘yinchi tomonidan tasdiqlandi!</b>\n\n` +
-          `⚔️ <b>${match.home_name}</b> ${scoreText} <b>${match.away_name}</b>\n\n` +
-          `🏆 Turnir jadvali va ochkolar rasman yangilandi.`,
+          `✅ <b>O'yin tasdiqlandi!</b> <b>${escapeHtml(homeClubLabel)}</b> <b>${escapeHtml(scoreText)}</b> <b>${escapeHtml(awayClubLabel)}</b>. Jadval yangilandi.`,
           {
             parse_mode: 'HTML',
             reply_markup: {
               inline_keyboard: [
-                [createAppButton('📊 Jadvalni ko‘rish', `${config.miniAppUrl}?view=standings`)]
+                [createAppButton('🏆 Turnirni ochish', `${config.miniAppUrl}?view=standings`)]
               ]
             }
           }
@@ -853,9 +855,11 @@ function initBot() {
       const match = db.prepare(`
         SELECT 
           m.*,
-          h.player_name as home_name, h.telegram_id as home_tg,
-          a.player_name as away_name, a.telegram_id as away_tg
+          h.player_name as home_name, h.first_name as home_first_name, h.username as home_username, h.club_name as home_club, h.telegram_id as home_tg,
+          a.player_name as away_name, a.first_name as away_first_name, a.username as away_username, a.club_name as away_club, a.telegram_id as away_tg,
+          l.code as league_code, l.name as league_name
         FROM matches m
+        JOIN leagues l ON m.league_id = l.id
         JOIN participants h ON m.home_participant_id = h.id
         JOIN participants a ON m.away_participant_id = a.id
         WHERE m.id = ?
@@ -872,8 +876,8 @@ function initBot() {
         return ctx.answerCbQuery('⛔ Siz ushbu uchrashuv ishtirokchisi emassiz.', { show_alert: true });
       }
 
-      const playerName = isHome ? match.home_name : match.away_name;
-      const disputeReason = `${playerName} Telegram bot orqali natijani rad etdi.`;
+      const disputerClub = isHome ? (match.home_club || match.home_name) : (match.away_club || match.away_name);
+      const disputeReason = `${disputerClub} Telegram bot orqali natijani rad etdi.`;
 
       db.prepare(`
         UPDATE matches
@@ -892,35 +896,28 @@ function initBot() {
       });
       scheduleNeonSync('bot_dispute_match');
 
-      if (config.adminId && config.adminId.length > 0) {
-        const { sendTelegramNotification } = require('./services/botNotifier');
-        for (const aId of config.adminId) {
-          sendTelegramNotification(
-            aId,
-            `⚠️ <b>Uchrashuv natijasi rad etildi!</b>\n\n` +
-            `⚔️ <b>${match.home_name}</b> vs <b>${match.away_name}</b>\n` +
-            `Rad etuvchi: <b>${playerName}</b>\n` +
-            `Holat: Admin ko‘rib chiqishi kutilmoqda.`,
-            {
-              inline_keyboard: [
-                [createAppButton('⚙️ Admin panelda ko‘rish', buildMiniAppUrl({ tab: 'admin' }))]
-              ]
-            }
-          ).catch(() => { });
-        }
-      }
+      const { notifyMatchDisputed, formatClubWithUserHtml, getLeagueDisplayName } = require('./services/notificationsService');
+      await notifyMatchDisputed(match, isHome, disputeReason);
+
+      const leagueLabel = getLeagueDisplayName({ code: match.league_code, name: match.league_name });
+      const homeTag = formatClubWithUserHtml({ clubName: match.home_club || match.home_name, username: match.home_username, firstName: match.home_first_name, playerName: match.home_name, telegramId: match.home_tg });
+      const awayTag = formatClubWithUserHtml({ clubName: match.away_club || match.away_name, username: match.away_username, firstName: match.away_first_name, playerName: match.away_name, telegramId: match.away_tg });
+      const disputerTag = isHome ? homeTag : awayTag;
+      const scoreDisplay = (match.home_score !== null && match.away_score !== null) ? `${match.home_score} : ${match.away_score}` : '— : —';
 
       await ctx.answerCbQuery('❌ Natija rad etildi. Admin ko‘rib chiqishi uchun yuborildi.', { show_alert: true });
       await ctx.editMessageCaption(
-        `❌ <b>Siz ushbu hisobni rad etdingiz.</b>\n\n` +
-        `Uchrashuv: <b>${match.home_name}</b> vs <b>${match.away_name}</b>\n` +
-        `Holati: <b>Ko‘rib chiqilmoqda (Nizo)</b>\n\n` +
-        `Admin natijani va skrinshotni qayta ko‘rib chiqadi. Turnir jadvali o‘zgarmaydi.`,
+        `❌ <b>Natija rad etildi (Bahsli o'yin)</b>\n\n` +
+        `Liga: <b>${escapeHtml(leagueLabel)}</b> | <b>${match.round}-tur</b>\n` +
+        `Juftlik: ${homeTag} vs ${awayTag}\n` +
+        `Kiritilgan hisob: <b>${escapeHtml(scoreDisplay)}</b>\n` +
+        `Holat: Natija rad etildi (Bahsli o'yin)\n` +
+        `Rad etgan tomon: ${disputerTag}`,
         {
           parse_mode: 'HTML',
           reply_markup: {
             inline_keyboard: [
-              [createAppButton('📱 Mini App’ni ochish', `${config.miniAppUrl}?match_id=${match.id}&view=matches`)]
+              [createAppButton('🏆 Turnirni ochish', `${config.miniAppUrl}?match_id=${match.id}&view=matches`)]
             ]
           }
         }

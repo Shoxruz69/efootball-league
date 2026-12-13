@@ -1,11 +1,12 @@
 /**
  * Kanal Posteri Generator (Admin-Only HTML5 Canvas 1080x1350 PNG + Telegram Bot DM)
  * - Strictly restricted to authenticated Admins (isAdmin === true).
- * - Zero emojis in UI (Lucide SVG icons only), dark mode (#050508 / #10131e), Rubik font.
+ * - Zero emojis in UI & Canvas (Lucide/Canvas vector icons only), dark mode (#050508 / #10131e), Rubik font.
  * - Uses /api/logo-proxy?url=... with crossOrigin="anonymous" so Canvas export never taints.
  * - Supports:
  *   A) Turnir Jadvali Posteri (1080x1350, 10-14 teams, ChL 1-4 blue + Challenge 5-8 green zones)
- *   B) Tur Natijalari / O'yinlari Posteri (1080x1350, horizontal match cards + VS / score / BEKOR QILINDI)
+ *   B) TUR ANONSI Posteri (1080x1350, VS pills, scores hidden, MUDDAT: 23:30 GACHA)
+ *   C) TUR NATIJALARI Posteri (1080x1350, scores, 0:3 tech results, amber QOLDIRILDI, red BEKOR QILINDI)
  */
 const PosterGenerator = {
   WIDTH: 1080,
@@ -269,12 +270,18 @@ const PosterGenerator = {
       ctx.fillText(rightPillText, rpX + rpW / 2, 57);
     }
 
-    // Main Headline
-    ctx.font = '700 46px Rubik, sans-serif';
+    // Main Headline (auto-scaled so long league + round titles fit cleanly inside 1080px)
+    const maxTitleW = this.WIDTH - padX * 2;
+    let titleSize = 46;
+    ctx.font = `700 ${titleSize}px Rubik, sans-serif`;
+    while (titleSize > 30 && ctx.measureText(title).width > maxTitleW) {
+      titleSize -= 2;
+      ctx.font = `700 ${titleSize}px Rubik, sans-serif`;
+    }
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(title, padX, 134);
+    ctx.fillText(this.truncateText(ctx, title, maxTitleW), padX, 134);
 
     // Sleek electric gradient accent bar under title
     const barGrad = ctx.createLinearGradient(padX, 0, padX + 150, 0);
@@ -555,19 +562,47 @@ const PosterGenerator = {
   },
 
   /**
-   * B) Render 1080x1350 Round Results / Fixtures Poster
+   * Extract HH:mm time in Asia/Tashkent (UTC+5) from round_deadline_at or default '23:30'.
    */
-  async renderRoundCanvas(overview, roundNumber) {
+  getDeadlineTimeLabel(league) {
+    const raw = league?.round_deadline_at;
+    if (raw) {
+      const str = String(raw).trim();
+      const directTime = str.match(/^(\d{1,2}):(\d{2})$/);
+      if (directTime) {
+        return `${directTime[1].padStart(2, '0')}:${directTime[2]}`;
+      }
+      const d = new Date(str);
+      if (!isNaN(d.getTime())) {
+        const uz = new Date(d.getTime() + 5 * 60 * 60 * 1000);
+        const hh = String(uz.getUTCHours()).padStart(2, '0');
+        const mm = String(uz.getUTCMinutes()).padStart(2, '0');
+        return `${hh}:${mm}`;
+      }
+    }
+    return '23:30';
+  },
+
+  /**
+   * B & C) Render 1080x1350 Round Poster:
+   *  - mode === 'announce' (TUR ANONSI): VS pills, scores hidden, header "[LIGA NOMI] — [N]-TUR ANONSI", footer "MUDDAT: 23:30 GACHA"
+   *  - mode === 'results' (TUR NATIJALARI): scores & tech results, amber QOLDIRILDI for postponed, red BEKOR QILINDI only for cancelled
+   */
+  async renderRoundCanvas(overview, roundNumber, mode = 'results') {
     const league = overview.league || {};
     const code = (league.code || 'A').toUpperCase();
+    const leagueTitleUpper = String(league.name || `${code} LIGA`).trim().toUpperCase();
     const round = parseInt(roundNumber, 10) || league.current_round || 1;
+    const isAnnounceMode = mode === 'announce' || mode === 'round_announce';
+    const deadlineTime = this.getDeadlineTimeLabel(league);
+
     const allMatches = Array.isArray(overview.matches) ? overview.matches : [];
     const roundMatches = allMatches.filter(m => parseInt(m.round, 10) === round);
 
     const finishedCount = roundMatches.filter(m => m.status === 'finished').length;
-    const cancelledCount = roundMatches.filter(m => m.status === 'cancelled' || m.status === 'postponed').length;
-    const pendingCount = roundMatches.length - finishedCount - cancelledCount;
-    const isResultsMode = finishedCount > 0 || cancelledCount > 0;
+    const postponedCount = roundMatches.filter(m => m.status === 'postponed').length;
+    const cancelledCount = roundMatches.filter(m => m.status === 'cancelled').length;
+    const pendingCount = roundMatches.length - finishedCount - postponedCount - cancelledCount;
 
     // Preload all unique club logos in this round
     const uniqueLogos = new Set();
@@ -587,7 +622,9 @@ const PosterGenerator = {
 
     this.drawStadiumBackdrop(ctx);
     this.drawPosterHeader(ctx, {
-      title: `${round}-TUR O'YINLARI`,
+      title: isAnnounceMode
+        ? `${leagueTitleUpper} — ${round}-TUR ANONSI`
+        : `${leagueTitleUpper} — ${round}-TUR NATIJALARI`,
       rightPillText: `${code} LIGA • ${String(league.season || '1-MAVSUM').toUpperCase()}`
     });
 
@@ -614,8 +651,10 @@ const PosterGenerator = {
         const y = startY + idx * (cardH + gap);
         const cy = y + cardH / 2;
 
-        const isFinished = m.status === 'finished' && m.home_score !== null && m.away_score !== null;
-        const isCancelled = m.status === 'cancelled' || m.status === 'postponed';
+        // In TUR ANONSI mode, hide scores and show crisp VS pills for every match
+        const isFinished = !isAnnounceMode && m.status === 'finished' && m.home_score !== null && m.away_score !== null;
+        const isPostponed = !isAnnounceMode && m.status === 'postponed';
+        const isCancelled = !isAnnounceMode && m.status === 'cancelled';
         const homeWon = isFinished && m.home_score > m.away_score;
         const awayWon = isFinished && m.away_score > m.home_score;
 
@@ -637,6 +676,10 @@ const PosterGenerator = {
           cardGrad.addColorStop(0, 'rgba(28, 16, 26, 0.85)');
           cardGrad.addColorStop(0.5, 'rgba(18, 14, 24, 0.92)');
           cardGrad.addColorStop(1, 'rgba(28, 16, 26, 0.85)');
+        } else if (isPostponed) {
+          cardGrad.addColorStop(0, 'rgba(42, 31, 14, 0.78)');
+          cardGrad.addColorStop(0.5, 'rgba(22, 20, 26, 0.92)');
+          cardGrad.addColorStop(1, 'rgba(42, 31, 14, 0.78)');
         } else {
           cardGrad.addColorStop(0, homeWon ? 'rgba(21, 105, 255, 0.18)' : 'rgba(16, 23, 44, 0.88)');
           cardGrad.addColorStop(0.5, 'rgba(12, 18, 36, 0.94)');
@@ -646,7 +689,9 @@ const PosterGenerator = {
         ctx.fill();
 
         ctx.lineWidth = 1.5;
-        ctx.strokeStyle = isCancelled ? 'rgba(255, 77, 109, 0.28)' : 'rgba(255, 255, 255, 0.09)';
+        ctx.strokeStyle = isCancelled
+          ? 'rgba(255, 77, 109, 0.34)'
+          : (isPostponed ? 'rgba(245, 158, 11, 0.42)' : 'rgba(255, 255, 255, 0.09)');
         ctx.stroke();
 
         // Winner side subtle edge bar
@@ -698,8 +743,8 @@ const PosterGenerator = {
           size: logoSize
         });
 
-        // Center Score / VS / BEKOR QILINDI Pill
-        const pillW = isCancelled ? 248 : 176;
+        // Center Score / VS / QOLDIRILDI (amber) / BEKOR QILINDI (red) Pill
+        const pillW = isCancelled ? 248 : (isPostponed ? 228 : 176);
         const pillH = Math.min(64, cardH - 28);
         const pillX = centerX - pillW / 2;
         const pillY = cy - pillH / 2;
@@ -715,7 +760,7 @@ const PosterGenerator = {
           ctx.strokeStyle = 'rgba(255, 160, 176, 0.72)';
           ctx.stroke();
 
-          // Clean white ban-circle vector icon inside pill (left of text)
+          // Clean white ban-circle vector icon inside pill
           const iconCx = pillX + 32;
           const iconR = 13;
           ctx.save();
@@ -736,6 +781,37 @@ const PosterGenerator = {
           ctx.textAlign = 'left';
           ctx.textBaseline = 'middle';
           ctx.fillText('BEKOR QILINDI', pillX + 55, cy + 1);
+        } else if (isPostponed) {
+          // Amber / gold translucent pill (#F59E0B border & text)
+          ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#F59E0B';
+          ctx.stroke();
+
+          // Crisp amber clock vector icon inside pill
+          const iconCx = pillX + 34;
+          const iconR = 12;
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(iconCx, cy, iconR, 0, Math.PI * 2);
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = '#F59E0B';
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(iconCx, cy - 6);
+          ctx.lineTo(iconCx, cy);
+          ctx.lineTo(iconCx + 5, cy + 3);
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.font = '700 21px Rubik, sans-serif';
+          ctx.fillStyle = '#F59E0B';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('QOLDIRILDI', pillX + 56, cy + 1);
         } else if (isFinished) {
           ctx.fillStyle = 'rgba(5, 9, 22, 0.94)';
           ctx.fill();
@@ -803,24 +879,29 @@ const PosterGenerator = {
       });
     }
 
-    // Footer: Round Summary Stats + @efootballleagueuz
+    // Footer: Deadline (TUR ANONSI) OR Round Summary Stats (TUR NATIJALARI) + @efootballleagueuz
     this.drawPosterFooter(ctx, (c, x, y) => {
       c.textAlign = 'left';
       c.textBaseline = 'middle';
-      c.font = '600 19px Rubik, sans-serif';
 
+      if (isAnnounceMode) {
+        c.font = '700 22px Rubik, sans-serif';
+        c.fillStyle = '#ffffff';
+        c.fillText(`MUDDAT: ${deadlineTime} GACHA`, x, y);
+        return;
+      }
+
+      c.font = '600 19px Rubik, sans-serif';
       const parts = [];
-      if (isResultsMode) {
-        parts.push({ label: `O'tkazildi: ${finishedCount}`, color: '#2de08a' });
-        if (cancelledCount > 0) {
-          parts.push({ label: `Bekor qilindi: ${cancelledCount}`, color: '#ff6b86' });
-        }
-        if (pendingCount > 0) {
-          parts.push({ label: `Kutilmoqda: ${pendingCount}`, color: '#94a3b8' });
-        }
-      } else {
-        parts.push({ label: `Jami o'yinlar: ${roundMatches.length}`, color: '#e2e8f0' });
-        parts.push({ label: `Kutilmoqda: ${pendingCount}`, color: '#19c9ff' });
+      parts.push({ label: `O'tkazildi: ${finishedCount}`, color: '#2de08a' });
+      if (postponedCount > 0) {
+        parts.push({ label: `Qoldirildi: ${postponedCount}`, color: '#F59E0B' });
+      }
+      if (cancelledCount > 0) {
+        parts.push({ label: `Bekor qilindi: ${cancelledCount}`, color: '#ff6b86' });
+      }
+      if (pendingCount > 0) {
+        parts.push({ label: `Kutilmoqda: ${pendingCount}`, color: '#94a3b8' });
       }
 
       let curX = x;
@@ -828,18 +909,22 @@ const PosterGenerator = {
         if (idx > 0) {
           c.fillStyle = 'rgba(255,255,255,0.28)';
           c.fillText('|', curX, y);
-          curX += 24;
+          curX += 20;
         }
         c.fillStyle = p.color;
         c.fillText(p.label, curX, y);
-        curX += c.measureText(p.label).width + 18;
+        curX += c.measureText(p.label).width + 16;
       });
     });
 
     return {
       dataUrl: canvas.toDataURL('image/png'),
-      filename: `efootball_${code.toLowerCase()}_liga_${round}tur_oyinlar.png`,
-      caption: `<b>${code} LIGA • ${round}-TUR O'YINLARI</b>\n\n@efootballleagueuz`
+      filename: isAnnounceMode
+        ? `efootball_${code.toLowerCase()}_liga_${round}tur_anons.png`
+        : `efootball_${code.toLowerCase()}_liga_${round}tur_natijalar.png`,
+      caption: isAnnounceMode
+        ? `<b>${leagueTitleUpper} — ${round}-TUR ANONSI</b>\nMuddat: ${deadlineTime} gacha\n\n@efootballleagueuz`
+        : `<b>${leagueTitleUpper} — ${round}-TUR NATIJALARI</b>\n\n@efootballleagueuz`
     };
   },
 
@@ -874,16 +959,24 @@ const PosterGenerator = {
         throw new Error(overview?.message || 'Liga ma‘lumotlarini yuklab bo‘lmadi');
       }
 
-      const result = type === 'round'
-        ? await this.renderRoundCanvas(overview, roundNumber)
-        : await this.renderStandingsCanvas(overview);
+      const isAnnounce = type === 'round_announce';
+      const isRoundResults = type === 'round_results' || type === 'round';
+
+      const result = isAnnounce
+        ? await this.renderRoundCanvas(overview, roundNumber, 'announce')
+        : (isRoundResults
+          ? await this.renderRoundCanvas(overview, roundNumber, 'results')
+          : await this.renderStandingsCanvas(overview));
 
       this._lastResult = result;
       this._sending = false;
 
-      const titleLabel = type === 'round'
-        ? `${leagueCode} Liga • ${roundNumber || overview.league?.current_round || 1}-tur posteri`
-        : `${leagueCode} Liga • Turnir jadvali posteri`;
+      const resolvedRound = roundNumber || overview.league?.current_round || 1;
+      const titleLabel = isAnnounce
+        ? `${leagueCode} Liga • ${resolvedRound}-tur anonsi`
+        : (isRoundResults
+          ? `${leagueCode} Liga • ${resolvedRound}-tur natijalari`
+          : `${leagueCode} Liga • Turnir jadvali posteri`);
 
       UI.modal('posterPreviewModal', `
         <div class="poster-modal-head">
@@ -936,7 +1029,7 @@ const PosterGenerator = {
         filename: this._lastResult.filename
       });
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      UI.toast(res.message || 'Poster bot orqali lichkangizga yuborildi', 'success', 4200);
+      UI.toast(res.message || 'Poster Telegram botingizga yuborildi', 'success', 4200);
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       UI.toast(err.message || 'Posterni botga yuborib bo‘lmadi', 'error', 4200);

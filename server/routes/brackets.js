@@ -7,6 +7,7 @@ const {
   advancePlayoffMatch,
   normalizePlayoffType
 } = require('../services/playoffService');
+const { notifyPlayoffBracketDraw } = require('../services/notificationsService');
 
 /**
  * GET /api/brackets/:type ('UCL' | 'CHALLENGE')
@@ -46,6 +47,7 @@ router.patch('/:type', (req, res) => {
     if (req.body?.action === 'generate') {
       const { bracket, teamsCount } = generatePlayoffBracket(type);
       broadcast({ type: 'playoffs_updated', playoffType: bracket.type });
+      notifyPlayoffBracketDraw(bracket).catch(e => console.error('Playoff bracket draw notif error:', e.message));
       return res.json({
         success: true,
         teamsCount,

@@ -974,7 +974,7 @@ const MatchesView = {
             ${this.escape(match.home_club_name || match.home_player_name)} vs ${this.escape(match.away_club_name || match.away_player_name)}
           </div>
           <p style="color: var(--muted); font-size: 13px; line-height: 1.5; margin-bottom: 14px;">
-            Ushbu ${match.round}-tur uchrashuvi har ikki o'yinchi roziligi bilan qoldirilgan (0 ochko; tur rasmida <b>BEKOR QILINDI</b> deb ko'rsatiladi).
+            Ushbu ${match.round}-tur uchrashuvi har ikki o'yinchi roziligi bilan qoldirilgan (0 ochko; tur rasmida <b>QOLDIRILDI</b> deb ko'rsatiladi).
           </p>
           ${isParticipant ? `
             <button type="button" class="pill on" style="width:100%;margin-bottom:8px;" onclick="MatchesView.openPostponedScoreEntry(${match.id})">

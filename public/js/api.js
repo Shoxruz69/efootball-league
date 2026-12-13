@@ -449,8 +449,20 @@ const API = {
       method: 'DELETE'
     });
   },
+  adminOpenNextRound(leagueIdOrCode, data = {}) {
+    return this.request(`/api/admin/leagues/${encodeURIComponent(leagueIdOrCode || 'A')}/next-round`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+  adminUpdateNotificationSettings(data = {}) {
+    return this.request('/api/admin/notifications/settings', {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  },
   adminSendPoster({ imageBase64, caption = '', filename = 'efootball_poster.png' }) {
-    return this.request('/api/admin/send-poster', {
+    return this.request('/api/admin/poster/send-to-me', {
       method: 'POST',
       body: JSON.stringify({ imageBase64, caption, filename })
     }, 0);
@@ -498,8 +510,11 @@ const API = {
   adminAdvanceRound() {
     return this.request('/api/admin/advance-round', { method: 'POST' });
   },
-  adminCompleteSeason() {
-    return this.request('/api/admin/complete-season', { method: 'POST' });
+  adminCompleteSeason(leagueCode = null) {
+    return this.request('/api/admin/complete-season', {
+      method: 'POST',
+      body: JSON.stringify(leagueCode ? { league_code: leagueCode } : {})
+    });
   },
   adminStartNewSeason(data = {}) {
     return this.request('/api/admin/start-new-season', {

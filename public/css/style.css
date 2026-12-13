@@ -7672,6 +7672,78 @@ select.form-control option {
   background: linear-gradient(180deg, rgba(251, 191, 36, 0.07) 0%, rgba(16, 19, 30, 0.96) 100%);
 }
 
+.admin-card.admin-card-ready-next {
+  border-color: rgba(45, 224, 138, 0.42);
+  background: linear-gradient(180deg, rgba(45, 224, 138, 0.09) 0%, rgba(16, 19, 30, 0.96) 100%);
+}
+
+.admin-next-round-warn {
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  border-radius: 12px;
+  padding: 11px 12px;
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.admin-next-round-warn-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #fbbf24;
+  margin-bottom: 6px;
+}
+
+.admin-next-round-warn-list {
+  margin: 0 0 9px 18px;
+  padding: 0;
+  color: #fef3c7;
+  font-size: 11.5px;
+}
+
+.admin-next-round-warn-list li {
+  margin-bottom: 2px;
+}
+
+.admin-force-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(245, 158, 11, 0.22);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-force-check-row input[type="checkbox"] {
+  margin-top: 2px;
+  accent-color: #f59e0b;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+.admin-next-round-ok {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(45, 224, 138, 0.1);
+  border: 1px solid rgba(45, 224, 138, 0.34);
+  border-radius: 12px;
+  padding: 10px 12px;
+  color: #86efac;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.poster-type-grid.poster-type-grid-3 {
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
 /* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */

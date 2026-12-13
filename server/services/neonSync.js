@@ -22,7 +22,7 @@ const TABLES_CONFIG = [
     cols: [
       'id', 'code', 'name', 'season', 'participant_limit', 'unique_clubs', 'rules',
       'status', 'current_round', 'total_rounds', 'registration_open', 'paid_entry_enabled',
-      'match_duration', 'round_deadline_at', 'round_locks_json',
+      'match_duration', 'round_deadline_at', 'round_locks_json', 'round_completed',
       'entry_fee_uzs', 'entry_fee_kgs', 'uzs_card_number', 'uzs_card_owner',
       'kgs_card_number', 'kgs_card_owner', 'created_at', 'updated_at'
     ]
@@ -45,7 +45,7 @@ const TABLES_CONFIG = [
       'id', 'league_id', 'round', 'home_participant_id', 'away_participant_id',
       'home_score', 'away_score', 'status', 'scheduled_date', 'uploader_participant_id',
       'screenshot_url', 'stats_json', 'ai_summary', 'home_confirmed', 'away_confirmed',
-      'home_postpone_req', 'away_postpone_req',
+      'home_postpone_req', 'away_postpone_req', 'reminded16_at', 'reminded21_at',
       'dispute_reason', 'live_state_json', 'created_at', 'updated_at'
     ]
   },
@@ -139,6 +139,7 @@ const PG_SCHEMA_SQL = `
     match_duration INTEGER NOT NULL DEFAULT 10,
     round_deadline_at TEXT,
     round_locks_json TEXT DEFAULT '{}',
+    round_completed INTEGER NOT NULL DEFAULT 0,
     entry_fee_uzs INTEGER NOT NULL DEFAULT 20000,
     entry_fee_kgs INTEGER NOT NULL DEFAULT 150,
     uzs_card_number TEXT DEFAULT '',
@@ -193,6 +194,8 @@ const PG_SCHEMA_SQL = `
     away_confirmed INTEGER NOT NULL DEFAULT 0,
     home_postpone_req INTEGER NOT NULL DEFAULT 0,
     away_postpone_req INTEGER NOT NULL DEFAULT 0,
+    reminded16_at TEXT,
+    reminded21_at TEXT,
     dispute_reason TEXT,
     live_state_json TEXT,
     created_at TEXT,
@@ -346,8 +349,11 @@ const PG_SCHEMA_SQL = `
     last_seen_at TEXT
   );
 
+  ALTER TABLE leagues ADD COLUMN IF NOT EXISTS round_completed INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS home_postpone_req INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS away_postpone_req INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS reminded16_at TEXT;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS reminded21_at TEXT;
 `;
 
 const PG_GLOBAL_CLUB_INDEX_SQL = `

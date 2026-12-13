@@ -102,30 +102,54 @@ async function sendTelegramPhoto(telegramId, photoUrlOrPath, caption, replyMarku
   }
 }
 
+function formatUserHtml(username, firstName, playerName, telegramId) {
+  const cleanU = username ? String(username).trim().replace(/^@+/, '') : '';
+  if (cleanU && cleanU.toLowerCase() !== 'undefined' && cleanU.toLowerCase() !== 'null') {
+    return `@${escapeHtml(cleanU)}`;
+  }
+  const safeName = escapeHtml(String(firstName || playerName || "O'yinchi").trim() || "O'yinchi");
+  const cleanId = telegramId !== undefined && telegramId !== null ? String(telegramId).trim() : '';
+  if (/^\d+$/.test(cleanId)) {
+    return `<a href="tg://user?id=${cleanId}">${safeName}</a>`;
+  }
+  return safeName;
+}
+
+function formatClubUserHtml(clubName, username, firstName, playerName, telegramId) {
+  const club = escapeHtml(String(clubName || playerName || 'Klub').trim());
+  const userTag = formatUserHtml(username, firstName, playerName, telegramId);
+  return `<b>${club}</b> (${userTag})`;
+}
+
 /**
- * Notify ONLY the opponent when a result is submitted.
+ * Notify ONLY the opponent when a result is submitted (4G.1 + Module 2 club names & safe HTML mentions).
  * The submitter's Telegram ID is strictly excluded from recipients.
  */
 async function notifyBothPlayersOfResult(match, uploaderTg, scoreText, screenshotUrl) {
   const miniAppUrl = config.miniAppUrl;
-  const homeName = match.home_name;
-  const awayName = match.away_name;
   const uploaderStr = uploaderTg ? String(uploaderTg) : '';
   const isUploaderHome = String(match.home_tg) === uploaderStr;
   const opponentTg = isUploaderHome ? match.away_tg : match.home_tg;
-  const uploaderName = isUploaderHome ? homeName : awayName;
 
   // Strict rule: exclude the submitter's Telegram ID from receiving the notification!
   if (!opponentTg || String(opponentTg) === uploaderStr) {
     return;
   }
 
-  const oppCaption = `⚽ <b>eFootball Liga: Natija kiritildi!</b>\n\n` +
-    `Uchrashuv: <b>${homeName}</b> vs <b>${awayName}</b>\n` +
-    `Kiritilgan hisob: <b>${scoreText}</b>\n` +
-    `Kirituvchi: <b>${uploaderName}</b>\n\n` +
-    `Iltimos, natijani tekshirib, tasdiqlang yoki e'tiroz bildiring.\n` +
-    `<i>⚠️ Siz tasdiqlaganingizdan so‘ng natija rasman turnir jadvaliga qo‘shiladi.</i>`;
+  const leagueName = match.league_code
+    ? `${String(match.league_code).toUpperCase()} Liga`
+    : (match.league_name || 'EFOOTBALL SUPERLIGA');
+  const homeTag = formatClubUserHtml(match.home_club || match.home_club_name || match.home_name, match.home_username, match.home_first_name, match.home_name, match.home_tg);
+  const awayTag = formatClubUserHtml(match.away_club || match.away_club_name || match.away_name, match.away_username, match.away_first_name, match.away_name, match.away_tg);
+  const uploaderTag = isUploaderHome ? homeTag : awayTag;
+  const cleanScore = String(scoreText || '').replace('-', ':');
+
+  const oppCaption =
+    `📩 Raqibingiz ${uploaderTag} <b>${match.round || 1}-tur</b> hisobini kiritdi: <b>${escapeHtml(cleanScore)}</b>.\n\n` +
+    `Liga: <b>${escapeHtml(leagueName)}</b> | <b>${match.round || 1}-tur</b>\n` +
+    `Juftlik: ${homeTag} vs ${awayTag}\n` +
+    `Kiritilgan hisob: <b>${escapeHtml(cleanScore)}</b>\n\n` +
+    `Iltimos, Mini App'ga kirib tasdiqlang yoki rad eting.`;
 
   const oppMarkup = {
     inline_keyboard: [
@@ -134,7 +158,7 @@ async function notifyBothPlayersOfResult(match, uploaderTg, scoreText, screensho
         { text: '❌ Rad etish', callback_data: `dispute_match_${match.id}` }
       ],
       [
-        createAppButton('📱 Mini App’da ko‘rish', `${miniAppUrl}?match_id=${match.id}&view=matches`)
+        createAppButton('🏆 Turnirni ochish', `${miniAppUrl}?match_id=${match.id}&view=matches`)
       ]
     ]
   };
@@ -164,38 +188,44 @@ async function notifyMatchReminder(homeTelegramId, awayTelegramId, homeName, awa
 }
 
 /**
- * Notify both players when result is finalized and confirmed
+ * Notify both players when result is finalized and confirmed (4G.2 + Module 2 club names)
  */
-async function notifyResultConfirmed(homeTg, awayTg, homeName, awayName, scoreText) {
+async function notifyResultConfirmed(homeTg, awayTg, homeClubOrName, awayClubOrName, scoreText) {
   const miniAppUrl = config.miniAppUrl;
-  const message = `🎉 <b>Natija rasman tasdiqlandi!</b>\n\n` +
-    `⚔️ <b>${homeName}</b> ${scoreText} <b>${awayName}</b>\n\n` +
-    `Ushbu natija rasmiy turnir jadvaliga qo‘shildi.`;
+  const cleanScore = String(scoreText || '').replace('-', ':');
+  const message =
+    `✅ <b>O'yin tasdiqlandi!</b> ` +
+    `<b>${escapeHtml(homeClubOrName)}</b> <b>${escapeHtml(cleanScore)}</b> <b>${escapeHtml(awayClubOrName)}</b>. ` +
+    `Jadval yangilandi.`;
 
   const markup = {
     inline_keyboard: [
-      [createAppButton('📊 Turnir jadvalini ko‘rish', `${miniAppUrl}?view=standings`)]
+      [createAppButton('🏆 Turnirni ochish', `${miniAppUrl}?view=standings`)]
     ]
   };
 
-  await sendTelegramNotification(homeTg, message, markup);
-  await sendTelegramNotification(awayTg, message, markup);
+  if (homeTg && /^\d+$/.test(String(homeTg))) await sendTelegramNotification(homeTg, message, markup);
+  if (awayTg && /^\d+$/.test(String(awayTg))) await sendTelegramNotification(awayTg, message, markup);
 }
 
 /**
- * Notify opponent(s) when Admin enters/saves match result for confirmation.
+ * Notify opponent(s) when Admin enters/saves match result for confirmation (with club names & safe HTML mentions).
  * The submitter's Telegram ID is strictly excluded from recipients.
  */
 async function notifyAdminSubmissionForConfirmation(match, scoreText, screenshotUrl, submitterTg = null) {
   const miniAppUrl = config.miniAppUrl;
-  const homeName = match.home_name;
-  const awayName = match.away_name;
+  const leagueName = match.league_code
+    ? `${String(match.league_code).toUpperCase()} Liga`
+    : (match.league_name || 'EFOOTBALL SUPERLIGA');
+  const homeTag = formatClubUserHtml(match.home_club || match.home_club_name || match.home_name, match.home_username, match.home_first_name, match.home_name, match.home_tg);
+  const awayTag = formatClubUserHtml(match.away_club || match.away_club_name || match.away_name, match.away_username, match.away_first_name, match.away_name, match.away_tg);
+  const cleanScore = String(scoreText || '').replace('-', ':');
 
-  const caption = `⚽ <b>eFootball Liga: Uchrashuv natijasi kiritildi!</b>\n\n` +
-    `Uchrashuv: <b>${homeName}</b> vs <b>${awayName}</b>\n` +
-    `Hisob: <b>${scoreText}</b>\n\n` +
-    `Iltimos, natijani tekshirib, tasdiqlang yoki e'tiroz bildiring.\n` +
-    `<i>⚠️ Natija tasdiqlangandan so‘ng rasman turnir jadvaliga qo‘shiladi.</i>`;
+  const caption =
+    `📩 <b>${escapeHtml(leagueName)} | ${match.round || 1}-tur — Hisob kiritildi!</b>\n\n` +
+    `Juftlik: ${homeTag} vs ${awayTag}\n` +
+    `Kiritilgan hisob: <b>${escapeHtml(cleanScore)}</b>\n\n` +
+    `Iltimos, Mini App'ga kirib tasdiqlang yoki rad eting.`;
 
   const markup = {
     inline_keyboard: [
@@ -204,7 +234,7 @@ async function notifyAdminSubmissionForConfirmation(match, scoreText, screenshot
         { text: '❌ Rad etish', callback_data: `dispute_match_${match.id}` }
       ],
       [
-        createAppButton('📱 Mini App’da to‘liq ko‘rish', `${miniAppUrl}?match_id=${match.id}&view=matches`)
+        createAppButton('🏆 Turnirni ochish', `${miniAppUrl}?match_id=${match.id}&view=matches`)
       ]
     ]
   };
