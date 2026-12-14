@@ -181,7 +181,7 @@ const ExtrasView = {
   },
 
   // =========================================================================
-  // 2. VIP TIZIMI (29 000 so'm / 49 000 so'm) + SKRINSHOT HIMOYASI + POSTPONE
+  // 2. VIP TIZIMI (10 000 so'm Yarim mavsum / 20 000 so'm 1 mavsum) + KUBOK MUKOFOTLARI
   // =========================================================================
   async openVipModal() {
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
@@ -251,18 +251,23 @@ const ExtrasView = {
     const req = d.latestRequest;
     const cardNum = d.card?.uzs_card_number || '';
     const cardOwner = d.card?.uzs_card_owner || 'Liga Admini';
-    const selectedAmount = this._vipPlan === 'permanent' ? "49 000 so'm" : "29 000 so'm";
-    const vipTypeText = d.vipType === 'permanent' ? 'Doimiy VIP' : '1 turnir uchun VIP';
+    const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
+    const selectedAmount = this._vipPlan === 'permanent'
+      ? tr('ui.vip.planSeasonPrice', "20 000 so'm")
+      : tr('ui.vip.planHalfPrice', "10 000 so'm");
+    const vipTypeText = d.vipType === 'permanent'
+      ? tr('ui.vip.planSeasonName', '1 mavsum VIP')
+      : tr('ui.vip.planHalfName', 'Yarim mavsum VIP (1 davra / 13 tur)');
 
     UI.modal('vipModal', `
       <div class="pp-modal-head">
-        <span class="tag-vip" style="font-size:11px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px;">${UI.icon('crown', 13)} <span>VIP STATUS</span></span>
+        <span class="tag-vip" style="font-size:11px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px;">${UI.icon('crown', 13)} <span>${this.escape(tr('ui.vip.badge', 'VIP STATUS'))}</span></span>
         <button type="button" class="pp-close-btn" onclick="ExtrasView.closeVipModal()" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
 
-      <h3 style="text-align:left;margin-bottom:4px;">${isVip ? `Sizda ${vipTypeText} faol!` : 'VIP imkoniyatlarini oching'}</h3>
+      <h3 style="text-align:left;margin-bottom:4px;">${this.escape(isVip ? tr('ui.vip.activeHeading', `Sizda ${vipTypeText} faol!`, { plan: vipTypeText }) : tr('ui.vip.heading', 'VIP imkoniyatlarini oching'))}</h3>
       <p style="text-align:left;margin-bottom:10px;">
-        Barcha kelajak turlarni oldindan ko'ring (botdan skrinshot himoyasi bilan) va kerak bo'lsa o'yiningizni qoldirish so'rovini yuboring.
+        ${this.escape(tr('ui.vip.desc', "Barcha kelajak turlarni oldindan ko'ring (botdan skrinshot himoyasi bilan) va kerak bo'lsa o'yiningizni qoldirish so'rovini yuboring."))}
       </p>
 
       <div class="vip-perks-box">
@@ -271,17 +276,33 @@ const ExtrasView = {
         <div>${UI.icon('check', 13)} <b>VIP nishoni:</b> Turnir jadvali va profilda VIP belgisi</div>
       </div>
 
+      <!-- Free VIP Cup Champion Rewards -->
+      <div class="vip-rewards-box" id="vipCupRewardsBox">
+        <div class="vip-rewards-head">
+          ${UI.icon('award', 15)}
+          <strong>${this.escape(tr('ui.vip.rewardsTitle', "Kubok g'oliblariga bepul VIP mukofotlar"))}</strong>
+        </div>
+        <div class="vip-reward-line">
+          ${UI.icon('trophy', 13)}
+          <span>${this.escape(tr('ui.vip.rewardUcl', "Chempionlar Ligasi g'olibi — 1 mavsum bepul VIP"))}</span>
+        </div>
+        <div class="vip-reward-line">
+          ${UI.icon('shield', 13)}
+          <span>${this.escape(tr('ui.vip.rewardChallenge', "Chellenj Liga g'olibi — Yarim mavsum bepul VIP"))}</span>
+        </div>
+      </div>
+
       ${isVip ? `
         <button type="button" class="pill on" style="width:100%;margin-bottom:10px;" onclick="ExtrasView.closeVipModal(); ExtrasView.openVipFutureRoundsModal();">
           ${UI.icon('crown', 15)}
-          <span>Kelajak turlarni ko'rish (Himoyalangan)</span>
+          <span>${this.escape(tr('ui.profile.vipFutureBtn', 'Kelajak turlar'))}</span>
         </button>
       ` : ''}
 
       ${req && req.status === 'pending' ? `
         <div class="pg-alert-warn" style="margin-bottom:10px;">
-          <strong>VIP to'lov cheki tekshiruvda</strong>
-          <p>Admin tasdiqlashi bilan VIP avtomatik faollashadi.</p>
+          <strong>${this.escape(tr('ui.vip.pendingTitle', "VIP to'lov cheki tekshiruvda"))}</strong>
+          <p>${this.escape(tr('ui.vip.pendingSub', 'Admin tasdiqlashi bilan VIP avtomatik faollashadi.'))}</p>
         </div>
       ` : ''}
 
@@ -295,42 +316,42 @@ const ExtrasView = {
       ${(!isVip || d.vipType !== 'permanent') && (!req || req.status !== 'pending') ? `
         <div class="vip-plans-grid">
           <button type="button" class="vip-plan-card ${this._vipPlan === 'tournament' ? 'selected' : ''}" onclick="ExtrasView.selectVipPlan('tournament')">
-            <small>1 TURNIR</small>
-            <strong>29 000 so'm</strong>
-            <span>Joriy turnir oxirigacha</span>
+            <small>${this.escape(tr('ui.vip.planHalfLabel', 'YARIM MAVSUM'))}</small>
+            <strong>${this.escape(tr('ui.vip.planHalfPrice', "10 000 so'm"))}</strong>
+            <span>${this.escape(tr('ui.vip.planHalfSub', '1 davra / 13 tur uchun'))}</span>
           </button>
           <button type="button" class="vip-plan-card ${this._vipPlan === 'permanent' ? 'selected' : ''}" onclick="ExtrasView.selectVipPlan('permanent')">
-            <small>BUTUNLAY</small>
-            <strong>49 000 so'm</strong>
-            <span>Barcha mavsumlar uchun</span>
+            <small>${this.escape(tr('ui.vip.planSeasonLabel', '1 MAVSUM'))}</small>
+            <strong>${this.escape(tr('ui.vip.planSeasonPrice', "20 000 so'm"))}</strong>
+            <span>${this.escape(tr('ui.vip.planSeasonSub', "To'liq 1 mavsum uchun"))}</span>
           </button>
         </div>
 
         <div class="vip-card-box">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
             <div>
-              <small style="color:var(--text-secondary);font-size:10.5px;">TO'LOV KARTASI (${this.escape(cardOwner)})</small>
+              <small style="color:var(--text-secondary);font-size:10.5px;">${this.escape(tr('ui.vip.paymentCard', "TO'LOV KARTASI"))} (${this.escape(cardOwner)})</small>
               <div style="font-size:15px;font-weight:700;color:#fff;margin-top:2px;">${this.escape(cardNum || 'Admin bilan bog‘laning')}</div>
             </div>
-            ${cardNum ? `<button type="button" class="pg-copy-btn" onclick="ExtrasView.copyVipCard('${this.escape(cardNum)}')">Nusxalash</button>` : ''}
+            ${cardNum ? `<button type="button" class="pg-copy-btn" onclick="ExtrasView.copyVipCard('${this.escape(cardNum)}')">${this.escape(tr('ui.common.copy', 'Nusxalash'))}</button>` : ''}
           </div>
-          <div style="font-size:12px;color:var(--cyan);margin-top:6px;">To'lov summasi: <b>${selectedAmount}</b></div>
+          <div style="font-size:12px;color:var(--cyan);margin-top:6px;">${this.escape(tr('ui.vip.paymentAmount', "To'lov summasi"))}: <b>${this.escape(selectedAmount)}</b></div>
         </div>
 
         <form onsubmit="ExtrasView.submitVipPayment(event)" style="text-align:left;">
           <div class="pg-upload-zone" style="padding:12px;margin-bottom:10px;" onclick="document.getElementById('vipReceiptInput').click()">
             <input type="file" id="vipReceiptInput" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="ExtrasView.onVipReceiptSelect(event)" />
             <div id="vipReceiptPlaceholder" style="${this._vipReceiptUrl ? 'display:none;' : ''}">
-              <div class="pg-upload-title" style="font-size:13px;">VIP to'lov chekini yuklang</div>
-              <div class="pg-upload-sub">JPG, PNG yoki WebP • 5 MB gacha</div>
+              <div class="pg-upload-title" style="font-size:13px;">${this.escape(tr('ui.vip.uploadReceipt', "VIP to'lov chekini yuklang"))}</div>
+              <div class="pg-upload-sub">JPG, PNG / WebP • 5 MB</div>
             </div>
             <img id="vipReceiptPreview" class="pg-receipt-preview" src="${this._vipReceiptUrl ? this.escape(this._vipReceiptUrl) : ''}" style="${this._vipReceiptUrl ? 'display:block;max-height:140px;' : 'display:none;max-height:140px;'}" alt="VIP chek" />
           </div>
-          <button type="submit" id="vipSubmitBtn" class="pill on" style="width:100%;">VIP chekni yuborish</button>
+          <button type="submit" id="vipSubmitBtn" class="pill on" style="width:100%;">${this.escape(tr('ui.vip.submitReceipt', 'VIP chekni yuborish'))}</button>
         </form>
       ` : ''}
 
-      <button type="button" class="pill" style="width:100%;margin-top:10px;" onclick="ExtrasView.closeVipModal()">Yopish</button>
+      <button type="button" class="pill" style="width:100%;margin-top:10px;" onclick="ExtrasView.closeVipModal()">${this.escape(tr('ui.common.close', 'Yopish'))}</button>
     `, { maxWidth: '450px' });
   },
 

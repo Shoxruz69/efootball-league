@@ -75,12 +75,24 @@ const PlayoffBracketView = {
 
         <div class="reglament-card">
           <div class="reglament-card-head">
+            ${UI.icon('award', 15)}
+            <strong>${this.escape(window.I18n ? I18n.t('ui.vip.rewardsTitle', {}, "Kubok g'oliblariga bepul VIP mukofotlar") : "Kubok g'oliblariga bepul VIP mukofotlar")}</strong>
+          </div>
+          <ul>
+            <li><b>Chempionlar Ligasi g'olibi:</b> 1 mavsum bepul VIP.</li>
+            <li><b>Chellenj Liga g'olibi:</b> Yarim mavsum bepul VIP.</li>
+          </ul>
+        </div>
+
+        <div class="reglament-card">
+          <div class="reglament-card-head">
             ${UI.icon('clock', 15)}
             <strong>Deadline qoidalari</strong>
           </div>
           <ul>
             <li>Har bir tur uchun muddat — <b>24 soat</b>.</li>
             <li>Deadline tugashiga <b>1 soat qolganda</b> birinchi bo'lib "Go" yozib texnik g'alaba talab qilib bo'lmaydi.</li>
+            <li>Yutqazgan o'yinni <b>2 marta qasddan tasdiqlamagan</b> o'yinchidan <b>-3 ochko</b> ayiriladi.</li>
             <li><b>3 ta texnik mag'lubiyat (0:3)</b> olgan o'yinchi turnirdan chetlatiladi.</li>
           </ul>
         </div>
@@ -124,7 +136,7 @@ const PlayoffBracketView = {
 
     document.body.insertAdjacentHTML('beforeend', `
       <div class="ucl-fullscreen-overlay" id="playoffFullscreenOverlay" role="dialog" aria-modal="true" aria-label="Pley-off setkasi">
-        <!-- Fixed Top Bar: ← Reglament | Switcher | Admin Qur'a | ✕ -->
+        <!-- Fixed Top Bar: Reglament | Switcher | Admin Qura | Close -->
         <div class="ucl-fs-topbar">
           <button type="button" class="ucl-fs-btn" id="btnBracketBackReglament" onclick="PlayoffBracketView.backToReglament()">
             ${UI.icon('arrow-left', 15)}

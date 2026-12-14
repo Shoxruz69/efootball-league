@@ -17,8 +17,13 @@ const StandingsView = {
   currentStandings: [],
   currentLeague: null,
   divisions: [],
+  waitlistStatus: null,
   _contactsCache: [],
   _scorersCache: [],
+
+  tr(key, fallback = '', vars = {}) {
+    return window.I18n ? I18n.t(key, vars, fallback) : (fallback || key);
+  },
 
   getActiveCode() {
     return (window.App && App.activeLeagueCode) ? App.activeLeagueCode : 'A';
@@ -51,13 +56,13 @@ const StandingsView = {
             <path d="M40 106 H80 L85 116 H35 Z" fill="currentColor" opacity="0.28"/>
           </svg>
           <div class="cup-banner-top">
-            <span class="cup-banner-badge badge-ucl-pill">TOP 1–4</span>
+            <span class="cup-banner-badge badge-ucl-pill">${this.escape(this.tr('ui.standings.uclBannerBadge', 'TOP 1–4'))}</span>
             <span class="cup-banner-icon-pill ucl">${UI.icon('trophy', 15)}</span>
           </div>
           <div class="cup-banner-body">
-            <strong>CHEMPIONLAR LIGASI</strong>
+            <strong>${this.escape(this.tr('ui.standings.uclBannerTitle', 'CHEMPIONLAR LIGASI'))}</strong>
             <span class="cup-banner-link">
-              <span>Reglament va setka</span>
+              <span>${this.escape(this.tr('ui.standings.bannerLink', 'Reglament va setka'))}</span>
               ${UI.icon('arrow-right', 13)}
             </span>
           </div>
@@ -74,13 +79,13 @@ const StandingsView = {
             <polygon points="60,36 66,51 82,52 69,62 74,78 60,68 46,78 51,62 38,52 54,51" fill="currentColor" opacity="0.28"/>
           </svg>
           <div class="cup-banner-top">
-            <span class="cup-banner-badge badge-ch-pill">5–8 O'RINLAR</span>
+            <span class="cup-banner-badge badge-ch-pill">${this.escape(this.tr('ui.standings.challengeBannerBadge', "5–8 O'RINLAR"))}</span>
             <span class="cup-banner-icon-pill challenge">${UI.icon('shield', 15)}</span>
           </div>
           <div class="cup-banner-body">
-            <strong>CHELLENJ LIGA</strong>
+            <strong>${this.escape(this.tr('ui.standings.challengeBannerTitle', 'CHELLENJ LIGA'))}</strong>
             <span class="cup-banner-link">
-              <span>Reglament va setka</span>
+              <span>${this.escape(this.tr('ui.standings.bannerLink', 'Reglament va setka'))}</span>
               ${UI.icon('arrow-right', 13)}
             </span>
           </div>
@@ -109,22 +114,46 @@ const StandingsView = {
         `;
       }).join('');
 
+      const wl = this.waitlistStatus;
+      const allFull = Boolean(wl && wl.allLeaguesFull);
+      const wlCount = Number(wl?.count) || 0;
+      const wlLimit = Number(wl?.limit) || 50;
+      const wlPos = wl?.myEntry?.position || null;
+
       return `
-        <div class="spectator-cta-banner" id="spectatorJoinBanner">
-          <div class="spectator-cta-text">
-            <strong>Turnirda ishtirok eting</strong>
-            <span>Klub tanlab ${activeCode} Liga yoki boshqa divizionga qo'shiling</span>
+        ${allFull ? `
+          <div class="spectator-cta-banner is-waitlist-cta" id="spectatorWaitlistBanner">
+            <div class="spectator-cta-text">
+              <strong>${this.escape(wlPos ? this.tr('ui.standings.waitlistMyPosBadge', `Sizning navbatingiz: #${wlPos}`, { pos: wlPos }) : this.tr('ui.standings.waitlistBannerTitle', "Barcha ligalar to'lgan — Kutuv zali"))}</strong>
+              <span>${this.escape(this.tr('ui.standings.waitlistBannerSub', `${wlCount} / ${wlLimit} joy band • Navbatga yozilib bo'sh o'rinni band qiling`, { count: wlCount, limit: wlLimit }))}</span>
+            </div>
+            <button
+              type="button"
+              class="pill on spectator-cta-btn"
+              id="btnSpectatorWaitlistCta"
+              onclick="if(window.WaitingRoomView) WaitingRoomView.openModal()"
+            >
+              ${UI.icon('users', 14)}
+              <span>${this.escape(this.tr('ui.standings.waitlistBannerBtn', 'Kutuv zali'))}</span>
+            </button>
           </div>
-          <button
-            type="button"
-            class="pill on spectator-cta-btn"
-            id="btnSpectatorJoinCta"
-            onclick="if(window.App) App.showRegisterModal(StandingsView.getActiveCode())"
-          >
-            <span>Turnirga qo'shilish</span>
-            ${UI.icon('arrow-right', 14)}
-          </button>
-        </div>
+        ` : `
+          <div class="spectator-cta-banner" id="spectatorJoinBanner">
+            <div class="spectator-cta-text">
+              <strong>${this.escape(this.tr('ui.standings.joinBannerTitle', 'Turnirda ishtirok eting'))}</strong>
+              <span>${this.escape(this.tr('ui.standings.joinBannerSub', `Klub tanlab ${activeCode} Liga yoki boshqa divizionga qo'shiling`, { league: `${activeCode} Liga` }))}</span>
+            </div>
+            <button
+              type="button"
+              class="pill on spectator-cta-btn"
+              id="btnSpectatorJoinCta"
+              onclick="if(window.App) App.showRegisterModal(StandingsView.getActiveCode())"
+            >
+              <span>${this.escape(this.tr('ui.standings.joinBannerBtn', "Turnirga qo'shilish"))}</span>
+              ${UI.icon('arrow-right', 14)}
+            </button>
+          </div>
+        `}
 
         <div class="spectator-div-bar" id="spectatorDivisionBar" role="tablist" aria-label="Ligalar">
           ${divPills}
@@ -191,15 +220,15 @@ const StandingsView = {
       <div class="standings-subtabs" id="standingsSubTabs" role="tablist" aria-label="Jadval bo'limlari">
         <button type="button" class="standings-subtab-btn ${t === 'table' ? 'active' : ''}" id="subTabTable" onclick="StandingsView.switchSubTab('table')">
           ${UI.icon('trophy', 14)}
-          <span>Jadval</span>
+          <span>${this.escape(this.tr('ui.standings.tabTable', 'Jadval'))}</span>
         </button>
         <button type="button" class="standings-subtab-btn ${t === 'contacts' ? 'active' : ''}" id="subTabContacts" onclick="StandingsView.switchSubTab('contacts')">
           ${UI.icon('message-circle', 14)}
-          <span>Lichkalar</span>
+          <span>${this.escape(this.tr('ui.standings.tabContacts', 'Lichkalar'))}</span>
         </button>
         <button type="button" class="standings-subtab-btn ${t === 'scorers' ? 'active' : ''}" id="subTabScorers" onclick="StandingsView.switchSubTab('scorers')">
           ${UI.icon('flame', 14)}
-          <span>To'purarlar</span>
+          <span>${this.escape(this.tr('ui.standings.tabScorers', "To'purarlar"))}</span>
         </button>
       </div>
     `;
@@ -220,9 +249,9 @@ const StandingsView = {
         <div class="view-header" style="margin-top: 8px; margin-bottom: 10px;">
           <div class="view-title-row">
             ${UI.icon('trophy', 20)}
-            <h1>Turnir jadvali</h1>
+            <h1>${this.escape(this.tr('ui.standings.title', 'Turnir jadvali'))}</h1>
           </div>
-          <p class="view-subtitle" id="leagueSubtitle">Yuklanmoqda...</p>
+          <p class="view-subtitle" id="leagueSubtitle">${this.escape(this.tr('ui.common.loading', 'Yuklanmoqda...'))}</p>
         </div>
 
         <!-- 4. Sub-tablar: Jadval | Lichkalar | To'purarlar -->
@@ -265,11 +294,11 @@ const StandingsView = {
       <div class="center-btn-row" style="gap: 8px; flex-wrap: wrap;">
         <button class="pill" id="switchInfoBtn" onclick="StandingsView.toggleInfo()" type="button">
           ${UI.icon('bar-chart-2', 14)}
-          <span>${this.showSetB ? 'Asosiy jadval' : 'Gollar statistikasi'}</span>
+          <span>${this.escape(this.showSetB ? this.tr('ui.standings.switchToMain', 'Asosiy jadval') : this.tr('ui.standings.switchToGoals', 'Gollar statistikasi'))}</span>
         </button>
         <button class="pill" id="openRulesFromStandingsBtn" onclick="UI.openRulesModal()" type="button">
           ${UI.icon('file-text', 14)}
-          <span>Qoidalar bilan tanishish</span>
+          <span>${this.escape(this.tr('ui.standings.rulesBtnTitle', 'Qoidalar bilan tanishish'))}</span>
         </button>
       </div>
     `;
@@ -442,24 +471,24 @@ const StandingsView = {
   renderHeaderHtml() {
     if (this.showSetB) {
       return `
-        <span>#</span>
-        <span style="text-align:left;padding-left:4px;">Klub</span>
-        <span>O'</span>
-        <span>UG</span>
-        <span>O'G</span>
-        <span>+/-</span>
-        <span>O</span>
+        <span>${this.escape(this.tr('ui.standings.colRank', '#'))}</span>
+        <span style="text-align:left;padding-left:4px;">${this.escape(this.tr('ui.standings.colClub', 'Klub'))}</span>
+        <span>${this.escape(this.tr('ui.standings.colPlayed', "O'"))}</span>
+        <span>${this.escape(this.tr('ui.standings.colGf', 'UG'))}</span>
+        <span>${this.escape(this.tr('ui.standings.colGa', "O'G"))}</span>
+        <span>${this.escape(this.tr('ui.standings.colGd', '+/-'))}</span>
+        <span>${this.escape(this.tr('ui.standings.colPts', 'O'))}</span>
       `;
     }
     return `
-      <span>#</span>
-      <span style="text-align:left;padding-left:4px;">Klub</span>
-      <span>O'</span>
-      <span>G'</span>
-      <span>D</span>
-      <span>M</span>
-      <span>+/-</span>
-      <span>O</span>
+      <span>${this.escape(this.tr('ui.standings.colRank', '#'))}</span>
+      <span style="text-align:left;padding-left:4px;">${this.escape(this.tr('ui.standings.colClub', 'Klub'))}</span>
+      <span>${this.escape(this.tr('ui.standings.colPlayed', "O'"))}</span>
+      <span>${this.escape(this.tr('ui.standings.colWon', "G'"))}</span>
+      <span>${this.escape(this.tr('ui.standings.colDrawn', 'D'))}</span>
+      <span>${this.escape(this.tr('ui.standings.colLost', 'M'))}</span>
+      <span>${this.escape(this.tr('ui.standings.colGd', '+/-'))}</span>
+      <span>${this.escape(this.tr('ui.standings.colPts', 'O'))}</span>
     `;
   },
 
@@ -475,7 +504,7 @@ const StandingsView = {
 
     const switchBtn = document.getElementById('switchInfoBtn');
     if (switchBtn) {
-      switchBtn.innerHTML = `${UI.icon('bar-chart-2', 14)}<span>${this.showSetB ? 'Asosiy jadval' : 'Gollar statistikasi'}</span>`;
+      switchBtn.innerHTML = `${UI.icon('bar-chart-2', 14)}<span>${this.escape(this.showSetB ? this.tr('ui.standings.switchToMain', 'Asosiy jadval') : this.tr('ui.standings.switchToGoals', 'Gollar statistikasi'))}</span>`;
     }
 
     this.renderRows(this.currentStandings, false);
@@ -487,7 +516,13 @@ const StandingsView = {
     const code = this.getActiveCode();
 
     try {
-      const data = await API.getLeagueStandings(code);
+      const [data, wlRes] = await Promise.all([
+        API.getLeagueStandings(code),
+        !this.isRegisteredPlayer() ? API.getWaitlistStatus().catch(() => null) : Promise.resolve(null)
+      ]);
+      if (wlRes && wlRes.success) {
+        this.waitlistStatus = wlRes;
+      }
       const rawStandings = data.standings || [];
       const league = data.league || {};
       this.currentLeague = league;
@@ -496,7 +531,12 @@ const StandingsView = {
 
       const sub = document.getElementById('leagueSubtitle');
       if (sub && league.name) {
-        sub.textContent = `${league.code || code} Liga (${rawStandings.length}/${league.participant_limit || 14}) • ${league.current_round || 1}-tur`;
+        sub.textContent = this.tr('ui.standings.subtitle', `${league.code || code} Liga (${rawStandings.length}/${league.participant_limit || 14}) • ${league.current_round || 1}-tur`, {
+          league: `${league.code || code} Liga`,
+          count: rawStandings.length,
+          limit: league.participant_limit || 14,
+          round: league.current_round || 1
+        });
       }
 
       const topText = document.getElementById('headerLeagueText');

@@ -7744,6 +7744,358 @@ select.form-control option {
   gap: 8px;
 }
 
+.poster-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  font-family: var(--font-family);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Header & Profile Compact Language Switcher (UZ / PT) */
+.top-header-right-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.header-lang-switch,
+.lang-switch-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.lang-pill-btn {
+  border: none;
+  background: transparent;
+  color: #9aa0b4;
+  font-family: var(--font-family);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 7px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.lang-pill-btn.active {
+  background: linear-gradient(135deg, #1569ff, #19c9ff);
+  color: #ffffff;
+}
+
+.profile-lang-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Mandatory Subscription Gate (Channel + Group, Dark Mode, Zero Emojis) */
+.sub-gate-wrap {
+  min-height: 70vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px 4px;
+}
+
+.sub-gate-card {
+  width: 100%;
+  background: #10131e;
+  border: 1px solid rgba(25, 201, 255, 0.24);
+  border-radius: 18px;
+  padding: 24px 18px;
+  text-align: center;
+}
+
+.sub-gate-icon {
+  width: 54px;
+  height: 54px;
+  margin: 0 auto 12px;
+  border-radius: 15px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, rgba(21, 105, 255, 0.22), rgba(25, 201, 255, 0.18));
+  border: 1px solid rgba(25, 201, 255, 0.35);
+  color: var(--cyan);
+}
+
+.sub-gate-card h2 {
+  margin: 4px 0 8px;
+  font-size: 19px;
+  color: #ffffff;
+}
+
+.sub-gate-card p {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin: 0 0 16px;
+}
+
+.sub-gate-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 16px;
+}
+
+.sub-gate-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px;
+  border-radius: 13px;
+  background: #080b14;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-family: var(--font-family);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sub-gate-item.is-ok {
+  border-color: rgba(45, 224, 138, 0.38);
+  background: rgba(45, 224, 138, 0.08);
+}
+
+.sub-gate-item-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(25, 201, 255, 0.12);
+  color: var(--cyan);
+  flex-shrink: 0;
+}
+
+.sub-gate-item.is-ok .sub-gate-item-icon {
+  background: rgba(45, 224, 138, 0.16);
+  color: var(--win);
+}
+
+.sub-gate-item-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sub-gate-item-meta strong {
+  font-size: 13.5px;
+  color: #ffffff;
+}
+
+.sub-gate-item-meta small {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sub-gate-status-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: rgba(255, 77, 109, 0.14);
+  color: #ff7a92;
+  border: 1px solid rgba(255, 77, 109, 0.3);
+  flex-shrink: 0;
+}
+
+.sub-gate-status-pill.is-ok {
+  background: rgba(45, 224, 138, 0.14);
+  color: var(--win);
+  border-color: rgba(45, 224, 138, 0.35);
+}
+
+.sub-gate-check-btn {
+  width: 100%;
+  min-height: 46px;
+  font-size: 14px;
+}
+
+/* 50-Seat Waiting Room ("Kutuv zali") */
+.waitlist-counter-box {
+  background: #080b14;
+  border: 1px solid rgba(25, 201, 255, 0.22);
+  border-radius: 12px;
+  padding: 11px 12px;
+}
+
+.waitlist-counter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  margin-bottom: 8px;
+}
+
+.waitlist-counter-row strong {
+  color: #ffffff;
+}
+
+.waitlist-counter-row span {
+  color: var(--cyan);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.waitlist-progress-track {
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.waitlist-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #1569ff, #19c9ff);
+  transition: width 260ms ease;
+}
+
+.waitlist-enrolled-box {
+  margin-top: 12px;
+  padding: 13px;
+  border-radius: 13px;
+  background: rgba(45, 224, 138, 0.08);
+  border: 1px solid rgba(45, 224, 138, 0.32);
+  text-align: left;
+}
+
+.waitlist-pos-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--win);
+  font-size: 15px;
+  margin-bottom: 6px;
+}
+
+.waitlist-fav-note {
+  font-size: 12px;
+  color: #e2e8f0;
+  margin-bottom: 6px;
+}
+
+.waitlist-enrolled-box p {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.waitlist-reg-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 12px;
+  margin-bottom: 12px;
+  border-radius: 13px;
+  background: linear-gradient(135deg, rgba(21, 105, 255, 0.16), rgba(25, 201, 255, 0.1));
+  border: 1px solid rgba(25, 201, 255, 0.34);
+}
+
+.waitlist-reg-banner strong {
+  display: block;
+  font-size: 13px;
+  color: #ffffff;
+}
+
+.waitlist-reg-banner small {
+  display: block;
+  font-size: 11.5px;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+
+/* Match Confirmation -3 Penalty Warning Banner (SVG icon, zero emojis) */
+.match-penalty-warn-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 11px;
+  margin: 10px 0;
+  border-radius: 11px;
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  text-align: left;
+}
+
+.match-penalty-warn-icon {
+  color: #fbbf24;
+  flex-shrink: 0;
+  margin-top: 1px;
+  display: inline-flex;
+}
+
+.match-penalty-warn-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #fde68a;
+}
+
+.match-penalty-warn-text strong {
+  color: #fef3c7;
+  font-size: 12px;
+}
+
+/* Free VIP Cup Champion Rewards Box */
+.vip-rewards-box {
+  background: linear-gradient(135deg, rgba(21, 105, 255, 0.12), rgba(25, 201, 255, 0.08));
+  border: 1px solid rgba(25, 201, 255, 0.3);
+  border-radius: 11px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vip-rewards-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--cyan);
+  font-size: 12px;
+}
+
+.vip-reward-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #e2e8f0;
+  line-height: 1.35;
+}
+
 /* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */

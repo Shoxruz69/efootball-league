@@ -68,7 +68,7 @@ router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), 
     }
 
     const match = db.prepare(`
-      SELECT m.id, m.league_id, m.round,
+      SELECT m.id, m.league_id, m.round, m.status,
              h.telegram_id as home_tg, h.status as home_status,
              a.telegram_id as away_tg, a.status as away_status,
              l.status as league_status, l.current_round as league_current_round, l.round_locks_json
@@ -97,17 +97,26 @@ router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), 
       });
     }
 
-    // Strict active-round check (non-admin can ONLY upload for the currently active, unlocked round)
+    // Round open check (or postponed match allowed) + not already finalized
+    if ((match.status === 'finished' || match.status === 'confirmed' || match.status === 'cancelled') && !req.isAdmin) {
+      if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+      return res.status(403).json({
+        success: false,
+        code: 'MATCH_CLOSED',
+        message: 'Ushbu uchrashuv natijasi allaqachon yakunlangan yoki bekor qilingan.'
+      });
+    }
+
     const leagueMeta = {
       status: match.league_status,
       current_round: match.league_current_round,
       round_locks_json: match.round_locks_json
     };
-    const roundIsActive = match.league_status === 'active'
-      && match.round === match.league_current_round
-      && !isRoundLockedForLeague(leagueMeta, match.round);
+    const isPostponedAllowed = match.league_status === 'active' && match.status === 'postponed';
+    const roundIsOpen = match.league_status === 'active'
+      && (isPostponedAllowed || (match.round === match.league_current_round && !isRoundLockedForLeague(leagueMeta, match.round)));
 
-    if (!roundIsActive && !req.isAdmin) {
+    if (!roundIsOpen && !req.isAdmin) {
       if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
       const lockCheck = checkRoundLocked(match.league_id, match.round);
       const pendingText = (lockCheck.pendingMatches || []).map(p => p.title).join(', ');
@@ -182,17 +191,17 @@ async function handleSubmitMatchResult(req, res) {
       });
     }
 
-    // 2. Strict Active Round Lock Check (is_active = true) -> 403 Forbidden
+    // 2. Round Open Check (round is open OR match is postponed and allowed) -> 403 Forbidden
     const leagueMeta = {
       status: match.league_status,
       current_round: match.league_current_round,
       round_locks_json: match.round_locks_json
     };
-    const isRoundActive = match.league_status === 'active'
-      && match.round === match.league_current_round
-      && !isRoundLockedForLeague(leagueMeta, match.round);
+    const isPostponedAllowed = match.league_status === 'active' && match.status === 'postponed';
+    const isRoundOpen = match.league_status === 'active'
+      && (isPostponedAllowed || (match.round === match.league_current_round && !isRoundLockedForLeague(leagueMeta, match.round)));
 
-    if (!isRoundActive && !req.isAdmin) {
+    if (!isRoundOpen && !req.isAdmin) {
       const lockCheck = checkRoundLocked(match.league_id, match.round);
       const pendingText = (lockCheck.pendingMatches || []).map(p => p.title).join(', ');
       const msg = `${match.round}-tur faol emas yoki yopilgan (Joriy faol tur: ${match.league_current_round}-tur).`;
@@ -210,36 +219,17 @@ async function handleSubmitMatchResult(req, res) {
       });
     }
 
-    // Cancelled / Finished match cannot be edited by non-admin
-    if ((match.status === 'finished' || match.status === 'cancelled') && !req.isAdmin) {
+    // 3. Confirmed / Finished / Cancelled match cannot be edited by non-admin
+    if ((match.status === 'finished' || match.status === 'confirmed' || match.status === 'cancelled') && !req.isAdmin) {
       return res.status(403).json({
         success: false,
         code: 'MATCH_CLOSED',
-        message: 'Ushbu uchrashuv natijasi allaqachon yakunlangan yoki bekor qilingan.'
+        message: 'Ushbu uchrashuv natijasi allaqachon tasdiqlangan yoki bekor qilingan.'
       });
     }
 
-    // Strict daily limit for non-admin players: max 1 match result submission per day
+    // Daily 1-match / 24h limit has been intentionally removed so players can enter postponed & night matches freely.
     const uploaderParticipantId = isHome ? match.home_participant_id : match.away_participant_id;
-    if (!req.isAdmin && uploaderParticipantId) {
-      const todaySubmitted = db.prepare(`
-        SELECT id FROM matches
-        WHERE league_id = ?
-          AND id != ?
-          AND uploader_participant_id = ?
-          AND status IN ('submitted', 'finished')
-          AND DATE(updated_at) = DATE('now')
-        LIMIT 1
-      `).get(match.league_id, matchId, uploaderParticipantId);
-
-      if (todaySubmitted) {
-        return res.status(429).json({
-          success: false,
-          code: 'DAILY_LIMIT_REACHED',
-          message: 'Siz bugun allaqachon 1 ta uchrashuv natijasini kiritgansiz. Bir kunda 1 tadan ortiq o‘yin kiritish mumkin emas.'
-        });
-      }
-    }
 
     // If opponent already submitted, show exact message to non-admin
     if (match.status === 'submitted' && !req.isAdmin) {

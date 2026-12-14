@@ -449,6 +449,57 @@ const API = {
       method: 'DELETE'
     });
   },
+  getSubscriptionStatus(refresh = false) {
+    return this.request(`/api/subscription/status${refresh ? '?refresh=1' : ''}`);
+  },
+  getWaitlistStatus() {
+    return this.request('/api/waitlist/status');
+  },
+  joinWaitlist(favoriteClub = '') {
+    return this.request('/api/waitlist/join', {
+      method: 'POST',
+      body: JSON.stringify({ favorite_club: favoriteClub })
+    });
+  },
+  leaveWaitlist() {
+    return this.request('/api/waitlist/leave', { method: 'DELETE' });
+  },
+  setUserLanguage(language) {
+    return this.request('/api/user/language', {
+      method: 'PUT',
+      body: JSON.stringify({ language })
+    });
+  },
+  adminUpdateSubscriptionSettings(data = {}) {
+    return this.request('/api/admin/subscription/settings', {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  },
+  adminGetWaitingRoom() {
+    return this.request('/api/admin/waiting-room');
+  },
+  adminUpdateWaitingRoomLimit(limit) {
+    return this.request('/api/admin/waiting-room/limit', {
+      method: 'PUT',
+      body: JSON.stringify({ limit })
+    });
+  },
+  adminAssignWaitingRoom(id, data = {}) {
+    return this.request(`/api/admin/waiting-room/${id}/assign`, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+  adminDeleteWaitingRoom(id) {
+    return this.request(`/api/admin/waiting-room/${id}`, { method: 'DELETE' });
+  },
+  adminApplyPenalty(participantId, points = 3, reason = '') {
+    return this.request(`/api/admin/participants/${participantId}/penalty`, {
+      method: 'POST',
+      body: JSON.stringify({ points, reason })
+    });
+  },
   adminOpenNextRound(leagueIdOrCode, data = {}) {
     return this.request(`/api/admin/leagues/${encodeURIComponent(leagueIdOrCode || 'A')}/next-round`, {
       method: 'POST',
@@ -461,10 +512,10 @@ const API = {
       body: JSON.stringify(data)
     });
   },
-  adminSendPoster({ imageBase64, caption = '', filename = 'efootball_poster.png' }) {
+  adminSendPoster({ imageBase64, caption = '', filename = 'efootball_poster.png', asDocument = false }) {
     return this.request('/api/admin/poster/send-to-me', {
       method: 'POST',
-      body: JSON.stringify({ imageBase64, caption, filename })
+      body: JSON.stringify({ imageBase64, caption, filename, asDocument: Boolean(asDocument) })
     }, 0);
   },
   adminKickParticipant(participantId, mode = 'normal') {

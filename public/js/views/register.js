@@ -49,12 +49,16 @@ const RegisterModal = {
 
   async loadDivisions() {
     try {
-      const res = await API.getLeagues();
+      const [res, wl] = await Promise.all([
+        API.getLeagues().catch(() => null),
+        API.getWaitlistStatus().catch(() => null)
+      ]);
       if (res && Array.isArray(res.leagues) && res.leagues.length > 0) {
         this.state.divisions = res.leagues;
-        if (this.state.step === 1) {
-          this.renderCurrentStep();
-        }
+      }
+      this.state.waitlistState = wl || null;
+      if (this.state.step === 1) {
+        this.renderCurrentStep();
       }
     } catch (err) {
       // Keep default division counts if offline
@@ -145,11 +149,22 @@ const RegisterModal = {
           </div>
           <strong class="reg-div-title">${code} Liga</strong>
           <span class="reg-div-slots ${isFull ? 'is-full' : ''}">
-            ${isFull ? 'Joy to‘lgan (Zaxira)' : `${freeSlots} ta bo‘sh o‘rin`}
+            ${isFull ? (window.I18n ? I18n.t('ui.register.leagueFull', {}, "Joy to'lgan") : "Joy to'lgan") : (window.I18n ? I18n.t('ui.register.freeSlots', { count: freeSlots }, `${freeSlots} ta bo‘sh o‘rin`) : `${freeSlots} ta bo‘sh o‘rin`)}
           </span>
         </button>
       `;
     }).join('');
+
+    const allDivsFull = (this.state.divisions || []).length > 0 && (this.state.divisions || []).every(d => {
+      const lim = Number(d.participant_limit) || (d.code === 'A' ? 14 : 10);
+      const act = Number(d.active_count) || 0;
+      return act >= lim || d.registration_open === false;
+    });
+    const wl = this.state.waitlistState;
+    const wlCount = Number(wl?.count) || 0;
+    const wlLimit = Number(wl?.limit) || 50;
+    const wlPos = wl?.myEntry?.position || null;
+    const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
 
     return `
       <div class="reg-wiz-header">
@@ -195,9 +210,21 @@ const RegisterModal = {
         </div>
 
         <div class="reg-wiz-section-head">
-          <h2>Ligani tanlang</h2>
-          <p>O'zingiz ishtirok etmoqchi bo'lgan divizionni tanlang</p>
+          <h2>${this.escape(tr('ui.register.chooseLeague', 'Ligani tanlang'))}</h2>
+          <p>${this.escape(tr('ui.register.chooseLeagueSub', "O'zingiz ishtirok etmoqchi bo'lgan divizionni tanlang"))}</p>
         </div>
+
+        ${allDivsFull ? `
+          <div class="waitlist-reg-banner" id="regWaitlistBanner">
+            <div style="flex:1;min-width:0;">
+              <strong>${this.escape(tr('ui.waitlist.title', 'Kutuv zali'))} • ${wlCount} / ${wlLimit}</strong>
+              <small>${this.escape(wlPos ? tr('ui.waitlist.yourPosition', `Sizning navbatingiz: #${wlPos}`, { pos: wlPos }) : tr('ui.waitlist.desc', "Barcha ligalar to'lgan. Navbatga yoziling!"))}</small>
+            </div>
+            <button type="button" class="pill on" style="padding:8px 13px;font-size:12px;min-height:36px;" onclick="RegisterModal.close(); if(window.WaitingRoomView) WaitingRoomView.openModal();">
+              ${this.escape(wlPos ? `#${wlPos}` : tr('ui.waitlist.joinBtn', 'Navbatga yozilish'))}
+            </button>
+          </div>
+        ` : ''}
 
         <!-- 2x2 Division Grid -->
         <div class="reg-div-grid-2x2" id="regDivGrid">
@@ -206,15 +233,27 @@ const RegisterModal = {
       </div>
 
       <div class="reg-wiz-footer">
-        <button
-          type="button"
-          class="pill on reg-wiz-cta"
-          id="regStep1NextBtn"
-          onclick="RegisterModal.goToStep2()"
-        >
-          <span>${this.escape(selectedCode)} Ligada klub tanlash</span>
-          ${UI.icon('arrow-right', 15)}
-        </button>
+        ${allDivsFull ? `
+          <button
+            type="button"
+            class="pill on reg-wiz-cta"
+            id="regOpenWaitlistCta"
+            onclick="RegisterModal.close(); if(window.WaitingRoomView) WaitingRoomView.openModal();"
+          >
+            ${UI.icon('users', 16)}
+            <span>${this.escape(wlPos ? tr('ui.waitlist.yourPosition', `Sizning navbatingiz: #${wlPos}`, { pos: wlPos }) : tr('ui.register.allFullOpenWaitlist', "Barcha ligalar to'lgan — Kutuv zaliga yozilish"))}</span>
+          </button>
+        ` : `
+          <button
+            type="button"
+            class="pill on reg-wiz-cta"
+            id="regStep1NextBtn"
+            onclick="RegisterModal.goToStep2()"
+          >
+            <span>${this.escape(tr('ui.register.chooseClubBtn', `${selectedCode} Ligada klub tanlash`, { code: selectedCode }))}</span>
+            ${UI.icon('arrow-right', 15)}
+          </button>
+        `}
       </div>
     `;
   },

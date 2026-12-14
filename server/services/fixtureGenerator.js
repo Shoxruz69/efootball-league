@@ -208,6 +208,7 @@ function calculateStandings(participants, matches) {
     const basePoints = (p.base_points !== undefined && p.base_points !== null && Number(p.base_points) > 0)
       ? Number(p.base_points)
       : (baseWon * 3 + baseDrawn);
+    const penaltyPoints = Math.max(0, Number(p.penalty_points) || 0);
 
     stats[p.id] = {
       id: p.id,
@@ -226,6 +227,7 @@ function calculateStandings(participants, matches) {
       is_vip: isVip,
       vip_type: isVip ? p.vip_type : 'none',
       tech_losses: Number(p.tech_losses) || 0,
+      penalty_points: penaltyPoints,
       played: basePlayed,
       won: baseWon,
       drawn: baseDrawn,
@@ -233,7 +235,7 @@ function calculateStandings(participants, matches) {
       goals_for: baseGf,
       goals_against: baseGa,
       goal_diff: baseGf - baseGa,
-      points: basePoints,
+      points: basePoints - penaltyPoints,
       form: [] // last 5 results: ['W', 'D', 'L']
     };
   });

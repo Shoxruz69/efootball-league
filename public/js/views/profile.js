@@ -17,6 +17,7 @@ const ProfileView = {
   allRounds: [],
 
   async render(container) {
+    const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
     container.innerHTML = `
       <section class="view-section">
         <div class="view-header">
@@ -25,9 +26,9 @@ const ProfileView = {
               <circle cx="12" cy="8" r="4"/>
               <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
             </svg>
-            <h1>Profil</h1>
+            <h1>${this.escape(tr('ui.profile.title', 'Profil'))}</h1>
           </div>
-          <p class="view-subtitle">Turnirdagi ishtirokingiz va natijalar tarixi</p>
+          <p class="view-subtitle">${this.escape(tr('ui.profile.subtitle', 'Turnirdagi ishtirokingiz va natijalar tarixi'))}</p>
         </div>
 
         <div id="profileCardsArea">
@@ -103,6 +104,26 @@ const ProfileView = {
         current_rank: '—'
       };
 
+      const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
+      const curLang = window.I18n ? I18n.lang : 'uz';
+      const langCardHtml = `
+        <div class="white-card profile-lang-card" id="profileLangCard">
+          <div style="flex:1;min-width:0;">
+            <small style="color:var(--cyan);font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
+              ${UI.icon('settings', 13)}
+              <span>${this.escape(tr('ui.profile.languageTitle', 'ILOVA TILI'))}</span>
+            </small>
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
+              ${this.escape(tr('ui.profile.languageSub', 'Interfeys va Telegram bot xabarlari tili'))}
+            </div>
+          </div>
+          <div class="lang-switch-group">
+            <button type="button" class="lang-pill-btn ${curLang === 'uz' ? 'active' : ''}" data-lang-btn="uz" onclick="I18n.setLanguage('uz')">UZ</button>
+            <button type="button" class="lang-pill-btn ${curLang === 'pt' ? 'active' : ''}" data-lang-btn="pt" onclick="I18n.setLanguage('pt')">PT</button>
+          </div>
+        </div>
+      `;
+
       const adminEntryCardHtml = data.isAdmin ? `
         <!-- Admin Panel Navigation Card (Visible ONLY to verified admins) -->
         <div class="white-card admin-entry-card" id="profileAdminCard">
@@ -171,12 +192,13 @@ const ProfileView = {
               <circle cx="12" cy="8" r="4"/>
               <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
             </svg>
-            <h3>Siz hali ro'yxatdan o'tmadingiz</h3>
-            <p>Turnirda qatnashish uchun liga va 32 ta Top-5 klubdan birini tanlang.</p>
+            <h3>${this.escape(tr('ui.profile.notRegistered', "Siz hali ro'yxatdan o'tmadingiz"))}</h3>
+            <p>${this.escape(tr('ui.profile.notRegisteredSub', 'Turnirda qatnashish uchun liga va klub tanlang.'))}</p>
             <button class="pill on" onclick="App.showRegisterModal()" type="button">
-              Ro'yxatdan o'tish
+              ${this.escape(tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}
             </button>
           </div>
+          ${langCardHtml}
           ${puskasCardHtml}
           ${quickShortcutsHtml}
           ${adminEntryCardHtml}
@@ -215,36 +237,42 @@ const ProfileView = {
           <div style="flex:1;min-width:0;">
             <small style="color:#ffd166;font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
               ${UI.icon('crown', 13)}
-              <span>VIP STATUS</span>
+              <span>${this.escape(tr('ui.profile.vipCardTitle', 'VIP STATUS'))}</span>
             </small>
             <b style="font-size:14px;color:#fff;margin-top:2px;">
-              ${isVip ? (vip.vipType === 'permanent' ? 'Butunlay VIP faol' : '1 turnir VIP faol') : "Kelajak turlar + O'yin ko'chirish"}
+              ${this.escape(isVip ? (vip.vipType === 'permanent' ? tr('ui.profile.vipActiveSeason', '1 mavsum VIP faol') : tr('ui.profile.vipActiveHalf', 'Yarim mavsum VIP faol')) : tr('ui.profile.vipInactiveTitle', "Kelajak turlar + O'yin ko'chirish"))}
             </b>
             <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
-              ${isVip ? "Skrinshot himoyali jadval va ko'chirish ochiq" : "29 000 so'm / 1 turnir • 49 000 so'm / Butunlay"}
+              ${this.escape(isVip ? "Skrinshot himoyali jadval va ko'chirish ochiq" : tr('ui.profile.vipInactiveSub', "10 000 so'm / Yarim mavsum • 20 000 so'm / 1 mavsum"))}
             </div>
           </div>
           ${isVip ? `
             <button type="button" class="pill on" style="padding:7px 12px;font-size:12px;min-height:36px;" onclick="if(window.ExtrasView) ExtrasView.openVipFutureRoundsModal('${this.escape(divCode)}')">
-              Kelajak turlar
+              ${this.escape(tr('ui.profile.vipFutureBtn', 'Kelajak turlar'))}
             </button>
           ` : `
             <button type="button" class="pill vip-chip-btn" style="padding:7px 12px;font-size:12px;min-height:36px;" onclick="if(window.ExtrasView) ExtrasView.openVipModal()">
-              VIP olish
+              ${this.escape(tr('ui.profile.vipGetBtn', 'VIP olish'))}
             </button>
           `}
         </div>
 
+        ${langCardHtml}
         ${puskasCardHtml}
         ${quickShortcutsHtml}
 
         <!-- Card 2: HOZIRGI HOLAT -->
         <div class="white-card">
           <div>
-            <small>HOZIRGI HOLAT</small>
+            <small>${this.escape(tr('ui.profile.currentStatus', 'HOZIRGI HOLAT'))}</small>
             <b class="sub-big">
-              #<span id="cntRank">${stats.current_rank}</span> o'rin • <span id="cntPts">${stats.current_points}</span> ochko
+              #<span id="cntRank">${stats.current_rank}</span> ${this.escape(tr('ui.profile.rankWord', "o'rin"))} • <span id="cntPts">${stats.current_points}</span> ${this.escape(tr('ui.common.points', 'ochko'))}
             </b>
+            ${Number(stats.penalty_points) > 0 ? `
+              <div style="margin-top:4px;font-size:11.5px;font-weight:700;color:var(--loss);">
+                ${this.escape(tr('ui.profile.penaltyTag', `Jarima: -${stats.penalty_points} ochko`, { pts: stats.penalty_points }))}
+              </div>
+            ` : ''}
           </div>
         </div>
 

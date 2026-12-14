@@ -1,4 +1,6 @@
 const config = require('../config');
+const db = require('../db');
+const { t, getUserLang } = require('./i18n');
 const fs = require('fs');
 const path = require('path');
 
@@ -144,21 +146,24 @@ async function notifyBothPlayersOfResult(match, uploaderTg, scoreText, screensho
   const uploaderTag = isUploaderHome ? homeTag : awayTag;
   const cleanScore = String(scoreText || '').replace('-', ':');
 
-  const oppCaption =
-    `📩 Raqibingiz ${uploaderTag} <b>${match.round || 1}-tur</b> hisobini kiritdi: <b>${escapeHtml(cleanScore)}</b>.\n\n` +
-    `Liga: <b>${escapeHtml(leagueName)}</b> | <b>${match.round || 1}-tur</b>\n` +
-    `Juftlik: ${homeTag} vs ${awayTag}\n` +
-    `Kiritilgan hisob: <b>${escapeHtml(cleanScore)}</b>\n\n` +
-    `Iltimos, Mini App'ga kirib tasdiqlang yoki rad eting.`;
+  const oppLang = getUserLang(db, opponentTg);
+  const oppCaption = t(oppLang, 'bot.scoreSubmitted', {
+    uploader: uploaderTag,
+    round: match.round || 1,
+    score: escapeHtml(cleanScore),
+    league: escapeHtml(leagueName),
+    home: homeTag,
+    away: awayTag
+  });
 
   const oppMarkup = {
     inline_keyboard: [
       [
-        { text: '✅ Hisobni tasdiqlash', callback_data: `confirm_match_${match.id}` },
-        { text: '❌ Rad etish', callback_data: `dispute_match_${match.id}` }
+        { text: t(oppLang, 'bot.confirmMatchBtn'), callback_data: `confirm_match_${match.id}` },
+        { text: t(oppLang, 'bot.disputeMatchBtn'), callback_data: `dispute_match_${match.id}` }
       ],
       [
-        createAppButton('🏆 Turnirni ochish', `${miniAppUrl}?match_id=${match.id}&view=matches`)
+        createAppButton(t(oppLang, 'bot.openAppBtn'), `${miniAppUrl}?match_id=${match.id}&view=matches`)
       ]
     ]
   };
@@ -193,19 +198,22 @@ async function notifyMatchReminder(homeTelegramId, awayTelegramId, homeName, awa
 async function notifyResultConfirmed(homeTg, awayTg, homeClubOrName, awayClubOrName, scoreText) {
   const miniAppUrl = config.miniAppUrl;
   const cleanScore = String(scoreText || '').replace('-', ':');
-  const message =
-    `✅ <b>O'yin tasdiqlandi!</b> ` +
-    `<b>${escapeHtml(homeClubOrName)}</b> <b>${escapeHtml(cleanScore)}</b> <b>${escapeHtml(awayClubOrName)}</b>. ` +
-    `Jadval yangilandi.`;
 
-  const markup = {
-    inline_keyboard: [
-      [createAppButton('🏆 Turnirni ochish', `${miniAppUrl}?view=standings`)]
-    ]
-  };
-
-  if (homeTg && /^\d+$/.test(String(homeTg))) await sendTelegramNotification(homeTg, message, markup);
-  if (awayTg && /^\d+$/.test(String(awayTg))) await sendTelegramNotification(awayTg, message, markup);
+  for (const tgId of [homeTg, awayTg]) {
+    if (!tgId || !/^\d+$/.test(String(tgId))) continue;
+    const lang = getUserLang(db, tgId);
+    const message = t(lang, 'bot.scoreConfirmed', {
+      home: escapeHtml(homeClubOrName),
+      score: escapeHtml(cleanScore),
+      away: escapeHtml(awayClubOrName)
+    });
+    const markup = {
+      inline_keyboard: [
+        [createAppButton(t(lang, 'bot.openAppBtn'), `${miniAppUrl}?view=standings`)]
+      ]
+    };
+    await sendTelegramNotification(tgId, message, markup);
+  }
 }
 
 /**
@@ -250,7 +258,27 @@ async function notifyAdminSubmissionForConfirmation(match, scoreText, screenshot
   }
 
   for (const tgId of recipients) {
-    await sendTelegramPhoto(tgId, screenshotUrl, caption, markup);
+    const lang = getUserLang(db, tgId);
+    const locCaption = t(lang, 'bot.scoreSubmitted', {
+      uploader: 'Admin',
+      round: match.round || 1,
+      score: escapeHtml(cleanScore),
+      league: escapeHtml(leagueName),
+      home: homeTag,
+      away: awayTag
+    });
+    const locMarkup = {
+      inline_keyboard: [
+        [
+          { text: t(lang, 'bot.confirmMatchBtn'), callback_data: `confirm_match_${match.id}` },
+          { text: t(lang, 'bot.disputeMatchBtn'), callback_data: `dispute_match_${match.id}` }
+        ],
+        [
+          createAppButton(t(lang, 'bot.openAppBtn'), `${miniAppUrl}?match_id=${match.id}&view=matches`)
+        ]
+      ]
+    };
+    await sendTelegramPhoto(tgId, screenshotUrl, locCaption, locMarkup);
   }
 }
 
@@ -270,10 +298,10 @@ async function notifyAdminsOfPaymentRequest(payment, league) {
   const safeLeague = escapeHtml(league?.name || 'eFootball Liga');
 
   const typeLabel = payment.request_type === 'vip_permanent'
-    ? '👑 VIP (Doimiy — 49 000 so‘m)'
+    ? "👑 1 mavsum VIP (20 000 so'm)"
     : payment.request_type === 'vip_tournament'
-      ? '⭐ VIP (1 turnir — 29 000 so‘m)'
-      : '⚽ Turnirga kirish to‘lovi';
+      ? "⭐ Yarim mavsum VIP (10 000 so'm)"
+      : "⚽ Turnirga kirish to'lovi";
 
   const caption = `💳 <b>Yangi to‘lov cheki yuborildi! (#${payment.id})</b>\n\n` +
     `📌 Turi: <b>${typeLabel}</b>\n` +

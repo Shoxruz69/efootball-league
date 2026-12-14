@@ -31,5 +31,17 @@ module.exports = {
   uzsCardNumber: (process.env.UZS_CARD_NUMBER || '').trim(),
   uzsCardOwner: (process.env.UZS_CARD_OWNER || '').trim(),
   kgsCardNumber: (process.env.KGS_CARD_NUMBER || '').trim(),
-  kgsCardOwner: (process.env.KGS_CARD_OWNER || '').trim()
+  kgsCardOwner: (process.env.KGS_CARD_OWNER || '').trim(),
+  // Mandatory Subscription (Channel + Group)
+  forceSubscriptionEnabled: process.env.FORCE_SUBSCRIPTION_ENABLED !== undefined
+    ? (String(process.env.FORCE_SUBSCRIPTION_ENABLED).toLowerCase() !== 'false' && String(process.env.FORCE_SUBSCRIPTION_ENABLED) !== '0')
+    : true,
+  requiredChannel: (process.env.REQUIRED_CHANNEL || '@efootballleagueuz').trim(),
+  requiredChannelUrl: (process.env.REQUIRED_CHANNEL_URL || 'https://t.me/efootballleagueuz').trim(),
+  requiredGroupId: (process.env.REQUIRED_GROUP_ID || '').trim(),
+  requiredGroupUrl: (process.env.REQUIRED_GROUP_URL || '').trim(),
+  // Waiting Room (Kutuv zali) & Updated VIP Prices
+  waitingRoomLimit: parseInt(process.env.WAITING_ROOM_LIMIT, 10) || 50,
+  vipHalfPriceUzs: parseInt(process.env.VIP_HALF_PRICE_UZS, 10) || 10000,
+  vipSeasonPriceUzs: parseInt(process.env.VIP_SEASON_PRICE_UZS, 10) || 20000
 };

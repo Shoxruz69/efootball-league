@@ -14,8 +14,8 @@ const { resolveLeague, findUserParticipant, getUserVipStatus } = require('../ser
 const { resolveClub } = require('../../data/clubs');
 
 const VIP_PRICES = {
-  tournament: 29000,
-  permanent: 49000
+  tournament: config.vipHalfPriceUzs || 10000,   // Yarim mavsum VIP (1 davra / 13 tur)
+  permanent: config.vipSeasonPriceUzs || 20000   // 1 mavsum VIP
 };
 
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024;
@@ -80,7 +80,7 @@ function handleVipUpload(req, res, next) {
 
 /**
  * GET /api/vip/info
- * Returns VIP plans (29 000 so'm / 49 000 so'm), card info, user's VIP status, and postpone requests.
+ * Returns updated VIP plans (10 000 so'm Yarim mavsum / 20 000 so'm 1 mavsum), cup rewards, card info, VIP status, and postpone requests.
  */
 router.get('/info', requireAuth, (req, res) => {
   try {
@@ -117,8 +117,24 @@ router.get('/info', requireAuth, (req, res) => {
       vipType: req.isAdmin ? 'permanent' : vipInfo.vipType,
       vipExpiresAt: vipInfo.vipExpiresAt,
       plans: {
-        tournament: { id: 'vip_tournament', name: '1 turnir uchun VIP', price_uzs: VIP_PRICES.tournament, formatted: "29 000 so'm" },
-        permanent: { id: 'vip_permanent', name: 'Doimiy VIP', price_uzs: VIP_PRICES.permanent, formatted: "49 000 so'm" }
+        tournament: {
+          id: 'vip_tournament',
+          key: 'half',
+          name: 'Yarim mavsum VIP (1 davra / 13 tur)',
+          price_uzs: VIP_PRICES.tournament,
+          formatted: "10 000 so'm"
+        },
+        permanent: {
+          id: 'vip_permanent',
+          key: 'season',
+          name: '1 mavsum VIP',
+          price_uzs: VIP_PRICES.permanent,
+          formatted: "20 000 so'm"
+        }
+      },
+      rewards: {
+        ucl: '1 mavsum bepul VIP',
+        challenge: 'Yarim mavsum bepul VIP'
       },
       card: {
         uzs_card_number: payCfg.uzs_card_number,
@@ -138,7 +154,7 @@ router.get('/info', requireAuth, (req, res) => {
 
 /**
  * POST /api/vip/request
- * Submit VIP upgrade payment receipt (plan: 'tournament' 29000 | 'permanent' 49000)
+ * Submit VIP upgrade payment receipt (plan: 'half'|'tournament' 10000 | 'season'|'permanent' 20000)
  */
 router.post('/request', requireAuth, handleVipUpload, async (req, res) => {
   const uploadedPath = req.file?.path || null;
@@ -157,8 +173,9 @@ router.post('/request', requireAuth, handleVipUpload, async (req, res) => {
     }
 
     const plan = String(req.body?.plan || 'tournament').trim().toLowerCase();
-    const requestType = plan === 'permanent' ? 'vip_permanent' : 'vip_tournament';
-    const amount = plan === 'permanent' ? VIP_PRICES.permanent : VIP_PRICES.tournament;
+    const isFullSeason = plan === 'permanent' || plan === 'season' || plan === 'vip_permanent';
+    const requestType = isFullSeason ? 'vip_permanent' : 'vip_tournament';
+    const amount = isFullSeason ? VIP_PRICES.permanent : VIP_PRICES.tournament;
 
     const participant = findUserParticipant(telegramId);
     const league = participant

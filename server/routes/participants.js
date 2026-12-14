@@ -104,6 +104,7 @@ router.get('/me', requireAuth, (req, res) => {
         success: true,
         participant: null,
         stats: null,
+        language: db.getUserLanguage(telegramId),
         isAdmin: req.isAdmin,
         isVip: vipInfo.isVip,
         vipType: vipInfo.vipType,
@@ -160,8 +161,10 @@ router.get('/me', requireAuth, (req, res) => {
 
     res.json({
       success: true,
+      language: db.getUserLanguage(telegramId),
       participant: {
         ...participant,
+        penalty_points: Number(participant.penalty_points) || 0,
         league_code: (league.code || 'A').toUpperCase(),
         league_name: league.name
       },
@@ -185,7 +188,8 @@ router.get('/me', requireAuth, (req, res) => {
         goal_diff: goalsFor - goalsAgainst,
         current_points: currentPoints,
         current_rank: currentRank,
-        tech_losses: participant.tech_losses || 0
+        tech_losses: participant.tech_losses || 0,
+        penalty_points: Number(participant.penalty_points) || 0
       }
     });
   } catch (err) {

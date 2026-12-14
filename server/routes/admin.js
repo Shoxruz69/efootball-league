@@ -9,7 +9,9 @@ const { broadcast, broadcastMatchEvent } = require('../services/websocket');
 const { createAdminSession, destroyAdminSession } = require('../middleware/auth');
 const { generateRoundRobinFixtures, generateSingleRoundFixtures, calculateStandings } = require('../services/fixtureGenerator');
 const { parseRoundLocks, isRoundLockedForLeague, settleWithdrawnMatchesInRound, checkAndAdvanceRound } = require('../services/roundManager');
-const { sendTelegramNotification, getBotInstance, escapeHtml } = require('../services/botNotifier');
+const { sendTelegramNotification, getBotInstance, escapeHtml, createAppButton } = require('../services/botNotifier');
+const { getSubscriptionSettings, setSubscriptionSettings } = require('../services/subscriptionService');
+const { t, getUserLang } = require('../services/i18n');
 const { getPaymentConfig, approvePaymentRequest, rejectPaymentRequest } = require('../services/paymentService');
 const { resolveLeague, listActiveDivisions, enrichClubFields, findGlobalClubHolder, getClubsAvailability } = require('../services/leagueHelper');
 const {
@@ -251,6 +253,13 @@ router.get('/overview', (req, res) => {
 
     const paymentCfg = getPaymentConfig(league);
     const rulesText = db.getRulesText();
+    const waitingRoomLimit = db.getWaitingRoomLimit();
+    const waitingRoomRows = db.prepare(`
+      SELECT id, telegram_id, username, first_name, favorite_club, status, created_at
+      FROM waiting_room
+      WHERE status = 'waiting'
+      ORDER BY id ASC
+    `).all().map((row, idx) => ({ ...row, position: idx + 1 }));
 
     res.json({
       success: true,
@@ -273,6 +282,12 @@ router.get('/overview', (req, res) => {
         roundLocks
       },
       notificationSettings: db.getNotificationSettings(),
+      subscriptionSettings: getSubscriptionSettings(),
+      waitingRoom: {
+        limit: waitingRoomLimit,
+        count: waitingRoomRows.length,
+        entries: waitingRoomRows
+      },
       active,
       waitlist,
       standings,
@@ -700,6 +715,235 @@ router.put('/notifications/settings', (req, res) => {
   } catch (err) {
     console.error('Bildirishnoma sozlamalarini saqlashda xatolik:', err);
     return res.status(500).json({ success: false, message: 'Sozlamalarni saqlashda xatolik' });
+  }
+});
+
+// 6c-4. Mandatory Subscription Settings (Channel + Group toggle & links)
+router.put('/subscription/settings', (req, res) => {
+  try {
+    const { enabled, channel_id, channel_url, group_id, group_url } = req.body || {};
+    const saved = setSubscriptionSettings({
+      enabled: enabled !== undefined ? Boolean(enabled) : undefined,
+      channel_id,
+      channel_url,
+      group_id,
+      group_url
+    });
+    return res.json({
+      success: true,
+      subscriptionSettings: saved,
+      message: 'Majburiy obuna sozlamalari saqlandi'
+    });
+  } catch (err) {
+    console.error('Obuna sozlamalarini saqlashda xatolik:', err);
+    return res.status(500).json({ success: false, message: 'Obuna sozlamalarini saqlashda xatolik' });
+  }
+});
+
+// 6c-5. Admin Waiting Room (50-seat Kutuv zali) Management
+router.get('/waiting-room', (req, res) => {
+  try {
+    const limit = db.getWaitingRoomLimit();
+    const entries = db.prepare(`
+      SELECT id, telegram_id, username, first_name, favorite_club, status, created_at
+      FROM waiting_room
+      WHERE status = 'waiting'
+      ORDER BY id ASC
+    `).all().map((row, idx) => ({ ...row, position: idx + 1 }));
+    res.json({
+      success: true,
+      limit,
+      count: entries.length,
+      entries,
+      divisions: listActiveDivisions()
+    });
+  } catch (err) {
+    console.error('Admin kutuv zalini olishda xatolik:', err);
+    res.status(500).json({ success: false, message: 'Server xatoligi.' });
+  }
+});
+
+router.put('/waiting-room/limit', (req, res) => {
+  try {
+    const rawLimit = parseInt(req.body?.limit, 10);
+    if (!Number.isFinite(rawLimit) || rawLimit < 1 || rawLimit > 1000) {
+      return res.status(400).json({ success: false, message: "Limit 1 dan 1000 gacha bo'lishi kerak." });
+    }
+    const savedLimit = db.setWaitingRoomLimit(rawLimit);
+    broadcast({ type: 'waitlist_updated', limit: savedLimit });
+    res.json({ success: true, limit: savedLimit, message: `Kutuv zali limiti ${savedLimit} o'ringa yangilandi.` });
+  } catch (err) {
+    console.error('Kutuv zali limitini saqlashda xatolik:', err);
+    res.status(500).json({ success: false, message: 'Server xatoligi.' });
+  }
+});
+
+router.post('/waiting-room/:id/assign', async (req, res) => {
+  try {
+    const entryId = parseInt(req.params.id, 10);
+    const { league_code = 'A', club_id } = req.body || {};
+    if (!Number.isFinite(entryId)) {
+      return res.status(400).json({ success: false, message: "Noto'g'ri kutuv zali ID." });
+    }
+
+    const entry = db.prepare("SELECT * FROM waiting_room WHERE id = ? AND status = 'waiting'").get(entryId);
+    if (!entry) {
+      return res.status(404).json({ success: false, message: 'Kutuv zali yozuvi topilmadi.' });
+    }
+
+    const league = resolveLeague(league_code);
+    if (!league || league.status === 'completed') {
+      return res.status(404).json({ success: false, message: 'Tanlangan faol liga topilmadi.' });
+    }
+
+    const club = getClubById(club_id);
+    if (!club) {
+      return res.status(400).json({ success: false, message: "Bo'sh klubni tanlash majburiy." });
+    }
+
+    const globalHolder = findGlobalClubHolder(club.id);
+    if (globalHolder) {
+      return res.status(409).json({
+        success: false,
+        code: 'CLUB_TAKEN',
+        message: `Bu klub (${club.name}) allaqachon ${globalHolder.league_code} Ligada band!`
+      });
+    }
+
+    const telegramId = String(entry.telegram_id).trim();
+    const cleanU = entry.username ? String(entry.username).trim().replace(/^@+/, '') : null;
+    const playerName = cleanU ? `@${cleanU}` : (entry.first_name || `ID_${telegramId}`);
+    const userLang = db.getUserLanguage(telegramId);
+
+    const assignTx = db.transaction(() => {
+      const existing = db.prepare('SELECT id FROM participants WHERE league_id = ? AND telegram_id = ? LIMIT 1').get(league.id, telegramId);
+      if (existing) {
+        db.prepare(`
+          UPDATE participants
+          SET username = COALESCE(?, username),
+              first_name = COALESCE(?, first_name),
+              player_name = ?,
+              club_id = ?,
+              club_name = ?,
+              club_badge_color = ?,
+              language = ?,
+              status = 'active',
+              waitlist_order = 0,
+              registered_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(cleanU, entry.first_name || null, playerName, club.id, club.name, club.color, userLang, existing.id);
+      } else {
+        db.prepare(`
+          INSERT INTO participants (
+            league_id, telegram_id, username, first_name, player_name,
+            club_id, club_name, club_badge_color, language, status, waitlist_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
+        `).run(league.id, telegramId, cleanU, entry.first_name || null, playerName, club.id, club.name, club.color, userLang);
+      }
+
+      db.prepare(`
+        UPDATE waiting_room
+        SET status = 'assigned', assigned_league_code = ?, assigned_club_id = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run((league.code || 'A').toUpperCase(), club.id, entry.id);
+    });
+    assignTx();
+
+    broadcast({ type: 'standings_updated', leagueId: league.id });
+    broadcast({ type: 'participants_updated', leagueId: league.id });
+    broadcast({ type: 'waitlist_updated' });
+
+    if (/^\d+$/.test(telegramId)) {
+      const divLabel = `${(league.code || 'A').toUpperCase()} Liga`;
+      const msg = t(userLang, 'bot.waitlistAssigned', {
+        league: escapeHtml(divLabel),
+        club: escapeHtml(club.name)
+      });
+      await sendTelegramNotification(telegramId, msg, {
+        inline_keyboard: [[createAppButton(t(userLang, 'bot.openAppBtn'), config.miniAppUrl)]]
+      }).catch(() => {});
+    }
+
+    res.json({
+      success: true,
+      message: `${playerName} → ${(league.code || 'A').toUpperCase()} Ligaga (${club.name}) qo'shildi va botdan xabar yuborildi!`
+    });
+  } catch (err) {
+    console.error('Kutuv zalidan ligaga qo‘shishda xatolik:', err);
+    res.status(500).json({ success: false, message: 'Server xatoligi: ' + err.message });
+  }
+});
+
+router.delete('/waiting-room/:id', (req, res) => {
+  try {
+    const entryId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(entryId)) {
+      return res.status(400).json({ success: false, message: "Noto'g'ri ID." });
+    }
+    db.prepare('DELETE FROM waiting_room WHERE id = ?').run(entryId);
+    broadcast({ type: 'waitlist_updated' });
+    res.json({ success: true, message: "Kutuv zalidan o'chirildi." });
+  } catch (err) {
+    console.error('Kutuv zalidan o‘chirishda xatolik:', err);
+    res.status(500).json({ success: false, message: 'Server xatoligi.' });
+  }
+});
+
+// 6c-6. Admin Point Penalty (-3 ochko jarima) Endpoint
+router.post('/participants/:id/penalty', async (req, res) => {
+  try {
+    const participantId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(participantId)) {
+      return res.status(400).json({ success: false, message: "Noto'g'ri o'yinchi ID." });
+    }
+
+    const p = db.prepare(`
+      SELECT p.*, l.code as league_code, l.name as league_name
+      FROM participants p
+      JOIN leagues l ON p.league_id = l.id
+      WHERE p.id = ?
+    `).get(participantId);
+    if (!p) {
+      return res.status(404).json({ success: false, message: "O'yinchi topilmadi." });
+    }
+
+    const rawPts = parseInt(req.body?.points, 10);
+    const points = Number.isFinite(rawPts) ? Math.min(Math.max(rawPts, 1), 30) : 3;
+    const reason = String(req.body?.reason || "Yutqazgan o'yinni 2 marta qasddan tasdiqlamaganlik uchun").trim().slice(0, 240);
+
+    const nextPenalty = Math.max(0, (Number(p.penalty_points) || 0) + points);
+    db.prepare('UPDATE participants SET penalty_points = ? WHERE id = ?').run(nextPenalty, p.id);
+
+    broadcast({ type: 'standings_updated', leagueId: p.league_id });
+    broadcast({ type: 'participants_updated', leagueId: p.league_id });
+
+    const tgStr = String(p.telegram_id || '').trim();
+    if (/^\d+$/.test(tgStr)) {
+      const lang = getUserLang(db, tgStr);
+      const leagueLabel = `${(p.league_code || 'A').toUpperCase()} Liga`;
+      const clubLabel = p.club_name || p.player_name || 'Klub';
+      const msg = t(lang, 'bot.penaltyDeducted', {
+        points,
+        league: escapeHtml(leagueLabel),
+        club: escapeHtml(clubLabel),
+        reason: escapeHtml(reason),
+        totalPenalty: nextPenalty
+      });
+      await sendTelegramNotification(tgStr, msg, {
+        inline_keyboard: [[createAppButton(t(lang, 'bot.openAppBtn'), `${config.miniAppUrl}?view=standings`)]]
+      }).catch(() => {});
+    }
+
+    res.json({
+      success: true,
+      participantId: p.id,
+      deducted: points,
+      totalPenalty: nextPenalty,
+      message: `${p.club_name || p.player_name} dan -${points} ochko jarima ayirildi (Jami: -${nextPenalty})`
+    });
+  } catch (err) {
+    console.error('Jarima ayirishda xatolik:', err);
+    res.status(500).json({ success: false, message: 'Jarima ayirishda xatolik: ' + err.message });
   }
 });
 
@@ -2768,7 +3012,7 @@ async function handleSendPosterToAdmin(req, res) {
       });
     }
 
-    const { imageBase64, caption = '', filename = 'efootball_poster.png' } = req.body || {};
+    const { imageBase64, caption = '', filename = 'efootball_poster.png', asDocument = false } = req.body || {};
     if (!imageBase64 || typeof imageBase64 !== 'string') {
       return res.status(400).json({ success: false, message: 'Poster tasviri (imageBase64) yuborilmadi.' });
     }
@@ -2806,30 +3050,43 @@ async function handleSendPosterToAdmin(req, res) {
 
     const bot = getBotInstance();
     if (!bot) {
-      console.log(`[Poster DM Simulation] To Admin ${targetAdminChatId} (${pngBuffer.length} bytes): ${safeCaption}`);
+      console.log(`[Poster DM Simulation] To Admin ${targetAdminChatId} (${pngBuffer.length} bytes, doc=${Boolean(asDocument)}): ${safeCaption}`);
       return res.json({
         success: true,
         simulated: true,
         targetAdminChatId,
+        asDocument: Boolean(asDocument),
         bytes: pngBuffer.length,
-        message: 'Poster Telegram botingizga yuborildi'
+        message: 'Poster botingizga yuborildi'
       });
     }
 
-    await bot.telegram.sendPhoto(
-      targetAdminChatId,
-      { source: pngBuffer, filename: safeFilename },
-      {
-        caption: safeCaption || 'EFOOTBALL SUPERLIGA • @efootballleagueuz',
-        parse_mode: 'HTML'
-      }
-    );
+    if (asDocument) {
+      await bot.telegram.sendDocument(
+        targetAdminChatId,
+        { source: pngBuffer, filename: safeFilename },
+        {
+          caption: safeCaption || 'EFOOTBALL SUPERLIGA • @efootballleagueuz',
+          parse_mode: 'HTML'
+        }
+      );
+    } else {
+      await bot.telegram.sendPhoto(
+        targetAdminChatId,
+        { source: pngBuffer, filename: safeFilename },
+        {
+          caption: safeCaption || 'EFOOTBALL SUPERLIGA • @efootballleagueuz',
+          parse_mode: 'HTML'
+        }
+      );
+    }
 
     return res.json({
       success: true,
       targetAdminChatId,
+      asDocument: Boolean(asDocument),
       bytes: pngBuffer.length,
-      message: 'Poster Telegram botingizga yuborildi'
+      message: 'Poster botingizga yuborildi'
     });
   } catch (err) {
     console.error('Poster yuborishda xatolik:', err);

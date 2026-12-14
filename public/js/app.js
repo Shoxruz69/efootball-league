@@ -24,6 +24,9 @@ const App = {
   wsReconnectTimer: null,
   wsManualClose: false,
   _visibilityBound: false,
+  _subGateActive: false,
+  _lastSubStatus: null,
+  _pendingBoot: null,
 
   async init() {
     this.initialized = true;
@@ -33,6 +36,13 @@ const App = {
     } catch (e) {
       console.warn('[App] Telegram init warning:', e);
     }
+
+    // Initialize i18n dictionaries (uz default, pt-BR supported)
+    try {
+      if (window.I18n) {
+        await I18n.init();
+      }
+    } catch (e) {}
 
     // Remove legacy insecure URL-secret if any existed previously
     try {
@@ -122,6 +132,31 @@ const App = {
       initialView = 'admin';
     }
 
+    // 2.5 Mandatory Subscription Check (Official Channel + Group) — Admins bypass automatically
+    if (!canOpenAdmin && window.API?.getSubscriptionStatus && window.SubscriptionGate) {
+      try {
+        const sub = await API.getSubscriptionStatus(false);
+        this._lastSubStatus = sub;
+        if (sub && sub.enabled && !sub.subscribed) {
+          this._subGateActive = true;
+          this._pendingBoot = { initialView, targetMatchId };
+          SubscriptionGate.render(document.getElementById('mainContent'), sub);
+          return;
+        }
+      } catch (e) {
+        // Non-blocking fallback on transient network error
+      }
+    }
+
+    this._pendingBoot = { initialView, targetMatchId };
+    this.finishPostSubscriptionBoot();
+  },
+
+  finishPostSubscriptionBoot() {
+    const boot = this._pendingBoot || { initialView: 'standings', targetMatchId: null };
+    const { initialView, targetMatchId } = boot;
+    this._subGateActive = false;
+
     // 3. Decide whether to show Paid Entry 3-Step Stepper or open main view directly
     if (
       this.paidEntryEnabled &&
@@ -136,13 +171,13 @@ const App = {
       this.navigateTo(initialView);
     }
 
-    // 3. Bind visibility control and connect WebSocket in background
+    // 4. Bind visibility control and connect WebSocket in background
     this.bindVisibilityHandler();
     try {
       this.connectWebSocket();
     } catch (e) { }
 
-    // 4. If specific match requested via deep-link
+    // 5. If specific match requested via deep-link
     if (targetMatchId) {
       setTimeout(() => {
         if (window.MatchesView) {
@@ -317,6 +352,7 @@ const App = {
     const headerUserTag = document.getElementById('headerUserTag');
     if (!headerUserTag) return;
 
+    const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
     if (this.currentUser && this.currentUser.player_name) {
       const divLabel = this.currentUser.league_code ? `${this.currentUser.league_code} • ` : '';
       headerUserTag.innerHTML = `
@@ -328,13 +364,13 @@ const App = {
     } else if (this.paidEntryEnabled) {
       headerUserTag.innerHTML = `
         <button class="pill header-reg-btn" id="headerJoinBtn" onclick="App.openPaymentGate(1, true)" type="button">
-          Turnirga qo'shilish
+          ${this.escape(tr('ui.standings.joinBannerBtn', "Turnirga qo'shilish"))}
         </button>
       `;
     } else {
       headerUserTag.innerHTML = `
         <button class="pill header-reg-btn" id="headerRegBtn" onclick="App.showRegisterModal()" type="button">
-          Ro'yxatdan o'tish
+          ${this.escape(tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}
         </button>
       `;
     }
@@ -368,6 +404,9 @@ const App = {
       this._adminVerifiedByServer = Boolean(res.isAdmin);
       if (typeof res.paidEntryEnabled === 'boolean') {
         this.paidEntryEnabled = res.paidEntryEnabled;
+      }
+      if (res.language && window.I18n) {
+        I18n.applyServerLanguage(res.language);
       }
 
       // Auto-select user's own league division unless they manually switched
@@ -510,7 +549,8 @@ const App = {
       t === 'puskas_submitted' ||
       t === 'payment_submitted' ||
       t === 'postpone_submitted' ||
-      t === 'postpone_updated'
+      t === 'postpone_updated' ||
+      t === 'waitlist_updated'
     ) {
       if (t === 'playoffs_updated' && window.PlayoffBracketView?.state?.overlayOpen) {
         PlayoffBracketView.loadBracket();

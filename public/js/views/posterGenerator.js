@@ -14,6 +14,35 @@ const PosterGenerator = {
   _logoCache: new Map(),
   _lastResult: null,
   _sending: false,
+  _backBtnHandler: null,
+
+  bindTelegramBackButton() {
+    this.unbindTelegramBackButton();
+    const bb = window.Telegram?.WebApp?.BackButton;
+    if (!bb) return;
+    this._backBtnHandler = () => this.closePreviewModal();
+    try {
+      bb.onClick(this._backBtnHandler);
+      bb.show();
+    } catch (e) {}
+  },
+
+  unbindTelegramBackButton() {
+    const bb = window.Telegram?.WebApp?.BackButton;
+    if (!bb) return;
+    try {
+      if (this._backBtnHandler) {
+        bb.offClick(this._backBtnHandler);
+        this._backBtnHandler = null;
+      }
+      bb.hide();
+    } catch (e) {}
+  },
+
+  closePreviewModal() {
+    this.unbindTelegramBackButton();
+    UI.closeModal('posterPreviewModal');
+  },
 
   isAdminAllowed() {
     return Boolean(window.App && App.isAdmin === true);
@@ -980,11 +1009,15 @@ const PosterGenerator = {
 
       UI.modal('posterPreviewModal', `
         <div class="poster-modal-head">
-          <div style="min-width:0;">
+          <button type="button" class="poster-back-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="Orqaga">
+            ${UI.icon('arrow-left', 15)}
+            <span>Orqaga</span>
+          </button>
+          <div style="min-width:0;flex:1;text-align:center;">
             <span class="admin-eyebrow">KANAL POSTERI • 1080×1350</span>
-            <h3 style="margin:2px 0 0;font-size:15.5px;color:#ffffff;">${this.escape(titleLabel)}</h3>
+            <h3 style="margin:1px 0 0;font-size:14px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(titleLabel)}</h3>
           </div>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('posterPreviewModal')" aria-label="Yopish">
+          <button type="button" class="pp-close-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="Yopish">
             ${UI.icon('x', 15)}
           </button>
         </div>
@@ -993,80 +1026,75 @@ const PosterGenerator = {
           <img src="${result.dataUrl}" alt="${this.escape(titleLabel)}" class="poster-preview-img" id="posterPreviewImg" />
         </div>
 
-        <div class="poster-modal-actions">
-          <button type="button" class="pill on" id="btnSendPosterBot" style="flex:1;min-height:44px;" onclick="PosterGenerator.sendToBot()">
+        <div class="poster-modal-actions" style="flex-direction:column;gap:8px;">
+          <button type="button" class="pill on" id="btnSendPosterBot" style="width:100%;min-height:46px;" onclick="PosterGenerator.sendToBot(false)">
             ${UI.icon('send', 15)}
-            <span>Botga yuborish</span>
+            <span>${this.escape(window.I18n ? I18n.t('ui.poster.sendHdBtn', {}, 'Botga yuborish (HD)') : 'Botga yuborish (HD)')}</span>
           </button>
-          <button type="button" class="pill" id="btnDownloadPosterPng" style="flex:1;min-height:44px;" onclick="PosterGenerator.downloadPng()">
-            ${UI.icon('download', 15)}
-            <span>Yuklab olish (PNG)</span>
-          </button>
+          <div style="display:flex;gap:8px;width:100%;">
+            <button type="button" class="pill" id="btnSendPosterDoc" style="flex:1;min-height:40px;font-size:12px;" onclick="PosterGenerator.sendToBot(true)">
+              ${UI.icon('file-text', 14)}
+              <span>${this.escape(window.I18n ? I18n.t('ui.poster.sendDocBtn', {}, 'HD Fayl (Document)') : 'HD Fayl (Document)')}</span>
+            </button>
+            <button type="button" class="pill" style="min-height:40px;padding:0 16px;font-size:12px;" onclick="PosterGenerator.closePreviewModal()">
+              ${UI.icon('x', 14)}
+              <span>${this.escape(window.I18n ? I18n.t('ui.common.close', {}, 'Yopish') : 'Yopish')}</span>
+            </button>
+          </div>
         </div>
       `, { maxWidth: '460px' });
+
+      this.bindTelegramBackButton();
+      // Ensure clicking backdrop also unbinds Telegram BackButton cleanly
+      const overlayEl = document.getElementById('posterPreviewModal');
+      if (overlayEl) {
+        overlayEl.onclick = (ev) => {
+          if (ev.target === overlayEl) this.closePreviewModal();
+        };
+      }
 
       try { window.TelegramService?.haptic('success'); } catch (e) {}
     } catch (err) {
       console.error('Poster generation error:', err);
-      UI.closeModal('posterPreviewModal');
+      this.closePreviewModal();
       UI.toast(err.message || 'Poster yaratishda xatolik yuz berdi', 'error', 4000);
     }
   },
 
-  async sendToBot() {
+  async sendToBot(asDocument = false) {
     if (!this.isAdminAllowed() || !this._lastResult || this._sending) return;
     this._sending = true;
-    const btn = document.getElementById('btnSendPosterBot');
-    if (btn) {
-      btn.disabled = true;
-      btn.innerHTML = `${UI.icon('refresh-cw', 15)}<span>Yuborilmoqda...</span>`;
+    const btnPhoto = document.getElementById('btnSendPosterBot');
+    const btnDoc = document.getElementById('btnSendPosterDoc');
+    if (btnPhoto) btnPhoto.disabled = true;
+    if (btnDoc) btnDoc.disabled = true;
+    const activeBtn = asDocument ? btnDoc : btnPhoto;
+    if (activeBtn) {
+      activeBtn.innerHTML = `${UI.icon('refresh-cw', 15)}<span>${this.escape(window.I18n ? I18n.t('ui.poster.sendingBtn', {}, 'Yuborilmoqda...') : 'Yuborilmoqda...')}</span>`;
     }
 
     try {
       const res = await API.adminSendPoster({
         imageBase64: this._lastResult.dataUrl,
         caption: this._lastResult.caption,
-        filename: this._lastResult.filename
+        filename: this._lastResult.filename,
+        asDocument: Boolean(asDocument)
       });
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      UI.toast(res.message || 'Poster Telegram botingizga yuborildi', 'success', 4200);
+      UI.toast(res.message || (window.I18n ? I18n.t('ui.poster.sentToast', {}, 'Poster botingizga yuborildi') : 'Poster botingizga yuborildi'), 'success', 3800);
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       UI.toast(err.message || 'Posterni botga yuborib bo‘lmadi', 'error', 4200);
     } finally {
       this._sending = false;
-      if (btn) {
-        btn.disabled = false;
-        btn.innerHTML = `${UI.icon('send', 15)}<span>Botga yuborish</span>`;
+      if (btnPhoto) {
+        btnPhoto.disabled = false;
+        btnPhoto.innerHTML = `${UI.icon('send', 15)}<span>${this.escape(window.I18n ? I18n.t('ui.poster.sendHdBtn', {}, 'Botga yuborish (HD)') : 'Botga yuborish (HD)')}</span>`;
       }
-    }
-  },
-
-  downloadPng() {
-    if (!this.isAdminAllowed() || !this._lastResult) return;
-    try {
-      const { dataUrl, filename } = this._lastResult;
-      const parts = dataUrl.split(',');
-      const bin = atob(parts[1]);
-      const arr = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-      const blob = new Blob([arr], { type: 'image/png' });
-      const blobUrl = URL.createObjectURL(blob);
-
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename || 'efootball_poster.png';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => {
-        try { URL.revokeObjectURL(blobUrl); } catch (e) {}
-      }, 4000);
-
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
-      UI.toast('PNG fayli yuklab olindi', 'success', 2800);
-    } catch (err) {
-      UI.toast('Yuklab olishda xatolik. Botga yuborish tugmasidan foydalaning.', 'warning', 3800);
+      if (btnDoc) {
+        btnDoc.disabled = false;
+        btnDoc.innerHTML = `${UI.icon('file-text', 14)}<span>${this.escape(window.I18n ? I18n.t('ui.poster.sendDocBtn', {}, 'HD Fayl (Document)') : 'HD Fayl (Document)')}</span>`;
+      }
     }
   }
 };

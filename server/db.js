@@ -42,8 +42,10 @@ const DEFAULT_LEAGUE_RULES = `EFOOTBALL SUPERLIGA — RASMIY REGLAMENT
 • Belgilangan muddatda o'yinga kirmagan ishtirokchiga 0:3 texnik mag'lubiyat yoziladi.
 • 3 ta texnik mag'lubiyat olgan ishtirokchi ligadan chetlatiladi.
 
-6. OCHKO TIZIMI VA YAKUNIY QOIDALAR
+6. OCHKO TIZIMI, JARIMA VA VIP MUKOFOTLAR
 • G'alaba — 3 ochko | Durang — 1 ochko | Mag'lubiyat — 0 ochko.
+• Yutqazgan o'yinni 2 marta qasddan tasdiqlamagan o'yinchidan jadvalda -3 ochko ayiriladi.
+• Chempionlar Ligasi g'olibiga — 1 mavsum bepul VIP, Chellenj Liga g'olibiga — Yarim mavsum bepul VIP beriladi.
 • Barcha ishtirokchilar reglamentga amal qilishi shart. Bahsli vaziyatlarda yakuniy qarorni admin qabul qiladi.`;
 
 const DEFAULT_DIVISIONS = [
@@ -298,9 +300,23 @@ function initSchema() {
       telegram_id TEXT PRIMARY KEY,
       username TEXT DEFAULT NULL,
       first_name TEXT DEFAULT NULL,
+      language TEXT NOT NULL DEFAULT 'uz',
       is_blocked INTEGER NOT NULL DEFAULT 0,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS waiting_room (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      telegram_id TEXT NOT NULL UNIQUE,
+      username TEXT DEFAULT NULL,
+      first_name TEXT DEFAULT NULL,
+      favorite_club TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'waiting', -- 'waiting', 'assigned', 'removed'
+      assigned_league_code TEXT DEFAULT NULL,
+      assigned_club_id TEXT DEFAULT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
   `);
 
@@ -331,6 +347,10 @@ function initSchema() {
     addColumnIfMissing('participants', 'base_gf', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('participants', 'base_ga', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('participants', 'base_points', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'penalty_points', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'language', "TEXT NOT NULL DEFAULT 'uz'");
+
+    addColumnIfMissing('bot_users', 'language', "TEXT NOT NULL DEFAULT 'uz'");
 
     addColumnIfMissing('payment_requests', 'club_id', 'TEXT DEFAULT NULL');
     addColumnIfMissing('payment_requests', 'request_type', "TEXT NOT NULL DEFAULT 'entry'");
@@ -531,6 +551,85 @@ function backfillBotUsersFromParticipants() {
   }
 }
 
+function hasBotUser(telegramId) {
+  const tgId = String(telegramId || '').trim();
+  if (!/^\d+$/.test(tgId)) return false;
+  try {
+    const row = db.prepare('SELECT telegram_id FROM bot_users WHERE telegram_id = ? LIMIT 1').get(tgId);
+    return Boolean(row);
+  } catch (e) {
+    return false;
+  }
+}
+
+function getUserLanguage(telegramId) {
+  const tgId = String(telegramId || '').trim();
+  if (!/^\d+$/.test(tgId)) return 'uz';
+  try {
+    const bu = db.prepare('SELECT language FROM bot_users WHERE telegram_id = ? LIMIT 1').get(tgId);
+    if (bu && bu.language) {
+      return String(bu.language).toLowerCase().startsWith('pt') ? 'pt' : 'uz';
+    }
+    const p = db.prepare("SELECT language FROM participants WHERE telegram_id = ? AND status != 'removed' ORDER BY id DESC LIMIT 1").get(tgId);
+    if (p && p.language) {
+      return String(p.language).toLowerCase().startsWith('pt') ? 'pt' : 'uz';
+    }
+  } catch (e) {}
+  return 'uz';
+}
+
+function setUserLanguage(telegramId, lang) {
+  const tgId = String(telegramId || '').trim();
+  const safeLang = String(lang || '').trim().toLowerCase().startsWith('pt') ? 'pt' : 'uz';
+  if (!/^\d+$/.test(tgId)) return safeLang;
+  try {
+    const tx = db.transaction(() => {
+      db.prepare(`
+        INSERT INTO bot_users (telegram_id, language, is_blocked, created_at, last_seen_at)
+        VALUES (?, ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        ON CONFLICT(telegram_id) DO UPDATE SET
+          language = excluded.language,
+          last_seen_at = CURRENT_TIMESTAMP
+      `).run(tgId, safeLang);
+      db.prepare('UPDATE participants SET language = ? WHERE telegram_id = ?').run(safeLang, tgId);
+    });
+    tx();
+  } catch (e) {
+    console.warn('setUserLanguage warning:', e.message);
+  }
+  return safeLang;
+}
+
+function getSystemSetting(key, fallback = null) {
+  try {
+    const row = db.prepare('SELECT value FROM system_settings WHERE key = ?').get(key);
+    return row !== undefined ? row.value : fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+function setSystemSetting(key, value) {
+  db.prepare(`
+    INSERT INTO system_settings (key, value) VALUES (?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(String(key), value === null || value === undefined ? '' : String(value));
+}
+
+function getWaitingRoomLimit() {
+  const envDefault = parseInt(process.env.WAITING_ROOM_LIMIT, 10) || 50;
+  const raw = getSystemSetting('waiting_room_limit', null);
+  const parsed = parseInt(raw, 10);
+  if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 1000) return parsed;
+  return envDefault;
+}
+
+function setWaitingRoomLimit(limitVal) {
+  const parsed = Math.min(Math.max(parseInt(limitVal, 10) || 50, 1), 1000);
+  setSystemSetting('waiting_room_limit', String(parsed));
+  return parsed;
+}
+
 function getNotificationSettings() {
   try {
     const r1 = db.prepare("SELECT value FROM system_settings WHERE key = 'notif_reminders_enabled'").get();
@@ -572,8 +671,15 @@ db.ensureFourLeagues = ensureFourLeagues;
 db.getRulesText = getRulesText;
 db.setRulesText = setRulesText;
 db.upsertBotUser = upsertBotUser;
+db.hasBotUser = hasBotUser;
 db.markBotUserBlocked = markBotUserBlocked;
 db.backfillBotUsersFromParticipants = backfillBotUsersFromParticipants;
+db.getUserLanguage = getUserLanguage;
+db.setUserLanguage = setUserLanguage;
+db.getSystemSetting = getSystemSetting;
+db.setSystemSetting = setSystemSetting;
+db.getWaitingRoomLimit = getWaitingRoomLimit;
+db.setWaitingRoomLimit = setWaitingRoomLimit;
 db.getNotificationSettings = getNotificationSettings;
 db.setNotificationSettings = setNotificationSettings;
 

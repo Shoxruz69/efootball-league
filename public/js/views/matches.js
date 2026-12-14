@@ -70,14 +70,15 @@ const MatchesView = {
   async render(container) {
     const code = (window.App && App.activeLeagueCode) ? App.activeLeagueCode : 'A';
     const isAdmin = Boolean(window.App?.isAdmin);
+    const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
     container.innerHTML = `
       <section class="view-section">
         <div class="view-header">
           <div class="view-title-row">
             ${UI.icon('swords', 20)}
-            <h1>O'yinlar</h1>
+            <h1>${this.escape(tr('ui.matches.title', "O'yinlar"))}</h1>
           </div>
-          <p class="view-subtitle" id="matchesSubtitle">${code} Liga • Joriy tur uchrashuvi va natija yuklash</p>
+          <p class="view-subtitle" id="matchesSubtitle">${code} ${this.escape(tr('ui.common.league', 'Liga'))} • ${this.escape(tr('ui.matches.subtitle', 'Joriy tur uchrashuvi va natija kiritish'))}</p>
         </div>
 
         ${isAdmin ? `
@@ -895,6 +896,7 @@ const MatchesView = {
           `;
         } else {
           // Current player needs to review and confirm or dispute
+          const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
           modalContent = `
             <div class="modal-icon-wrap" style="color: var(--cyan); background: rgba(25, 201, 255, 0.1);">
               <svg class="i" viewBox="0 0 24 24">
@@ -902,9 +904,9 @@ const MatchesView = {
                 <path d="M8 8h8M8 12h8M8 16h5"/>
               </svg>
             </div>
-            <h3 style="color: #ffffff;">Natijani tasdiqlash</h3>
+            <h3 style="color: #ffffff;">${this.escape(tr('ui.matches.confirmScore', 'Natijani tasdiqlash'))}</h3>
             <div style="background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 12px; margin: 10px 0;">
-              <div style="font-size: 12px; color: var(--muted);">Kiritilgan hisob:</div>
+              <div style="font-size: 12px; color: var(--muted);">${this.escape(tr('ui.matches.enteredScore', 'Kiritilgan hisob'))}:</div>
               <div style="font-size: 32px; font-weight: 700; color: #ffffff; letter-spacing: 2px; margin: 4px 0;">
                 ${match.home_score} - ${match.away_score}
               </div>
@@ -912,18 +914,25 @@ const MatchesView = {
                 ${this.escape(match.home_player_name)} vs ${this.escape(match.away_player_name)}
               </div>
             </div>
+            <div class="match-penalty-warn-box" id="matchConfirmPenaltyWarn" role="note">
+              <span class="match-penalty-warn-icon">${UI.icon('alert-triangle', 16)}</span>
+              <div class="match-penalty-warn-text">
+                <strong>${this.escape(tr('ui.matches.penaltyWarningTitle', 'Muhim eslatma (-3 ochko)'))}</strong>
+                <span>${this.escape(tr('ui.matches.penaltyWarningText', "Yutqazgan o'yinni 2 marta qasddan tasdiqlamasangiz, jadvaldan -3 ochko ayiriladi!"))}</span>
+              </div>
+            </div>
             ${safeScreenshotUrl ? `
               <div style="text-align: left; margin: 12px 0;">
-                <label class="form-label" style="color: #ffffff;">Biriktirilgan skrinshot:</label>
+                <label class="form-label" style="color: #ffffff;">${this.escape(tr('ui.matches.attachedScreenshot', 'Biriktirilgan skrinshot'))}:</label>
                 <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
               </div>
             ` : ''}
             <div style="display: flex; gap: 10px; margin-top: 16px;">
               <button class="pill on" onclick="MatchesView.confirmResult(${match.id})" id="confirmBtn_${match.id}" type="button" style="flex: 1;">
-                Hisobni tasdiqlash
+                ${this.escape(tr('ui.matches.confirmBtn', 'Hisobni tasdiqlash'))}
               </button>
               <button class="pill" onclick="MatchesView.disputeResult(${match.id})" type="button" style="color: var(--loss); border-color: rgba(255, 77, 109, 0.3);">
-                Rad etish / E'tiroz
+                ${this.escape(tr('ui.matches.disputeBtn', "Rad etish / E'tiroz"))}
               </button>
             </div>
           `;

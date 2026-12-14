@@ -2,6 +2,7 @@ const db = require('../db');
 const config = require('../config');
 const { broadcast } = require('./websocket');
 const { sendTelegramNotification, createAppButton, escapeHtml } = require('./botNotifier');
+const { t, getUserLang } = require('./i18n');
 const { getClubById } = require('../../data/clubs');
 
 function formatCurrencyAmount(amount, currency) {
@@ -82,12 +83,12 @@ async function approvePaymentRequest(requestId) {
   const requestType = payment.request_type || 'entry';
   const amountText = formatCurrencyAmount(payment.amount, payment.currency);
 
-  // Branch A: VIP upgrade payment (29 000 so'm = 1 tournament, 49 000 so'm = permanent)
+  // Branch A: VIP upgrade payment (10 000 so'm = Yarim mavsum VIP, 20 000 so'm = 1 mavsum VIP)
   if (requestType === 'vip_tournament' || requestType === 'vip_permanent') {
     const vipType = requestType === 'vip_permanent' ? 'permanent' : 'tournament';
     const vipExpiresAt = vipType === 'tournament'
-      ? new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString()
-      : null;
+      ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+      : new Date(Date.now() + 60 * 24 * 60 * 60 * 1000).toISOString();
 
     try {
       const vipTx = db.transaction(() => {
@@ -113,12 +114,12 @@ async function approvePaymentRequest(requestId) {
     broadcast({ type: 'payment_updated', leagueId: league.id, paymentId: id, status: 'approved', requestType });
 
     if (/^\d+$/.test(telegramId)) {
-      const planTxt = vipType === 'permanent' ? 'Doimiy VIP' : '1 turnirlik VIP';
+      const lang = getUserLang(db, telegramId);
+      const planTxt = vipType === 'permanent' ? t(lang, 'bot.vipPlanSeason') : t(lang, 'bot.vipPlanHalf');
       await sendTelegramNotification(
         telegramId,
-        `👑 <b>Tabriklaymiz! ${planTxt} maqomingiz faollashtirildi!</b>\n\n` +
-        `Endi siz kelajak turlarni himoyalangan tarzda oldindan ko‘rishingiz va o‘yin ko‘chirish so‘rovini yuborishingiz mumkin.`,
-        { inline_keyboard: [[createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]] }
+        t(lang, 'bot.vipApproved', { plan: planTxt }),
+        { inline_keyboard: [[createAppButton(t(lang, 'bot.openAppBtn'), config.miniAppUrl)]] }
       ).catch(() => {});
     }
 
@@ -127,7 +128,7 @@ async function approvePaymentRequest(requestId) {
       statusCode: 200,
       payment: updatedPayment,
       vipType,
-      message: `${payment.nickname} uchun ${vipType === 'permanent' ? 'Doimiy VIP' : '1 turnirlik VIP'} faollashtirildi!`
+      message: `${payment.nickname} uchun ${vipType === 'permanent' ? '1 mavsum VIP' : 'Yarim mavsum VIP'} faollashtirildi!`
     };
   }
 

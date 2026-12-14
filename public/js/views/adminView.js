@@ -56,6 +56,18 @@ const AdminView = {
     notificationSettings: {
       reminders_enabled: true,
       events_enabled: true
+    },
+    subscriptionSettings: {
+      enabled: true,
+      channel_id: '@efootballleagueuz',
+      channel_url: 'https://t.me/efootballleagueuz',
+      group_id: '',
+      group_url: ''
+    },
+    waitingRoom: {
+      limit: 50,
+      count: 0,
+      entries: []
     }
   },
   _editMatchTechLoss: false,
@@ -63,6 +75,7 @@ const AdminView = {
   SUBVIEW_META: {
     rounds_scores:   { title: 'Turlar va Hisob',     icon: 'swords' },
     teams:           { title: 'Jamoalar',            icon: 'users' },
+    waiting_room:    { title: 'Kutuv zali',          icon: 'clock' },
     poster:          { title: 'Kanal Posteri',       icon: 'image-plus' },
     vip_puskas:      { title: 'VIP va Puskas',       icon: 'crown' },
     rules_settings:  { title: 'Qoidalar va Sozlama', icon: 'scroll-text' },
@@ -143,7 +156,7 @@ const AdminView = {
   },
 
   openSubView(viewName) {
-    const valid = ['hub', 'rounds_scores', 'teams', 'poster', 'vip_puskas', 'rules_settings', 'schedule_import'];
+    const valid = ['hub', 'rounds_scores', 'teams', 'waiting_room', 'poster', 'vip_puskas', 'rules_settings', 'schedule_import'];
     if (!valid.includes(viewName)) return;
     if (viewName === 'poster' && (!window.App || App.isAdmin !== true)) {
       UI.toast('Faqat adminlar poster yarata oladi.', 'error');
@@ -165,6 +178,8 @@ const AdminView = {
       'adminAddPlayerModal',
       'adminEditPlayerModal',
       'adminKickModal',
+      'adminPenaltyModal',
+      'adminWaitingAssignModal',
       'adminMatchEditModal',
       'adminNextRoundModal',
       'adminImportModal',
@@ -246,6 +261,12 @@ const AdminView = {
           reminders_enabled: overview.notificationSettings.reminders_enabled !== false,
           events_enabled: overview.notificationSettings.events_enabled !== false
         };
+      }
+      if (overview.subscriptionSettings) {
+        this.state.subscriptionSettings = overview.subscriptionSettings;
+      }
+      if (overview.waitingRoom) {
+        this.state.waitingRoom = overview.waitingRoom;
       }
 
       if (window.App && this.state.league) {
@@ -464,6 +485,15 @@ const AdminView = {
             <strong class="admin-bento-title">Taqvim va Import</strong>
             <span class="admin-bento-sub">1/2 davra</span>
           </button>
+
+          <button type="button" class="admin-bento-card" data-bento="waiting_room" onclick="AdminView.openSubView('waiting_room')" style="grid-column:1 / -1;min-height:82px;flex-direction:row;align-items:center;gap:12px;">
+            <span class="admin-bento-icon is-cyan" style="margin:0;">${UI.icon('clock', 20)}</span>
+            <div style="flex:1;min-width:0;">
+              <strong class="admin-bento-title" style="margin:0;">Kutuv zali (Navbat)</strong>
+              <span class="admin-bento-sub">${Number(this.state.waitingRoom?.count) || 0} / ${Number(this.state.waitingRoom?.limit) || 50} kishi navbatda</span>
+            </div>
+            ${(Number(this.state.waitingRoom?.count) || 0) > 0 ? `<span class="admin-bento-badge is-info">${this.state.waitingRoom.count}</span>` : `<span class="admin-bento-tag">${Number(this.state.waitingRoom?.limit) || 50}</span>`}
+          </button>
         </div>
       </div>
     `;
@@ -478,6 +508,8 @@ const AdminView = {
       this.renderRoundsScoresPage(panel);
     } else if (v === 'teams') {
       this.renderPlayersTab(panel);
+    } else if (v === 'waiting_room') {
+      this.renderWaitingRoomPage(panel);
     } else if (v === 'poster') {
       this.renderPosterPage(panel);
     } else if (v === 'vip_puskas') {
@@ -495,6 +527,160 @@ const AdminView = {
       return;
     }
     panel.innerHTML = this.renderPosterGeneratorCardHtml();
+  },
+
+  // =========================================================================
+  // SUB-PAGE 7: KUTUV ZALI (50-SEAT GLOBAL WAITING ROOM MANAGEMENT)
+  // =========================================================================
+  renderWaitingRoomPage(panel) {
+    const wr = this.state.waitingRoom || { limit: 50, count: 0, entries: [] };
+    const entries = Array.isArray(wr.entries) ? wr.entries : [];
+    const limit = Number(wr.limit) || 50;
+
+    panel.innerHTML = `
+      <div class="admin-card">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">GLOBAL NAVBAT • KUTUV ZALI</span>
+            <h3>Kutuv zali (${entries.length} / ${limit})</h3>
+          </div>
+          <span class="admin-badge badge-cyan">${Math.max(0, limit - entries.length)} bo'sh</span>
+        </div>
+
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px;">
+          <label for="adminWaitingRoomLimitInput" style="font-size:12px;color:var(--text-secondary);white-space:nowrap;">Maksimal limit:</label>
+          <input type="number" id="adminWaitingRoomLimitInput" class="form-control" min="1" max="1000" value="${limit}" style="max-width:96px;padding:7px 10px;" />
+          <button type="button" class="pill on" style="padding:7px 14px;min-height:36px;font-size:12px;" onclick="AdminView.saveWaitingRoomLimit()">Saqlash</button>
+        </div>
+
+        ${entries.length === 0 ? `
+          <div class="admin-empty-text">Hozirda kutuv zalida hech kim yo'q.</div>
+        ` : `
+          <div class="admin-list-stack">
+            ${entries.map(item => {
+              const nameTxt = item.first_name || (item.username ? `@${item.username}` : `ID_${item.telegram_id}`);
+              const userTxt = item.username ? `@${this.escape(item.username)}` : '@username yo‘q';
+              const dtTxt = this.formatShortDate(item.created_at);
+              return `
+                <div class="admin-player-card" id="wrEntryCard_${item.id}">
+                  <div class="admin-player-info">
+                    <div class="admin-player-name-row">
+                      <span class="admin-badge badge-cyan">#${item.position}</span>
+                      <strong>${this.escape(nameTxt)}</strong>
+                    </div>
+                    <div class="admin-player-meta">
+                      ${userTxt} • ID: ${this.escape(item.telegram_id)}${dtTxt ? ` • ${this.escape(dtTxt)}` : ''}
+                    </div>
+                    ${item.favorite_club ? `<div style="font-size:11.5px;color:var(--cyan);margin-top:3px;">Sevimli klub: <b>${this.escape(item.favorite_club)}</b></div>` : ''}
+                  </div>
+                  <div class="admin-player-actions" style="flex-direction:column;align-items:stretch;gap:5px;">
+                    <button type="button" class="admin-mini-btn btn-win-outline" onclick="AdminView.openWaitingAssignModal(${item.id})">Ligaga qo'shish</button>
+                    <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.deleteWaitingRoomEntry(${item.id})">O'chirish</button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+    `;
+  },
+
+  async saveWaitingRoomLimit() {
+    const val = parseInt(document.getElementById('adminWaitingRoomLimitInput')?.value || '50', 10);
+    if (!Number.isFinite(val) || val < 1 || val > 1000) {
+      UI.toast("Limit 1 dan 1000 gacha bo'lishi kerak.", 'warning');
+      return;
+    }
+    try {
+      const res = await API.adminUpdateWaitingRoomLimit(val);
+      UI.toast(res.message || 'Limit yangilandi!', 'success');
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || 'Limitni saqlashda xatolik', 'error');
+    }
+  },
+
+  openWaitingAssignModal(entryId) {
+    const entry = (this.state.waitingRoom?.entries || []).find(x => x.id === entryId);
+    if (!entry) return;
+    this.closeAdminModal('adminWaitingAssignModal');
+    this.initAdminClubPicker('wrassign', '', null);
+    const curCode = this.state.activeLeagueCode || 'A';
+    const displayName = entry.username ? `@${entry.username}` : (entry.first_name || `ID_${entry.telegram_id}`);
+    const divs = this.state.divisions || [];
+
+    const html = `
+      <div class="modal-overlay ui-dialog-overlay" id="adminWaitingAssignModal" onclick="if(event.target===this) AdminView.closeAdminModal('adminWaitingAssignModal')">
+        <div class="modal-dialog" style="max-width:440px;text-align:left;">
+          <span class="admin-eyebrow">KUTUV ZALIDAN QABUL (#${entry.position})</span>
+          <h3 style="margin-top:3px;">${this.escape(displayName)}</h3>
+          <p style="margin-bottom:10px;">${entry.favorite_club ? `Sevimli klubi: <b>${this.escape(entry.favorite_club)}</b>. ` : ''}Liga va bo'sh klubni tanlang:</p>
+
+          <form onsubmit="AdminView.submitWaitingAssign(event, ${entry.id})">
+            <div class="form-group">
+              <label class="form-label" for="wrAssignLeagueSelect">Liga</label>
+              <select id="wrAssignLeagueSelect" class="form-control">
+                ${['A', 'B', 'C', 'D'].map(c => {
+                  const d = divs.find(x => x.code === c);
+                  const cntTxt = d ? ` (${d.active_count}/${d.participant_limit})` : '';
+                  return `<option value="${c}" ${c === curCode ? 'selected' : ''}>${c} Liga${cntTxt}</option>`;
+                }).join('')}
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label">Bo'sh klubni tanlang</label>
+              ${this.renderAdminClubPickerHtml('wrassign', 'wrAssignClubId')}
+            </div>
+
+            <div class="ui-dialog-actions">
+              <button type="button" class="pill ui-dialog-btn" onclick="AdminView.closeAdminModal('adminWaitingAssignModal')">Bekor qilish</button>
+              <button type="submit" id="btnSubmitWrAssign" class="pill on ui-dialog-btn">Ligaga qo'shish</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+  },
+
+  async submitWaitingAssign(e, entryId) {
+    e.preventDefault();
+    const league_code = document.getElementById('wrAssignLeagueSelect')?.value || 'A';
+    const club_id = document.getElementById('wrAssignClubId')?.value || '';
+    if (!club_id) {
+      UI.toast("Iltimos, avval bo'sh klubni tanlang.", 'warning');
+      return;
+    }
+    const btn = document.getElementById('btnSubmitWrAssign');
+    if (btn) { btn.disabled = true; btn.textContent = "Qo'shilmoqda..."; }
+    try {
+      const res = await API.adminAssignWaitingRoom(entryId, { league_code, club_id });
+      this.closeAdminModal('adminWaitingAssignModal');
+      try { window.TelegramService?.haptic('success'); } catch (e2) {}
+      UI.toast(res.message || "O'yinchi ligaga qo'shildi!", 'success', 4500);
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || "Qo'shishda xatolik", 'error');
+      if (btn) { btn.disabled = false; btn.textContent = "Ligaga qo'shish"; }
+    }
+  },
+
+  async deleteWaitingRoomEntry(entryId) {
+    const ok = await UI.confirm("Ushbu foydalanuvchini kutuv zalidan o'chirmoqchimisiz?", {
+      title: "Kutuv zalidan o'chirish",
+      confirmText: "O'chirish",
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      const res = await API.adminDeleteWaitingRoom(entryId);
+      UI.toast(res.message || "O'chirildi", 'success');
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || "O'chirishda xatolik", 'error');
+    }
   },
 
   // =========================================================================
@@ -1275,6 +1461,7 @@ const AdminView = {
               <span class="text-loss">${st.lost} M</span>
               <span class="dot-sep">•</span>
               <strong class="text-white">${st.points} ochko</strong>
+              ${Number(p.penalty_points) > 0 ? `<span class="admin-badge badge-loss" style="margin-left:5px;font-size:10px;">-${p.penalty_points} jarima</span>` : ''}
             </div>
           </div>
           <div class="admin-player-actions" style="flex-direction:column;align-items:stretch;">
@@ -1283,7 +1470,10 @@ const AdminView = {
               <button type="button" class="admin-mini-btn ${!hasUsername ? 'btn-warn-outline' : ''}" onclick="AdminView.openEditUsernameModal(${p.id})" title="Telegram @username tahrirlash">@user</button>
               <button type="button" class="admin-mini-btn ${isVip ? 'btn-accent' : ''}" onclick="AdminView.openVipAssignModal(${p.id})">VIP</button>
             </div>
-            <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.openKickPlayerModal(${p.id})">Chiqarish</button>
+            <div style="display:flex;gap:5px;">
+              <button type="button" class="admin-mini-btn btn-warn-outline" style="flex:1;" onclick="AdminView.openPenaltyModal(${p.id})" title="Jadvaldan -3 ochko jarima ayirish">-3 ochko</button>
+              <button type="button" class="admin-mini-btn btn-danger-outline" style="flex:1;" onclick="AdminView.openKickPlayerModal(${p.id})">Chiqarish</button>
+            </div>
           </div>
         </div>
       `;
@@ -1664,6 +1854,55 @@ const AdminView = {
     }
   },
 
+  openPenaltyModal(participantId) {
+    const p = this.state.active.find(x => x.id === participantId);
+    if (!p) return;
+    this.closeAdminModal('adminPenaltyModal');
+    const curPen = Number(p.penalty_points) || 0;
+    const html = `
+      <div class="modal-overlay ui-dialog-overlay" id="adminPenaltyModal" onclick="if(event.target===this) AdminView.closeAdminModal('adminPenaltyModal')">
+        <div class="modal-dialog" style="max-width:420px;text-align:left;">
+          <span class="admin-eyebrow text-loss">JARIMA • OCHKO AYIRISH</span>
+          <h3 style="margin-top:3px;">${this.escape(p.club_name || p.player_name)}</h3>
+          <p>${this.escape(p.player_name)} • Hozirgi jarima: <b>-${curPen} ochko</b></p>
+          <form onsubmit="AdminView.submitPlayerPenalty(event, ${p.id})">
+            <div class="form-group">
+              <label class="form-label" for="penaltyPointsInput">Ayiriladigan ochko</label>
+              <input type="number" id="penaltyPointsInput" class="form-control" min="1" max="30" value="3" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="penaltyReasonInput">Jarima sababi (o'yinchiga botdan yuboriladi)</label>
+              <textarea id="penaltyReasonInput" class="form-control" rows="3" maxlength="240" required>Yutqazgan o'yinni 2 marta qasddan tasdiqlamaganlik uchun</textarea>
+            </div>
+            <div class="ui-dialog-actions">
+              <button type="button" class="pill ui-dialog-btn" onclick="AdminView.closeAdminModal('adminPenaltyModal')">Bekor qilish</button>
+              <button type="submit" id="btnSubmitPenalty" class="pill ui-dialog-btn ui-btn-danger-solid">-3 ochko ayirish</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+  },
+
+  async submitPlayerPenalty(e, participantId) {
+    e.preventDefault();
+    const pts = parseInt(document.getElementById('penaltyPointsInput')?.value || '3', 10) || 3;
+    const reason = (document.getElementById('penaltyReasonInput')?.value || '').trim();
+    const btn = document.getElementById('btnSubmitPenalty');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
+    try {
+      const res = await API.adminApplyPenalty(participantId, pts, reason);
+      this.closeAdminModal('adminPenaltyModal');
+      try { window.TelegramService?.haptic('success'); } catch (e2) {}
+      UI.toast(res.message || `-${pts} ochko jarima ayirildi`, 'success', 4200);
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || 'Jarima ayirishda xatolik', 'error');
+      if (btn) { btn.disabled = false; btn.textContent = `-${pts} ochko ayirish`; }
+    }
+  },
+
   openVipAssignModal(participantId) {
     const p = this.state.active.find(x => x.id === participantId);
     if (!p) return;
@@ -1671,15 +1910,15 @@ const AdminView = {
     UI.modal('adminVipModal', `
       <span class="tag-vip" style="font-size:11px;padding:3px 9px;display:inline-flex;align-items:center;gap:5px;">${UI.icon('crown', 13)} <span>VIP BOSHQARUVI</span></span>
       <h3 style="margin-top:8px;">${this.escape(p.player_name)}</h3>
-      <p>${this.escape(p.club_name || '')} • Hozirgi holat: <b>${cur === 'permanent' ? 'Butunlay VIP' : (cur === 'tournament' ? '1 turnir VIP' : 'Oddiy')}</b></p>
+      <p>${this.escape(p.club_name || '')} • Hozirgi holat: <b>${cur === 'permanent' ? '1 mavsum VIP' : (cur === 'tournament' ? 'Yarim mavsum VIP' : 'Oddiy')}</b></p>
       <div class="admin-kick-options">
         <button type="button" class="admin-kick-option ${cur === 'tournament' ? 'is-selected-opt' : ''}" onclick="AdminView.setPlayerVip(${p.id}, 'tournament')">
-          <strong style="display:inline-flex;align-items:center;gap:6px;">${UI.icon('crown', 14)} <span>1 turnir uchun VIP (29 000 so'm)</span></strong>
-          <small>Joriy turnir oxirigacha kelajak turlar + o'yin qoldirish ochiladi.</small>
+          <strong style="display:inline-flex;align-items:center;gap:6px;">${UI.icon('crown', 14)} <span>Yarim mavsum VIP (10 000 so'm)</span></strong>
+          <small>1 davra / 13 tur (Chellenj Liga g'olibiga bepul).</small>
         </button>
         <button type="button" class="admin-kick-option ${cur === 'permanent' ? 'is-selected-opt' : ''}" onclick="AdminView.setPlayerVip(${p.id}, 'permanent')">
-          <strong style="display:inline-flex;align-items:center;gap:6px;">${UI.icon('crown', 14)} <span>Butunlay VIP (49 000 so'm)</span></strong>
-          <small>Barcha mavsumlar uchun doimiy VIP maqomi.</small>
+          <strong style="display:inline-flex;align-items:center;gap:6px;">${UI.icon('crown', 14)} <span>1 mavsum VIP (20 000 so'm)</span></strong>
+          <small>To'liq 1 mavsum (Chempionlar Ligasi g'olibiga bepul).</small>
         </button>
         <button type="button" class="admin-kick-option is-danger" onclick="AdminView.setPlayerVip(${p.id}, 'none')">
           <strong>VIP ni olib tashlash</strong>
@@ -2186,7 +2425,7 @@ const AdminView = {
       <div class="admin-card ${pendingPayments.length > 0 ? 'admin-card-alert' : ''}" id="adminPaymentsQueueCard">
         <div class="admin-card-head">
           <div>
-            <span class="admin-eyebrow ${pendingPayments.length > 0 ? 'text-loss' : ''}">VIP (29 000 / 49 000) VA TO'LOV CHEKLARI</span>
+            <span class="admin-eyebrow ${pendingPayments.length > 0 ? 'text-loss' : ''}">VIP (10 000 / 20 000) VA TO'LOV CHEKLARI</span>
             <h3>Kutilayotgan cheklar (${pendingPayments.length})</h3>
           </div>
         </div>
@@ -2698,8 +2937,66 @@ const AdminView = {
     const notifCfg = this.state.notificationSettings || { reminders_enabled: true, events_enabled: true };
     const notifRemindersOn = notifCfg.reminders_enabled !== false;
     const notifEventsOn = notifCfg.events_enabled !== false;
+    const subCfg = this.state.subscriptionSettings || {
+      enabled: true,
+      channel_id: '@efootballleagueuz',
+      channel_url: 'https://t.me/efootballleagueuz',
+      group_id: '',
+      group_url: ''
+    };
 
     panel.innerHTML = `
+      <!-- Mandatory Subscription Settings Card (Channel + Group) -->
+      <div class="admin-card" id="adminSubscriptionSettingsCard">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">KANAL + GURUH TEKSHIRUVI</span>
+            <h3 style="display:flex;align-items:center;gap:7px;">
+              ${UI.icon('shield-check', 16)}
+              <span>Majburiy obuna</span>
+            </h3>
+          </div>
+          <span class="admin-badge ${subCfg.enabled ? 'badge-win' : 'badge-muted'}">${subCfg.enabled ? 'YOQILGAN' : "O'CHIK"}</span>
+        </div>
+
+        <form onsubmit="AdminView.saveSubscriptionSettings(event)">
+          <div class="admin-switches-box" style="margin-bottom:12px;">
+            <label class="admin-switch-row">
+              <div>
+                <strong>Majburiy obunani yoqish</strong>
+                <small>Adminlar avtomatik tekshiruvdan o'tadi</small>
+              </div>
+              <span class="admin-switch">
+                <input type="checkbox" id="setSubEnabled" ${subCfg.enabled ? 'checked' : ''} />
+                <span class="admin-switch-slider"></span>
+              </span>
+            </label>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="setSubChannelId">Rasmiy kanal (@username yoki -100... ID)</label>
+            <input type="text" id="setSubChannelId" class="form-control" value="${this.escape(subCfg.channel_id || '')}" placeholder="@efootballleagueuz" maxlength="100" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="setSubChannelUrl">Kanal havolasi (URL)</label>
+            <input type="text" id="setSubChannelUrl" class="form-control" value="${this.escape(subCfg.channel_url || '')}" placeholder="https://t.me/efootballleagueuz" maxlength="180" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="setSubGroupId">Rasmiy guruh (@username yoki -100... ID)</label>
+            <input type="text" id="setSubGroupId" class="form-control" value="${this.escape(subCfg.group_id || '')}" placeholder="@guruh_username yoki -1001234567890" maxlength="100" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="setSubGroupUrl">Guruh havolasi (Invite URL)</label>
+            <input type="text" id="setSubGroupUrl" class="form-control" value="${this.escape(subCfg.group_url || '')}" placeholder="https://t.me/+invite_link" maxlength="180" />
+          </div>
+
+          <button type="submit" id="btnSaveSubSettings" class="pill on" style="width:100%;min-height:40px;">
+            ${UI.icon('check', 15)}
+            <span>Obuna sozlamalarini saqlash</span>
+          </button>
+        </form>
+      </div>
+
       <!-- Auto-Notifications Toggle Card (4H) -->
       <div class="admin-card" id="adminNotificationsSettingsCard">
         <div class="admin-card-head">
@@ -2882,6 +3179,34 @@ const AdminView = {
         </div>
       </div>
     `;
+  },
+
+  async saveSubscriptionSettings(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btnSaveSubSettings');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
+    try {
+      const res = await API.adminUpdateSubscriptionSettings({
+        enabled: Boolean(document.getElementById('setSubEnabled')?.checked),
+        channel_id: (document.getElementById('setSubChannelId')?.value || '').trim(),
+        channel_url: (document.getElementById('setSubChannelUrl')?.value || '').trim(),
+        group_id: (document.getElementById('setSubGroupId')?.value || '').trim(),
+        group_url: (document.getElementById('setSubGroupUrl')?.value || '').trim()
+      });
+      if (res.subscriptionSettings) {
+        this.state.subscriptionSettings = res.subscriptionSettings;
+      }
+      try { window.TelegramService?.haptic('success'); } catch (e2) {}
+      UI.toast(res.message || 'Majburiy obuna sozlamalari saqlandi', 'success');
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || 'Saqlashda xatolik', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = `${UI.icon('check', 15)}<span>Obuna sozlamalarini saqlash</span>`;
+      }
+    }
   },
 
   async toggleNotificationSetting() {

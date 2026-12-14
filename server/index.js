@@ -116,6 +116,15 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
   }
 }));
 
+// Serve i18n JSON locale dictionaries (/locales/uz.json, /locales/pt.json)
+app.use('/locales', express.static(path.join(__dirname, '..', 'locales'), {
+  maxAge: 0,
+  etag: true,
+  setHeaders: (res) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  }
+}));
+
 // Serve uploaded screenshots
 app.use('/uploads', express.static(uploadsPath, {
   maxAge: '7d'
@@ -173,6 +182,9 @@ app.use('/api/playoffs', require('./routes/playoffs'));
 app.use('/api/brackets', require('./routes/brackets'));
 app.use('/api/vip', require('./routes/vip'));
 app.use('/api/puskas', require('./routes/puskas'));
+app.use('/api/subscription', require('./routes/subscription'));
+app.use('/api/waitlist', require('./routes/waitlist'));
+app.use('/api/user', require('./routes/user'));
 app.use('/api/admin', require('./routes/admin'));
 
 // Route Aliases

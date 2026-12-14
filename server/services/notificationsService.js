@@ -11,6 +11,7 @@
 const db = require('../db');
 const config = require('../config');
 const { sendTelegramNotification, createAppButton, escapeHtml } = require('./botNotifier');
+const { t, getUserLang } = require('./i18n');
 const { scheduleNeonSync } = require('./neonSync');
 const { calculateStandings } = require('./fixtureGenerator');
 
@@ -53,14 +54,15 @@ function formatClubWithUserHtml({ clubName, username, firstName, playerName, tel
 /**
  * Build opponent DM button (t.me/username or tg://user?id=ID) when available.
  */
-function buildOpponentDmButton({ username, telegramId } = {}) {
+function buildOpponentDmButton({ username, telegramId } = {}, lang = 'uz') {
   const cleanU = username ? String(username).trim().replace(/^@+/, '') : '';
+  const btnText = t(lang, 'bot.dmOpponentBtn');
   if (cleanU && cleanU.toLowerCase() !== 'undefined') {
-    return { text: '💬 Raqibga yozish', url: `https://t.me/${cleanU}` };
+    return { text: btnText, url: `https://t.me/${cleanU}` };
   }
   const cleanId = telegramId !== undefined && telegramId !== null ? String(telegramId).trim() : '';
   if (/^\d+$/.test(cleanId)) {
-    return { text: '💬 Raqibga yozish', url: `tg://user?id=${cleanId}` };
+    return { text: btnText, url: `tg://user?id=${cleanId}` };
   }
   return null;
 }
@@ -156,11 +158,11 @@ function isBlockedErr(errMsg = '') {
   return s.includes('403') || s.includes('blocked') || s.includes('chat not found') || s.includes('deactivated') || s.includes('forbidden');
 }
 
-function buildOpenAppRow(urlSuffix = '') {
+function buildOpenAppRow(urlSuffix = '', lang = 'uz') {
   const targetUrl = urlSuffix
     ? `${config.miniAppUrl}${config.miniAppUrl.includes('?') ? '&' : '?'}${urlSuffix}`
     : config.miniAppUrl;
-  return [createAppButton('🏆 Turnirni ochish', targetUrl)];
+  return [createAppButton(t(lang, 'bot.openAppBtn'), targetUrl)];
 }
 
 /**
@@ -260,19 +262,21 @@ async function notifyRoundCompleted(leagueId, roundNumber) {
       WHERE league_id = ? AND status = 'active' AND telegram_id IS NOT NULL
     `).all(league.id);
 
-    const playerMsg =
-      `🏁 <b>${escapeHtml(leagueName)} — ${roundNumber}-tur rasman yakunlandi!</b>\n\n` +
-      `Barcha natijalar jadvalga kiritildi. Keyingi tur ochilishi bilan sizga xabar beramiz.`;
-    const playerMarkup = {
-      inline_keyboard: [buildOpenAppRow('view=standings')]
-    };
-
     const batch = [];
     for (const p of players) {
       const tg = String(p.telegram_id || '').trim();
       if (!/^\d+$/.test(tg)) continue;
       if (hasEventLog(league.id, roundNumber, 0, tg, 'round_completed')) continue;
-      batch.push({ telegramId: tg, text: playerMsg, replyMarkup: playerMarkup });
+      const lang = getUserLang(db, tg);
+      const playerMsg = t(lang, 'bot.roundCompleted', {
+        league: escapeHtml(leagueName),
+        round: roundNumber
+      });
+      batch.push({
+        telegramId: tg,
+        text: playerMsg,
+        replyMarkup: { inline_keyboard: [buildOpenAppRow('view=standings', lang)] }
+      });
       recordEventLog(league.id, roundNumber, 0, tg, 'round_completed');
     }
 
@@ -330,16 +334,19 @@ async function notifyNewRoundOpened(leagueId, roundNumber, deadlineLabel = null)
         if (!/^\d+$/.test(tg)) continue;
         if (hasEventLog(league.id, roundNumber, m.id, tg, 'round_open')) continue;
 
+        const lang = getUserLang(db, tg);
         const oppTag = formatClubWithUserHtml(rec.opp);
-        const text =
-          `⚽ <b>${escapeHtml(leagueName)} — ${roundNumber}-tur ochildi!</b>\n\n` +
-          `Sizning raqibingiz: ${oppTag}\n` +
-          `Muddat: <b>${escapeHtml(dlText)}</b> gacha o'ynab hisobni kiriting!`;
+        const text = t(lang, 'bot.newRoundOpened', {
+          league: escapeHtml(leagueName),
+          round: roundNumber,
+          opponent: oppTag,
+          deadline: escapeHtml(dlText)
+        });
 
         const rows = [];
-        const dmBtn = buildOpponentDmButton(rec.opp);
+        const dmBtn = buildOpponentDmButton(rec.opp, lang);
         if (dmBtn) rows.push([dmBtn]);
-        rows.push(buildOpenAppRow(`match_id=${m.id}&view=matches`));
+        rows.push(buildOpenAppRow(`match_id=${m.id}&view=matches`, lang));
 
         batch.push({ telegramId: tg, text, replyMarkup: { inline_keyboard: rows } });
         recordEventLog(league.id, roundNumber, m.id, tg, 'round_open');
@@ -415,20 +422,19 @@ async function checkDailyTashkentReminders(nowDate = new Date()) {
         for (const rec of pairs) {
           const tg = String(rec.tg || '').trim();
           if (!/^\d+$/.test(tg)) continue;
+          const lang = getUserLang(db, tg);
           const oppTag = formatClubWithUserHtml(rec.opp);
 
-          const text = slot === '16'
-            ? `⏰ <b>Eslatma!</b> ${escapeHtml(leagueName)} ${curRound}-tur o'yiningiz hali o'ynalmadi.\n` +
-              `Raqib: ${oppTag}.\n` +
-              `Muddat: <b>bugun 23:30 gacha</b>.`
-            : `🚨 <b>Shoshilinch eslatma!</b> ${escapeHtml(leagueName)} ${curRound}-tur yakunlanishiga <b>2 soat 30 daqiqa</b> qoldi (23:30 gacha).\n` +
-              `Raqib: ${oppTag}.\n` +
-              `O'ynalmasa texnik mag'lubiyat (0:3) yozilishi mumkin!`;
+          const text = t(lang, slot === '16' ? 'bot.reminder16' : 'bot.reminder21', {
+            league: escapeHtml(leagueName),
+            round: curRound,
+            opponent: oppTag
+          });
 
           const rows = [];
-          const dmBtn = buildOpponentDmButton(rec.opp);
+          const dmBtn = buildOpponentDmButton(rec.opp, lang);
           if (dmBtn) rows.push([dmBtn]);
-          rows.push(buildOpenAppRow(`match_id=${m.id}&view=matches`));
+          rows.push(buildOpenAppRow(`match_id=${m.id}&view=matches`, lang));
 
           batch.push({ telegramId: tg, text, replyMarkup: { inline_keyboard: rows } });
         }
@@ -497,16 +503,18 @@ async function notifyLeagueDrawGenerated(leagueId, deadlineLabel = null) {
       for (const rec of pairs) {
         const tg = String(rec.tg || '').trim();
         if (!/^\d+$/.test(tg)) continue;
+        const lang = getUserLang(db, tg);
         const oppTag = formatClubWithUserHtml(rec.opp);
-        const text =
-          `🎲 <b>${escapeHtml(leagueName)} qur'asi tashlandi!</b>\n\n` +
-          `1-turdagi raqibingiz: ${oppTag}\n` +
-          `Muddat: <b>${escapeHtml(dlText)}</b> gacha o'ynab natijani kiriting!`;
+        const text = t(lang, 'bot.drawGenerated', {
+          league: escapeHtml(leagueName),
+          opponent: oppTag,
+          deadline: escapeHtml(dlText)
+        });
 
         const rows = [];
-        const dmBtn = buildOpponentDmButton(rec.opp);
+        const dmBtn = buildOpponentDmButton(rec.opp, lang);
         if (dmBtn) rows.push([dmBtn]);
-        rows.push(buildOpenAppRow(`match_id=${m.id}&view=matches`));
+        rows.push(buildOpenAppRow(`match_id=${m.id}&view=matches`, lang));
 
         batch.push({ telegramId: tg, text, replyMarkup: { inline_keyboard: rows } });
       }
@@ -752,22 +760,26 @@ async function notifySeasonCompleted(leagueId, precomputedStandings = null) {
       if (!/^\d+$/.test(tg)) continue;
       if (hasEventLog(league.id, 0, 0, tg, 'season_completed')) continue;
 
+      const lang = getUserLang(db, tg);
       let qualLine = '';
       if (row.rank >= 1 && row.rank <= 4) {
-        qualLine = `\n\nTabriklaymiz! Siz <b>Chempionlar Ligasiga</b> yo'llanma oldingiz!`;
+        qualLine = t(lang, 'bot.qualUcl');
       } else if (row.rank >= 5 && row.rank <= 8) {
-        qualLine = `\n\nSiz <b>Chellenj Ligaga</b> yo'llanma oldingiz!`;
+        qualLine = t(lang, 'bot.qualChallenge');
       }
 
-      const text =
-        `🏆 <b>${escapeHtml(leagueName)} mavsumi yakunlandi!</b>\n\n` +
-        `Chempion: ${champTag}\n` +
-        `Sizning yakuniy o'rningiz: <b>${row.rank}-o'rin</b> (<b>${row.points || 0}</b> ochko)${qualLine}`;
+      const text = t(lang, 'bot.seasonCompleted', {
+        league: escapeHtml(leagueName),
+        champion: champTag,
+        rank: row.rank,
+        points: row.points || 0,
+        qualLine
+      });
 
       batch.push({
         telegramId: tg,
         text,
-        replyMarkup: { inline_keyboard: [buildOpenAppRow('view=standings')] }
+        replyMarkup: { inline_keyboard: [buildOpenAppRow('view=standings', lang)] }
       });
       recordEventLog(league.id, 0, 0, tg, 'season_completed');
     }
@@ -807,31 +819,42 @@ async function notifyMatchDisputed(match, disputerIsHome, reasonText = '') {
       ? `${match.home_score} : ${match.away_score}`
       : '— : —';
 
-    const msgText =
-      `⚠️ <b>Natija rad etildi (Bahsli o'yin)</b>\n\n` +
-      `Liga: <b>${escapeHtml(leagueName)}</b> | <b>${match.round}-tur</b>\n` +
-      `Juftlik: ${homeTag} vs ${awayTag}\n` +
-      `Kiritilgan hisob: <b>${escapeHtml(scoreStr)}</b>\n` +
-      `Holat: Natija rad etildi (Bahsli o'yin)\n` +
-      `Rad etgan tomon: ${disputerTag}` +
-      (reasonText ? `\nSabab: <i>${escapeHtml(reasonText)}</i>` : '');
+    const reasonLine = reasonText ? `\nSabab: <i>${escapeHtml(reasonText)}</i>` : '';
+    const adminMsgText = t('uz', 'bot.scoreDisputed', {
+      league: escapeHtml(leagueName),
+      round: match.round,
+      home: homeTag,
+      away: awayTag,
+      score: escapeHtml(scoreStr),
+      disputer: disputerTag,
+      reasonLine
+    });
 
     const adminMarkup = {
       inline_keyboard: [[createAppButton('⚙️ Admin Panelda ko‘rish', `${config.miniAppUrl}?tab=admin`)]]
     };
-    const playerMarkup = {
-      inline_keyboard: [buildOpenAppRow(`match_id=${match.id}&view=matches`)]
-    };
 
     // Notify all admins
     for (const aId of (config.adminId || [])) {
-      await safeSendDm(aId, msgText, adminMarkup);
+      await safeSendDm(aId, adminMsgText, adminMarkup);
     }
 
-    // Notify the other player whose submitted score was rejected
+    // Notify the other player whose submitted score was rejected (in their own language)
     const otherTg = disputerIsHome ? match.away_tg : match.home_tg;
     if (otherTg && /^\d+$/.test(String(otherTg))) {
-      await safeSendDm(otherTg, msgText, playerMarkup);
+      const otherLang = getUserLang(db, otherTg);
+      const otherMsgText = t(otherLang, 'bot.scoreDisputed', {
+        league: escapeHtml(leagueName),
+        round: match.round,
+        home: homeTag,
+        away: awayTag,
+        score: escapeHtml(scoreStr),
+        disputer: disputerTag,
+        reasonLine
+      });
+      await safeSendDm(otherTg, otherMsgText, {
+        inline_keyboard: [buildOpenAppRow(`match_id=${match.id}&view=matches`, otherLang)]
+      });
     }
   } catch (err) {
     console.warn('[Notifications] notifyMatchDisputed xatoligi:', err.message);
@@ -842,15 +865,16 @@ async function notifyTechnicalLoss({ telegramId, roundNumber, techLossesTotal })
   try {
     const tg = String(telegramId || '').trim();
     if (!/^\d+$/.test(tg)) return;
+    const lang = getUserLang(db, tg);
     const total = Math.max(1, Number(techLossesTotal) || 1);
     let extra = '';
     if (total === 2) {
-      extra = `\n\n⚠️ <b>Diqqat! Yana 1 ta texnik mag'lubiyat olsangiz turnirdan chetlatilasiz!</b>`;
+      extra = t(lang, 'bot.techLossWarn2');
     } else if (total >= 3) {
-      extra = `\n\n🚫 <b>3 ta texnik mag'lubiyat sabab turnirdan chetlatildingiz.</b>`;
+      extra = t(lang, 'bot.techLossExpel');
     }
-    const text = `⚠️ Sizga <b>${roundNumber}-tur</b> uchun texnik mag'lubiyat (<b>0:3</b>) yozildi (Jami: <b>${total}/3</b>).${extra}`;
-    await safeSendDm(tg, text, { inline_keyboard: [buildOpenAppRow('view=standings')] });
+    const text = t(lang, 'bot.techLoss', { round: roundNumber, total, extra });
+    await safeSendDm(tg, text, { inline_keyboard: [buildOpenAppRow('view=standings', lang)] });
   } catch (err) {
     console.warn('[Notifications] notifyTechnicalLoss xatoligi:', err.message);
   }
@@ -860,10 +884,12 @@ async function notifyAdminPostponedMatch(match) {
   try {
     const homeClub = escapeHtml(match.home_club || match.home_club_name || match.home_name || 'Mezbon');
     const awayClub = escapeHtml(match.away_club || match.away_club_name || match.away_name || 'Mehmon');
-    const text = `⏸️ Sizning <b>${match.round}-turdagi</b> <b>${homeClub}</b> vs <b>${awayClub}</b> o'yiningiz admin tomonidan <b>QOLDIRILDI</b>.`;
-    const markup = { inline_keyboard: [buildOpenAppRow('view=matches')] };
-    if (match.home_tg) await safeSendDm(match.home_tg, text, markup);
-    if (match.away_tg) await safeSendDm(match.away_tg, text, markup);
+    for (const tgId of [match.home_tg, match.away_tg]) {
+      if (!tgId || !/^\d+$/.test(String(tgId))) continue;
+      const lang = getUserLang(db, tgId);
+      const text = t(lang, 'bot.adminPostponed', { round: match.round, home: homeClub, away: awayClub });
+      await safeSendDm(tgId, text, { inline_keyboard: [buildOpenAppRow('view=matches', lang)] });
+    }
   } catch (err) {
     console.warn('[Notifications] notifyAdminPostponedMatch xatoligi:', err.message);
   }

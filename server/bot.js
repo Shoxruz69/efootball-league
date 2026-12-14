@@ -2,6 +2,8 @@ const { Telegraf, Markup } = require('telegraf');
 const config = require('./config');
 const db = require('./db');
 const { setBotInstance, createAppButton, escapeHtml } = require('./services/botNotifier');
+const { t, getUserLang, normalizeLang } = require('./services/i18n');
+const { checkUserSubscription } = require('./services/subscriptionService');
 const { approvePaymentRequest, rejectPaymentRequest, formatCurrencyAmount } = require('./services/paymentService');
 const { analyzeMatchScreenshot } = require('./services/ocrService');
 const { scheduleNeonSync } = require('./services/neonSync');
@@ -208,17 +210,91 @@ function initBot() {
     );
   }
 
-  // /start command
+  // Helper: Send Language Chooser (UZ / PT-BR)
+  async function sendLanguagePicker(ctx) {
+    await ctx.reply(t('uz', 'bot.chooseLanguage'), {
+      parse_mode: 'HTML',
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: "🇺🇿 O'zbekcha", callback_data: 'set_lang_uz' },
+            { text: '🇧🇷 Português (BR)', callback_data: 'set_lang_pt' }
+          ]
+        ]
+      }
+    });
+  }
+
+  // Helper: Send Mandatory Subscription Prompt (Channel + Group + Verify callback)
+  async function sendSubscriptionPrompt(ctx, lang, subStatus) {
+    const rows = [];
+    if (subStatus?.channel?.configured && subStatus?.channel?.url && !subStatus.channel.subscribed) {
+      rows.push([{ text: t(lang, 'bot.subChannelBtn'), url: subStatus.channel.url }]);
+    } else if (subStatus?.channel?.configured && subStatus?.channel?.url) {
+      rows.push([{ text: `✅ ${t(lang, 'bot.subChannelBtn')}`, url: subStatus.channel.url }]);
+    }
+    if (subStatus?.group?.configured && subStatus?.group?.url && !subStatus.group.subscribed) {
+      rows.push([{ text: t(lang, 'bot.subGroupBtn'), url: subStatus.group.url }]);
+    } else if (subStatus?.group?.configured && subStatus?.group?.url) {
+      rows.push([{ text: `✅ ${t(lang, 'bot.subGroupBtn')}`, url: subStatus.group.url }]);
+    }
+    rows.push([{ text: t(lang, 'bot.subCheckBtn'), callback_data: 'check_subscription' }]);
+
+    await ctx.reply(t(lang, 'bot.subRequired'), {
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: rows }
+    });
+  }
+
+  // Helper: Send Localized Welcome Menu
+  async function sendWelcomeMenu(ctx, lang) {
+    const user = ctx.from;
+    const miniAppUrl = config.miniAppUrl;
+    const isAdmin = isBotAdmin(user?.id);
+    const firstName = escapeHtml(user?.first_name || (lang === 'pt' ? 'jogador' : "do'stim"));
+
+    if (miniAppUrl && miniAppUrl.startsWith('https://')) {
+      ctx.setChatMenuButton({
+        type: 'web_app',
+        text: t(lang, 'bot.openAppBtn'),
+        web_app: { url: miniAppUrl }
+      }).catch(() => {});
+    }
+
+    const inlineKeyboard = [
+      [createAppButton(t(lang, 'bot.openAppBtn'), miniAppUrl)],
+      [
+        { text: t(lang, 'bot.rulesBtn'), callback_data: 'rules_and_guide' },
+        { text: t(lang, 'bot.changeLangBtn'), callback_data: 'open_lang_picker' }
+      ]
+    ];
+
+    if (isAdmin) {
+      inlineKeyboard.push([
+        createAppButton(t(lang, 'bot.adminPanelBtn'), buildMiniAppUrl({ tab: 'admin' }))
+      ]);
+      inlineKeyboard.push([
+        { text: t(lang, 'bot.broadcastBtn'), callback_data: 'admin_broadcast' }
+      ]);
+    }
+
+    await ctx.reply(t(lang, 'bot.welcome', { name: firstName }), {
+      parse_mode: 'HTML',
+      reply_markup: { inline_keyboard: inlineKeyboard }
+    });
+  }
+
+  // /start command (Language Selection for new users + Mandatory Subscription check + Localized Welcome)
   bot.start(async (ctx) => {
     const user = ctx.from;
+    const isAdmin = isBotAdmin(user?.id);
+    const isNewUser = !db.hasBotUser(user?.id);
+
     if (db.upsertBotUser(user)) {
       scheduleNeonSync('bot_start_upsert_user');
     }
     autoLinkParticipantByUsername(user);
     syncParticipantTelegramProfile(user);
-    const miniAppUrl = config.miniAppUrl;
-    const isAdmin = isBotAdmin(user?.id);
-    const firstName = escapeHtml(user?.first_name || 'do‘stim');
 
     // Reset any stale broadcast session on fresh /start
     if (isAdmin && user?.id) {
@@ -228,56 +304,69 @@ function initBot() {
       }
     }
 
-    const welcomeText = `👋 <b>Assalomu alaykum, ${firstName}!</b>\n\n` +
-      `⚽ <b>EFOOTBALL SUPERLIGA</b> rasmiy Telegram botiga xush kelibsiz!\n\n` +
-      `Bu yerda siz A, B, C, D ligalarida ishtirok etishingiz, turnir jadvali va taqvimni kuzatishingiz, ` +
-      `o‘yin natijalarini skrinshot bilan kiritishingiz hamda Chempionlar Ligasi va Chellenj Liga uchun kurashishingiz mumkin.\n\n` +
-      `📌 <b>Imkoniyatlar:</b>\n` +
-      `• Turnir jadvali, taqvim va pley-off setkasi\n` +
-      `• O‘yin natijalarini kiritish va tasdiqlash\n` +
-      `• Raqib lichkasiga tezkor o‘tish va Puskas gollari\n` +
-      `• Rasmiy reglament va 1 daqiqalik video qo‘llanma\n\n` +
-      `Turnirda qatnashish va jadvalni ko‘rish uchun quyidagi tugmani bosing:`;
-
-    // Ensure chat menu button is set for this chat with the HTTPS URL
-    if (miniAppUrl && miniAppUrl.startsWith('https://')) {
-      ctx.setChatMenuButton({
-        type: 'web_app',
-        text: '🏆 Turnirni ochish',
-        web_app: { url: miniAppUrl }
-      }).catch(() => { });
+    if (isNewUser && !isAdmin) {
+      await sendLanguagePicker(ctx);
+      return;
     }
 
-    const inlineKeyboard = [
-      [
-        createAppButton('🏆 Turnirni ochish', miniAppUrl)
-      ],
-      [
-        {
-          text: '📋 Qoidalar va yo‘riqnoma',
-          callback_data: 'rules_and_guide'
-        }
-      ]
-    ];
-
-    if (isAdmin) {
-      inlineKeyboard.push([
-        createAppButton('⚙️ Admin Panelni ochish', buildMiniAppUrl({ tab: 'admin' }))
-      ]);
-      inlineKeyboard.push([
-        {
-          text: '📢 Xabar yuborish (Rassilka)',
-          callback_data: 'admin_broadcast'
-        }
-      ]);
+    const lang = getUserLang(db, user?.id);
+    const sub = await checkUserSubscription(user?.id, { isAdmin, forceRefresh: true });
+    if (!sub.subscribed) {
+      await sendSubscriptionPrompt(ctx, lang, sub);
+      return;
     }
 
-    await ctx.reply(welcomeText, {
-      parse_mode: 'HTML',
-      reply_markup: {
-        inline_keyboard: inlineKeyboard
-      }
-    });
+    await sendWelcomeMenu(ctx, lang);
+  });
+
+  // /lang command & language switcher callbacks
+  bot.command('lang', async (ctx) => {
+    if (db.upsertBotUser(ctx.from)) scheduleNeonSync('bot_lang_cmd');
+    await sendLanguagePicker(ctx);
+  });
+
+  bot.action('open_lang_picker', async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    await sendLanguagePicker(ctx);
+  });
+
+  bot.action(/^set_lang_(uz|pt)$/, async (ctx) => {
+    const chosen = normalizeLang(ctx.match[1]);
+    const user = ctx.from;
+    const isAdmin = isBotAdmin(user?.id);
+    db.upsertBotUser(user);
+    db.setUserLanguage(user?.id, chosen);
+    scheduleNeonSync('bot_set_language');
+
+    await ctx.answerCbQuery().catch(() => {});
+    try {
+      await ctx.editMessageText(t(chosen, 'bot.langUpdated'), { parse_mode: 'HTML' });
+    } catch (e) {
+      await ctx.reply(t(chosen, 'bot.langUpdated'), { parse_mode: 'HTML' }).catch(() => {});
+    }
+
+    const sub = await checkUserSubscription(user?.id, { isAdmin, forceRefresh: true });
+    if (!sub.subscribed) {
+      await sendSubscriptionPrompt(ctx, chosen, sub);
+      return;
+    }
+    await sendWelcomeMenu(ctx, chosen);
+  });
+
+  bot.action('check_subscription', async (ctx) => {
+    const user = ctx.from;
+    const isAdmin = isBotAdmin(user?.id);
+    const lang = getUserLang(db, user?.id);
+    const sub = await checkUserSubscription(user?.id, { isAdmin, forceRefresh: true });
+
+    if (!sub.subscribed) {
+      await ctx.answerCbQuery(t(lang, 'bot.subNotYetAlert'), { show_alert: true }).catch(() => {});
+      return;
+    }
+
+    await ctx.answerCbQuery(t(lang, 'bot.subSuccessAlert')).catch(() => {});
+    try { await ctx.deleteMessage(); } catch (e) {}
+    await sendWelcomeMenu(ctx, lang);
   });
 
   // /cancel command: clears admin's active broadcast state at any stage

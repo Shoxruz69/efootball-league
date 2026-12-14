@@ -35,6 +35,7 @@ const TABLES_CONFIG = [
       'club_id', 'club_name', 'club_badge_color', 'avatar_url',
       'vip_type', 'vip_expires_at', 'tech_losses',
       'base_played', 'base_won', 'base_drawn', 'base_lost', 'base_gf', 'base_ga', 'base_points',
+      'penalty_points', 'language',
       'status', 'waitlist_order', 'registered_at'
     ]
   },
@@ -112,7 +113,12 @@ const TABLES_CONFIG = [
   {
     name: 'bot_users',
     pk: 'telegram_id',
-    cols: ['telegram_id', 'username', 'first_name', 'is_blocked', 'created_at', 'last_seen_at']
+    cols: ['telegram_id', 'username', 'first_name', 'language', 'is_blocked', 'created_at', 'last_seen_at']
+  },
+  {
+    name: 'waiting_room',
+    pk: 'id',
+    cols: ['id', 'telegram_id', 'username', 'first_name', 'favorite_club', 'status', 'assigned_league_code', 'assigned_club_id', 'created_at', 'updated_at']
   }
 ];
 
@@ -171,6 +177,8 @@ const PG_SCHEMA_SQL = `
     base_gf INTEGER NOT NULL DEFAULT 0,
     base_ga INTEGER NOT NULL DEFAULT 0,
     base_points INTEGER NOT NULL DEFAULT 0,
+    penalty_points INTEGER NOT NULL DEFAULT 0,
+    language TEXT NOT NULL DEFAULT 'uz',
     status TEXT NOT NULL DEFAULT 'active',
     waitlist_order INTEGER DEFAULT 0,
     registered_at TEXT
@@ -344,12 +352,29 @@ const PG_SCHEMA_SQL = `
     telegram_id TEXT PRIMARY KEY,
     username TEXT,
     first_name TEXT,
+    language TEXT NOT NULL DEFAULT 'uz',
     is_blocked INTEGER NOT NULL DEFAULT 0,
     created_at TEXT,
     last_seen_at TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS waiting_room (
+    id INTEGER PRIMARY KEY,
+    telegram_id TEXT NOT NULL UNIQUE,
+    username TEXT,
+    first_name TEXT,
+    favorite_club TEXT DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'waiting',
+    assigned_league_code TEXT,
+    assigned_club_id TEXT,
+    created_at TEXT,
+    updated_at TEXT
+  );
+
   ALTER TABLE leagues ADD COLUMN IF NOT EXISTS round_completed INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE participants ADD COLUMN IF NOT EXISTS penalty_points INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE participants ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'uz';
+  ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'uz';
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS home_postpone_req INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS away_postpone_req INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS reminded16_at TEXT;
