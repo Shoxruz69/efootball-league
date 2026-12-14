@@ -27,6 +27,11 @@ const {
 const { getClubById, resolveClub, CLUBS, CLUB_CATEGORIES } = require('../../data/clubs');
 const { buildGroupTables, enrichCupMatch } = require('./cups');
 const { generatePlayoffBracket, advancePlayoffMatch } = require('../services/playoffService');
+const {
+  getLeagueSlotDiagnostics,
+  replaceLeagueSlot,
+  autoInheritOrphanedSlot
+} = require('../services/slotService');
 
 // 1. Web Admin Login Endpoint (Password Authentication)
 router.post('/login', (req, res) => {
@@ -122,7 +127,8 @@ router.get('/overview', (req, res) => {
         postpones: [],
         puskasPending: [],
         cups: { ucl: null, challenge: null },
-        clubs: []
+        clubs: [],
+        slotDiagnostics: { orphanedSlots: [], unassignedPlayers: [], activePlayers: [] }
       });
     }
 
@@ -306,11 +312,83 @@ router.get('/overview', (req, res) => {
         challenge: loadCup('challenge')
       },
       clubs: getClubsAvailability(league.id),
-      clubCategories: CLUB_CATEGORIES
+      clubCategories: CLUB_CATEGORIES,
+      slotDiagnostics: getLeagueSlotDiagnostics(league.id)
     });
   } catch (err) {
     console.error('Admin overview xatoligi:', err);
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 4a-2. League Slot Diagnostics (orphaned match slots & active players with 0 unplayed matches)
+router.get('/slots', (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmagan.' });
+    }
+    const requestedCode = req.query.league || req.query.code || 'A';
+    const league = resolveLeague(requestedCode);
+    if (!league) {
+      return res.status(404).json({ success: false, message: 'Liga topilmadi.' });
+    }
+    const diag = getLeagueSlotDiagnostics(league.id);
+    res.json({
+      success: true,
+      leagueId: league.id,
+      leagueCode: (league.code || 'A').toUpperCase(),
+      ...diag
+    });
+  } catch (err) {
+    console.error('Slot diagnostikasi xatoligi:', err);
+    res.status(500).json({ success: false, message: 'Slot ma‘lumotlarini yuklashda xatolik: ' + err.message });
+  }
+});
+
+// 4a-3. Manual 1-Click Replace Orphaned Match Slot (Admin only, NO re-draw, preserves finished matches)
+router.post('/replace-slot', (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ruxsat berilmagan. Ushbu amal faqat adminlar uchun.'
+      });
+    }
+
+    const body = req.body || {};
+    const leagueInput = body.league || body.league_code || body.league_id || req.query.league || 'A';
+    const oldPlayerId = body.oldPlayerId ?? body.old_player_id;
+    const newPlayerId = body.newPlayerId ?? body.new_player_id;
+    const includeCompleted = Boolean(body.includeCompleted ?? body.include_completed ?? false);
+
+    const league = resolveLeague(leagueInput);
+    if (!league) {
+      return res.status(404).json({ success: false, message: 'Tanlangan liga topilmadi.' });
+    }
+
+    const result = replaceLeagueSlot(league.id, oldPlayerId, newPlayerId, { includeCompleted });
+    const leagueCode = (league.code || 'A').toUpperCase();
+
+    broadcast({ type: 'participants_updated', leagueId: league.id, leagueCode });
+    broadcast({ type: 'standings_updated', leagueId: league.id, leagueCode });
+    broadcast({ type: 'match_event', leagueId: league.id, leagueCode, reason: 'slot_replaced' });
+
+    const oldLabel = result.oldSlot?.club_name || result.oldSlot?.player_name || `#${result.oldPlayerId}`;
+    const newLabel = result.newPlayer?.club_name
+      ? `${result.newPlayer.club_name} (${result.newPlayer.player_name})`
+      : result.newPlayer?.player_name || `#${result.newPlayerId}`;
+
+    res.json({
+      ...result,
+      leagueCode,
+      message: result.replacedMatchesCount > 0
+        ? `${leagueCode} Liga: ${oldLabel} → ${newLabel} (${result.replacedMatchesCount} ta ${includeCompleted ? '' : "o'ynalmagan "}o'yin o'tkazildi)!`
+        : `${oldLabel} → ${newLabel}: o'tkazish uchun o'ynalmagan o'yin topilmadi (eski slot tozalandi).`
+    });
+  } catch (err) {
+    console.error('Slot almashtirishda xatolik:', err);
+    const statusCode = err.statusCode || 500;
+    res.status(statusCode).json({ success: false, message: err.message || 'Slot almashtirishda xatolik.' });
   }
 });
 
@@ -824,6 +902,7 @@ router.post('/waiting-room/:id/assign', async (req, res) => {
     const playerName = cleanU ? `@${cleanU}` : (entry.first_name || `ID_${telegramId}`);
     const userLang = db.getUserLanguage(telegramId);
 
+    let assignedParticipantId = null;
     const assignTx = db.transaction(() => {
       const existing = db.prepare('SELECT id FROM participants WHERE league_id = ? AND telegram_id = ? LIMIT 1').get(league.id, telegramId);
       if (existing) {
@@ -841,13 +920,15 @@ router.post('/waiting-room/:id/assign', async (req, res) => {
               registered_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `).run(cleanU, entry.first_name || null, playerName, club.id, club.name, club.color, userLang, existing.id);
+        assignedParticipantId = existing.id;
       } else {
-        db.prepare(`
+        const ins = db.prepare(`
           INSERT INTO participants (
             league_id, telegram_id, username, first_name, player_name,
             club_id, club_name, club_badge_color, language, status, waitlist_order
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
         `).run(league.id, telegramId, cleanU, entry.first_name || null, playerName, club.id, club.name, club.color, userLang);
+        assignedParticipantId = ins.lastInsertRowid;
       }
 
       db.prepare(`
@@ -858,16 +939,32 @@ router.post('/waiting-room/:id/assign', async (req, res) => {
     });
     assignTx();
 
+    // Auto-inherit any orphaned unplayed match slot in the assigned league
+    let inherited = { inherited: false, count: 0 };
+    if (assignedParticipantId) {
+      try {
+        inherited = autoInheritOrphanedSlot(league.id, assignedParticipantId);
+      } catch (slotErr) {
+        console.warn('Auto-inherit slot warning (waiting-room assign):', slotErr.message);
+      }
+    }
+
     broadcast({ type: 'standings_updated', leagueId: league.id });
     broadcast({ type: 'participants_updated', leagueId: league.id });
     broadcast({ type: 'waitlist_updated' });
+    if (inherited.count > 0) {
+      broadcast({ type: 'match_event', leagueId: league.id, reason: 'slot_inherited' });
+    }
 
     if (/^\d+$/.test(telegramId)) {
       const divLabel = `${(league.code || 'A').toUpperCase()} Liga`;
-      const msg = t(userLang, 'bot.waitlistAssigned', {
+      const baseMsg = t(userLang, 'bot.waitlistAssigned', {
         league: escapeHtml(divLabel),
         club: escapeHtml(club.name)
       });
+      const msg = inherited.count > 0
+        ? `${baseMsg}\n\n📅 Sizga <b>${inherited.count} ta</b> o‘ynalmagan tur avtomatik biriktirildi!`
+        : baseMsg;
       await sendTelegramNotification(telegramId, msg, {
         inline_keyboard: [[createAppButton(t(userLang, 'bot.openAppBtn'), config.miniAppUrl)]]
       }).catch(() => {});
@@ -875,7 +972,8 @@ router.post('/waiting-room/:id/assign', async (req, res) => {
 
     res.json({
       success: true,
-      message: `${playerName} → ${(league.code || 'A').toUpperCase()} Ligaga (${club.name}) qo'shildi va botdan xabar yuborildi!`
+      inheritedMatchesCount: inherited.count,
+      message: `${playerName} → ${(league.code || 'A').toUpperCase()} Ligaga (${club.name}) qo'shildi${inherited.count > 0 ? ` (${inherited.count} ta o'ynalmagan tur avtomatik biriktirildi)` : ''} va botdan xabar yuborildi!`
     });
   } catch (err) {
     console.error('Kutuv zalidan ligaga qo‘shishda xatolik:', err);
@@ -1213,24 +1311,34 @@ router.post('/participants/kick', (req, res) => {
           const updOrder = db.prepare('UPDATE participants SET waitlist_order = ? WHERE id = ?');
           remaining.forEach((w, idx) => updOrder.run(idx + 1, w.id));
 
-          // Reassign all unplayed matches of kicked player to promoted player
+          // Reassign all unplayed matches of kicked player to promoted player (never touch finished/cancelled)
           const rHome = db.prepare(`
             UPDATE matches
             SET home_participant_id = ?,
                 home_score = NULL, away_score = NULL,
-                status = 'scheduled', home_confirmed = 0, away_confirmed = 0,
-                dispute_reason = NULL, screenshot_url = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE league_id = ? AND home_participant_id = ? AND status != 'finished'
-          `).run(nextInLine.id, leagueId, participantId);
+                status = 'scheduled', uploader_participant_id = NULL,
+                home_confirmed = 0, away_confirmed = 0,
+                home_postpone_req = 0, away_postpone_req = 0,
+                dispute_reason = NULL, screenshot_url = NULL,
+                reminded16_at = NULL, reminded21_at = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE league_id = ? AND home_participant_id = ? AND away_participant_id != ?
+              AND status NOT IN ('finished', 'cancelled')
+          `).run(nextInLine.id, leagueId, participantId, nextInLine.id);
 
           const rAway = db.prepare(`
             UPDATE matches
             SET away_participant_id = ?,
                 home_score = NULL, away_score = NULL,
-                status = 'scheduled', home_confirmed = 0, away_confirmed = 0,
-                dispute_reason = NULL, screenshot_url = NULL, updated_at = CURRENT_TIMESTAMP
-            WHERE league_id = ? AND away_participant_id = ? AND status != 'finished'
-          `).run(nextInLine.id, leagueId, participantId);
+                status = 'scheduled', uploader_participant_id = NULL,
+                home_confirmed = 0, away_confirmed = 0,
+                home_postpone_req = 0, away_postpone_req = 0,
+                dispute_reason = NULL, screenshot_url = NULL,
+                reminded16_at = NULL, reminded21_at = NULL,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE league_id = ? AND away_participant_id = ? AND home_participant_id != ?
+              AND status NOT IN ('finished', 'cancelled')
+          `).run(nextInLine.id, leagueId, participantId, nextInLine.id);
 
           reassignedCount = (rHome.changes || 0) + (rAway.changes || 0);
         }
@@ -1388,15 +1496,29 @@ router.post('/participants/add', (req, res) => {
 
     const created = enrichClubFields(db.prepare('SELECT * FROM participants WHERE id = ?').get(info.lastInsertRowid));
 
+    // Auto-inherit any orphaned unplayed match slot in this league
+    let inherited = { inherited: false, count: 0 };
+    if (status === 'active' && created?.id) {
+      try {
+        inherited = autoInheritOrphanedSlot(league.id, created.id);
+      } catch (slotErr) {
+        console.warn('Auto-inherit slot warning (admin add):', slotErr.message);
+      }
+    }
+
     broadcast({ type: 'participants_updated', leagueId: league.id });
     broadcast({ type: 'standings_updated', leagueId: league.id });
+    if (inherited.count > 0) {
+      broadcast({ type: 'match_event', leagueId: league.id, reason: 'slot_inherited' });
+    }
 
     res.json({
       success: true,
       participant: created,
+      inheritedMatchesCount: inherited.count,
       message: status === 'waitlist'
         ? `${cleanName} kutish ro‘yxatiga (#${waitlistOrder}) qo‘shildi.`
-        : `${chosenClub ? `${chosenClub.name} (${cleanName})` : cleanName} asosiy tarkibga qo‘shildi!`
+        : `${chosenClub ? `${chosenClub.name} (${cleanName})` : cleanName} asosiy tarkibga qo‘shildi${inherited.count > 0 ? ` (${inherited.count} ta o‘ynalmagan tur avtomatik biriktirildi)` : ''}!`
     });
   } catch (err) {
     console.error('Admin o‘yinchi qo‘shishda xatolik:', err);
@@ -1685,20 +1807,35 @@ router.post('/waitlist/:id/promote', (req, res) => {
     });
     promoteTx();
 
+    // Auto-inherit any orphaned unplayed match slot in this league
+    let inherited = { inherited: false, count: 0 };
+    try {
+      inherited = autoInheritOrphanedSlot(player.league_id, participantId);
+    } catch (slotErr) {
+      console.warn('Auto-inherit slot warning (waitlist promote):', slotErr.message);
+    }
+
     if (/^\d+$/.test(String(player.telegram_id))) {
       sendTelegramNotification(
         player.telegram_id,
-        `🎉 <b>Tabriklaymiz!</b>\n\nAdmin sizni kutish ro‘yxatidan asosiy tarkibga qabul qildi: <b>${player.player_name}</b>`,
+        `🎉 <b>Tabriklaymiz!</b>\n\nAdmin sizni kutish ro‘yxatidan asosiy tarkibga qabul qildi: <b>${player.player_name}</b>` +
+        (inherited.count > 0 ? `\nSizga <b>${inherited.count} ta</b> o‘ynalmagan uchrashuv avtomatik biriktirildi!` : ''),
         { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
       ).catch(() => {});
     }
 
     broadcast({ type: 'participants_updated', leagueId: player.league_id });
     broadcast({ type: 'standings_updated', leagueId: player.league_id });
+    if (inherited.count > 0) {
+      broadcast({ type: 'match_event', leagueId: player.league_id, reason: 'slot_inherited' });
+    }
 
     res.json({
       success: true,
-      message: `${player.player_name} asosiy tarkibga qabul qilindi!`
+      inheritedMatchesCount: inherited.count,
+      message: inherited.count > 0
+        ? `${player.player_name} asosiy tarkibga qabul qilindi (${inherited.count} ta o‘ynalmagan tur avtomatik biriktirildi)!`
+        : `${player.player_name} asosiy tarkibga qabul qilindi!`
     });
   } catch (err) {
     console.error('Kutish ro‘yxatidan qabul qilishda xatolik:', err);

@@ -372,6 +372,15 @@ const API = {
   adminGetOverview(leagueCode = 'A') {
     return this.request(`/api/admin/overview?league=${encodeURIComponent(leagueCode || 'A')}`);
   },
+  adminGetSlots(leagueCode = 'A') {
+    return this.request(`/api/admin/slots?league=${encodeURIComponent(leagueCode || 'A')}`);
+  },
+  adminReplaceSlot(data = {}) {
+    return this.request('/api/admin/replace-slot', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
   adminImportBulk(data) {
     return this.request('/api/admin/participants/import-bulk', {
       method: 'POST',

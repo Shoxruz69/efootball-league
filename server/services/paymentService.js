@@ -4,6 +4,7 @@ const { broadcast } = require('./websocket');
 const { sendTelegramNotification, createAppButton, escapeHtml } = require('./botNotifier');
 const { t, getUserLang } = require('./i18n');
 const { getClubById } = require('../../data/clubs');
+const { autoInheritOrphanedSlot } = require('./slotService');
 
 function formatCurrencyAmount(amount, currency) {
   const num = Number(amount) || 0;
@@ -221,11 +222,24 @@ async function approvePaymentRequest(requestId) {
     return { success: false, statusCode: 500, message: "To'lovni tasdiqlashda xatolik: " + err.message };
   }
 
+  // Auto-inherit any orphaned unplayed match slot if player entered active roster
+  let inherited = { inherited: false, count: 0 };
+  if (assignedStatus === 'active' && participant?.id) {
+    try {
+      inherited = autoInheritOrphanedSlot(league.id, participant.id);
+    } catch (slotErr) {
+      console.warn('Auto-inherit slot warning (payment approval):', slotErr.message);
+    }
+  }
+
   const updatedPayment = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(id);
 
   broadcast({ type: 'standings_updated', leagueId: league.id });
   broadcast({ type: 'participants_updated', leagueId: league.id });
   broadcast({ type: 'payment_updated', leagueId: league.id, paymentId: id, status: 'approved' });
+  if (inherited.count > 0) {
+    broadcast({ type: 'match_event', leagueId: league.id, reason: 'slot_inherited' });
+  }
 
   // Notify player via Telegram Bot
   if (/^\d+$/.test(telegramId)) {
@@ -236,8 +250,9 @@ async function approvePaymentRequest(requestId) {
         `Nickname: <b>${safeName}</b>\nSumma: <b>${amountText}</b>`
       : `🎉 <b>To‘lovingiz tasdiqlandi, turnirga qo‘shildingiz!</b>\n\n` +
         `Nickname: <b>${safeName}</b>\n` +
-        `Summa: <b>${amountText}</b>\n\n` +
-        `Turnir jadvali va o‘yinlarni ko‘rish uchun quyidagi tugmani bosing:`;
+        `Summa: <b>${amountText}</b>` +
+        (inherited.count > 0 ? `\nSizga <b>${inherited.count} ta</b> o‘ynalmagan tur avtomatik biriktirildi!` : '') +
+        `\n\nTurnir jadvali va o‘yinlarni ko‘rish uchun quyidagi tugmani bosing:`;
 
     await sendTelegramNotification(telegramId, userMsg, {
       inline_keyboard: [[createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]]
@@ -250,9 +265,10 @@ async function approvePaymentRequest(requestId) {
     payment: updatedPayment,
     participant,
     assignedStatus,
+    inheritedMatchesCount: inherited.count,
     message: assignedStatus === 'waitlist'
       ? `${participant.player_name} to‘lovi tasdiqlandi va kutish ro‘yxatiga (#${waitlistOrder}) qo‘shildi.`
-      : `${participant.player_name} to‘lovi tasdiqlandi va turnirga qo‘shildi!`
+      : `${participant.player_name} to‘lovi tasdiqlandi va turnirga qo‘shildi${inherited.count > 0 ? ` (${inherited.count} ta o‘ynalmagan tur biriktirildi)` : ''}!`
   };
 }
 

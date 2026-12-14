@@ -68,6 +68,11 @@ const AdminView = {
       limit: 50,
       count: 0,
       entries: []
+    },
+    slotDiagnostics: {
+      orphanedSlots: [],
+      unassignedPlayers: [],
+      activePlayers: []
     }
   },
   _editMatchTechLoss: false,
@@ -177,6 +182,7 @@ const AdminView = {
     [
       'adminAddPlayerModal',
       'adminEditPlayerModal',
+      'adminReplaceSlotModal',
       'adminKickModal',
       'adminPenaltyModal',
       'adminWaitingAssignModal',
@@ -268,6 +274,11 @@ const AdminView = {
       if (overview.waitingRoom) {
         this.state.waitingRoom = overview.waitingRoom;
       }
+      this.state.slotDiagnostics = overview.slotDiagnostics || {
+        orphanedSlots: [],
+        unassignedPlayers: [],
+        activePlayers: []
+      };
 
       if (window.App && this.state.league) {
         if (this.state.league.code === 'A') {
@@ -400,6 +411,7 @@ const AdminView = {
     const disputesCount = (this.state.disputes || []).length;
     const postponedCount = (this.state.postponedMatches || []).filter(m => m.status === 'postponed').length;
     const waitlistCount = (this.state.waitlist || []).length;
+    const orphanCount = (this.state.slotDiagnostics?.orphanedSlots || []).length;
     const vipPuskasCount = this.getVipPuskasPendingCount();
     const isAdminFlag = Boolean(window.App && App.isAdmin === true);
 
@@ -409,7 +421,9 @@ const AdminView = {
           ? `${curRound}-tur yakunlandi`
           : (postponedCount > 0 ? `${curRound}-tur • ${postponedCount} qoldirilgan` : `${curRound}-tur faol`))
       : "Taqvim yo'q";
-    const teamsSubtitle = `${activeCount}/${limit} jamoa`;
+    const teamsSubtitle = orphanCount > 0
+      ? `${activeCount}/${limit} • ${orphanCount} bo'sh slot`
+      : `${activeCount}/${limit} jamoa`;
     const vipSubtitle = vipPuskasCount > 0
       ? `${vipPuskasCount} ta so'rov`
       : "So'rov yo'q";
@@ -444,7 +458,9 @@ const AdminView = {
           <button type="button" class="admin-bento-card" data-bento="teams" onclick="AdminView.openSubView('teams')">
             <div class="admin-bento-top">
               <span class="admin-bento-icon is-blue">${UI.icon('users', 20)}</span>
-              ${waitlistCount > 0 ? `<span class="admin-bento-badge is-info">+${waitlistCount}</span>` : ''}
+              ${orphanCount > 0
+                ? `<span class="admin-bento-badge is-danger">${orphanCount}</span>`
+                : (waitlistCount > 0 ? `<span class="admin-bento-badge is-info">+${waitlistCount}</span>` : '')}
             </div>
             <strong class="admin-bento-title">Jamoalar</strong>
             <span class="admin-bento-sub">${this.escape(teamsSubtitle)}</span>
@@ -1342,6 +1358,10 @@ const AdminView = {
     const standingsMap = new Map();
     (this.state.standings || []).forEach(s => standingsMap.set(s.participant_id || s.id, s));
 
+    const diag = this.state.slotDiagnostics || { orphanedSlots: [], unassignedPlayers: [], activePlayers: [] };
+    const orphanedSlots = Array.isArray(diag.orphanedSlots) ? diag.orphanedSlots : [];
+    const hasOrphans = orphanedSlots.length > 0;
+
     const q = (this.state.playerSearch || '').trim().toLowerCase();
     const filteredActive = q
       ? active.filter(p =>
@@ -1353,7 +1373,7 @@ const AdminView = {
       : active;
 
     panel.innerHTML = `
-      <!-- Search, Add & Bulk Import Bar -->
+      <!-- Search, Add, Slot Bind & Bulk Import Bar -->
       <div class="admin-search-bar" style="flex-wrap:wrap;">
         <input
           type="search"
@@ -1367,11 +1387,41 @@ const AdminView = {
           ${UI.icon('plus', 14)}
           <span>Qo'shish</span>
         </button>
+        <button type="button" class="pill admin-add-btn ${hasOrphans ? 'admin-slot-btn-alert' : ''}" id="btnOpenReplaceSlot" onclick="AdminView.openReplaceSlotModal()">
+          ${UI.icon('git-branch', 14)}
+          <span>Slotga bog'lash${hasOrphans ? ` (${orphanedSlots.length})` : ''}</span>
+        </button>
         <button type="button" class="pill admin-add-btn" id="btnOpenBulkImport" onclick="AdminView.openBulkImportModal()">
           ${UI.icon('upload', 14)}
           <span>Davom ettirish</span>
         </button>
       </div>
+
+      ${hasOrphans ? `
+        <div class="admin-orphan-banner" id="adminOrphanSlotsBanner">
+          <div class="admin-orphan-head">
+            <span class="admin-orphan-icon">${UI.icon('alert-triangle', 16)}</span>
+            <div>
+              <strong>Egasiz qolgan o'yin slotlari (${orphanedSlots.length})</strong>
+              <small>Chiqib ketgan o'yinchining o'ynalmagan turlarini qayta qur'asiz yangi o'yinchiga o'tkazing.</small>
+            </div>
+          </div>
+          <div class="admin-orphan-list">
+            ${orphanedSlots.map(o => `
+              <div class="admin-orphan-item">
+                <div class="admin-orphan-item-info">
+                  <strong>${this.escape(o.club_name || o.player_name)}</strong>
+                  <small>${this.escape(o.player_name)} • ${o.unplayed_count} ta o'ynalmagan tur${o.finished_count > 0 ? ` (${o.finished_count} yakunlangan saqlanadi)` : ''}</small>
+                </div>
+                <button type="button" class="admin-mini-btn btn-warn-outline" onclick="AdminView.openReplaceSlotModal(${o.id}, null)">
+                  ${UI.icon('git-branch', 12)}
+                  <span>Slotga bog'lash</span>
+                </button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
 
       <!-- Active Players List -->
       <div class="admin-card">
@@ -1427,8 +1477,16 @@ const AdminView = {
     if (!players.length) {
       return '<div class="admin-empty-text">Mos o‘yinchi topilmadi.</div>';
     }
+    const diag = this.state.slotDiagnostics || { orphanedSlots: [], activePlayers: [] };
+    const orphanedSlots = Array.isArray(diag.orphanedSlots) ? diag.orphanedSlots : [];
+    const slotCountMap = new Map();
+    (diag.activePlayers || []).forEach(ap => slotCountMap.set(ap.id, ap));
+    const hasSchedule = (this.state.matches || []).length > 0;
+
     return players.map((p) => {
       const st = standingsMap.get(p.id) || { rank: '—', won: 0, drawn: 0, lost: 0, points: 0 };
+      const slotInfo = slotCountMap.get(p.id);
+      const needsSlotBind = hasSchedule && p.status === 'active' && slotInfo && slotInfo.unplayed_count === 0 && orphanedSlots.length > 0;
       const handle = p.username ? `@${this.escape(p.username)}` : (p.telegram_id ? `ID: ${this.escape(p.telegram_id)}` : '');
       const hasUsername = Boolean(p.username && String(p.username).trim());
       const isVip = p.vip_type && p.vip_type !== 'none';
@@ -1449,6 +1507,7 @@ const AdminView = {
                   ${isWithdrawn ? '<span class="tag-withdrawn" style="margin-left:4px;">Chiqib ketgan</span>' : ''}
                   ${!isWithdrawn && isVip ? '<span class="tag-vip" style="margin-left:4px;">VIP</span>' : ''}
                   ${!isWithdrawn && !hasUsername ? '<span class="tag-no-username" style="margin-left:4px;">@username yo‘q</span>' : ''}
+                  ${needsSlotBind ? '<span class="tag-no-username" style="margin-left:4px;">0 ta tur</span>' : ''}
                 </strong>
                 <div class="admin-player-meta">${this.escape(p.player_name)}${handle ? ' • ' + handle : ''}</div>
               </div>
@@ -1471,13 +1530,167 @@ const AdminView = {
               <button type="button" class="admin-mini-btn ${isVip ? 'btn-accent' : ''}" onclick="AdminView.openVipAssignModal(${p.id})">VIP</button>
             </div>
             <div style="display:flex;gap:5px;">
-              <button type="button" class="admin-mini-btn btn-warn-outline" style="flex:1;" onclick="AdminView.openPenaltyModal(${p.id})" title="Jadvaldan -3 ochko jarima ayirish">-3 ochko</button>
+              ${needsSlotBind
+                ? `<button type="button" class="admin-mini-btn btn-accent" style="flex:1;" onclick="AdminView.openReplaceSlotModal(${orphanedSlots[0].id}, ${p.id})" title="Egasiz qolgan o'yin slotini biriktirish">Slotga bog'lash</button>`
+                : `<button type="button" class="admin-mini-btn btn-warn-outline" style="flex:1;" onclick="AdminView.openPenaltyModal(${p.id})" title="Jadvaldan -3 ochko jarima ayirish">-3 ochko</button>`}
               <button type="button" class="admin-mini-btn btn-danger-outline" style="flex:1;" onclick="AdminView.openKickPlayerModal(${p.id})">Chiqarish</button>
             </div>
           </div>
         </div>
       `;
     }).join('');
+  },
+
+  async openReplaceSlotModal(preselectedOldId = null, preselectedNewId = null) {
+    this.closeAdminModal('adminReplaceSlotModal');
+    const code = this.state.activeLeagueCode || 'A';
+
+    let diag = this.state.slotDiagnostics || { orphanedSlots: [], unassignedPlayers: [], activePlayers: [] };
+    try {
+      const fresh = await API.adminGetSlots(code);
+      if (fresh && fresh.success) {
+        diag = {
+          orphanedSlots: fresh.orphanedSlots || [],
+          unassignedPlayers: fresh.unassignedPlayers || [],
+          activePlayers: fresh.activePlayers || []
+        };
+        this.state.slotDiagnostics = diag;
+      }
+    } catch (e) {}
+
+    const orphans = diag.orphanedSlots || [];
+    const activePlayers = diag.activePlayers || [];
+    const activeWithUnplayed = activePlayers.filter(p => p.unplayed_count > 0);
+
+    const hasOldOptions = orphans.length > 0 || activeWithUnplayed.length > 0;
+    const defaultOldId = preselectedOldId || (orphans[0]?.id ?? activeWithUnplayed[0]?.id ?? '');
+    const defaultNewId = preselectedNewId || (
+      activePlayers.find(p => p.unplayed_count === 0 && p.id !== Number(defaultOldId))?.id
+      ?? activePlayers.find(p => p.id !== Number(defaultOldId))?.id
+      ?? ''
+    );
+
+    const oldOptionsHtml = [
+      orphans.length > 0
+        ? `<optgroup label="Egasiz qolgan slotlar (${orphans.length})">
+            ${orphans.map(o => `
+              <option value="${o.id}" ${Number(defaultOldId) === Number(o.id) ? 'selected' : ''}>
+                ${this.escape(o.club_name || o.player_name)} (${this.escape(o.player_name)}) — ${o.unplayed_count} ta o'ynalmagan tur
+              </option>
+            `).join('')}
+          </optgroup>`
+        : '',
+      activeWithUnplayed.length > 0
+        ? `<optgroup label="Faol jamoalar (qo'lda almashtirish)">
+            ${activeWithUnplayed.map(p => `
+              <option value="${p.id}" ${Number(defaultOldId) === Number(p.id) ? 'selected' : ''}>
+                ${this.escape(p.club_name || p.player_name)} (${this.escape(p.player_name)}) — ${p.unplayed_count} ta o'ynalmagan tur
+              </option>
+            `).join('')}
+          </optgroup>`
+        : ''
+    ].join('');
+
+    const newOptionsHtml = activePlayers.map(p => `
+      <option value="${p.id}" ${Number(defaultNewId) === Number(p.id) ? 'selected' : ''}>
+        ${this.escape(p.club_name || p.player_name)} (${this.escape(p.player_name)}) — ${p.unplayed_count === 0 ? "0 ta tur (bo'sh)" : `${p.unplayed_count} ta tur`}
+      </option>
+    `).join('');
+
+    const html = `
+      <div class="modal-overlay ui-dialog-overlay" id="adminReplaceSlotModal" onclick="if(event.target===this) AdminView.closeAdminModal('adminReplaceSlotModal')">
+        <div class="modal-dialog" style="max-width:440px;">
+          <span class="admin-eyebrow">${this.escape(code)} LIGA • QAYTA QUR'ASIZ</span>
+          <h3 style="display:flex;align-items:center;justify-content:center;gap:8px;">
+            ${UI.icon('git-branch', 18)}
+            <span>Slotga bog'lash</span>
+          </h3>
+          <p style="font-size:12.5px;color:var(--text-secondary);line-height:1.45;">
+            Chiqib ketgan eski o'yinchining barcha <b>o'ynalmagan</b> turlarini yangi o'yinchiga 1 bosishda o'tkazing. Yakunlangan o'yinlar va raqiblarning ochkolari o'zgarmaydi.
+          </p>
+
+          ${(!hasOldOptions || activePlayers.length === 0) ? `
+            <div class="admin-empty-text" style="margin:14px 0;">
+              ${!hasOldOptions
+                ? `${this.escape(code)} Ligada egasiz qolgan yoki o'ynalmagan o'yin sloti topilmadi.`
+                : `${this.escape(code)} Ligada faol o'yinchi topilmadi.`}
+            </div>
+            <div class="ui-dialog-actions">
+              <button type="button" class="pill on ui-dialog-btn" onclick="AdminView.closeAdminModal('adminReplaceSlotModal')">Yopish</button>
+            </div>
+          ` : `
+            <form onsubmit="AdminView.submitReplaceSlot(event)" style="text-align:left;margin-top:12px;">
+              <div class="form-group">
+                <label class="form-label" for="replaceSlotOldSelect">Eski slot (o'ynalmagan turlari bor)</label>
+                <select id="replaceSlotOldSelect" class="form-control" required>
+                  ${oldOptionsHtml}
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="replaceSlotNewSelect">Yangi o'yinchi (turlar o'tkaziladi)</label>
+                <select id="replaceSlotNewSelect" class="form-control" required>
+                  ${newOptionsHtml}
+                </select>
+              </div>
+
+              <div class="admin-slot-info-note">
+                ${UI.icon('shield-check', 14)}
+                <span>Faqat o'ynalmagan turlar o'tkaziladi; jadvalda dublikat chiqmaydi va qayta qur'a talab qilinmaydi.</span>
+              </div>
+
+              <div class="ui-dialog-actions" style="margin-top:14px;">
+                <button type="button" class="pill ui-dialog-btn" onclick="AdminView.closeAdminModal('adminReplaceSlotModal')">Bekor qilish</button>
+                <button type="submit" id="btnSubmitReplaceSlot" class="pill on ui-dialog-btn">Slotga bog'lash</button>
+              </div>
+            </form>
+          `}
+        </div>
+      </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+  },
+
+  async submitReplaceSlot(e) {
+    e.preventDefault();
+    const oldEl = document.getElementById('replaceSlotOldSelect');
+    const newEl = document.getElementById('replaceSlotNewSelect');
+    const btn = document.getElementById('btnSubmitReplaceSlot');
+    const code = this.state.activeLeagueCode || 'A';
+
+    const oldPlayerId = parseInt(oldEl?.value, 10);
+    const newPlayerId = parseInt(newEl?.value, 10);
+    if (!Number.isFinite(oldPlayerId) || !Number.isFinite(newPlayerId)) {
+      UI.toast("Eski slot va yangi o'yinchini tanlang.", 'warning');
+      return;
+    }
+    if (oldPlayerId === newPlayerId) {
+      UI.toast("Eski slot va yangi o'yinchi bir xil bo'lishi mumkin emas.", 'warning');
+      return;
+    }
+
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'O‘tkazilmoqda...';
+    }
+
+    try {
+      const res = await API.adminReplaceSlot({
+        league: code,
+        oldPlayerId,
+        newPlayerId,
+        includeCompleted: false
+      });
+      this.closeAdminModal('adminReplaceSlotModal');
+      UI.toast(res.message || "Turlar muvaffaqiyatli o'tkazildi!", 'success', 4200);
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || "Slotni bog'lashda xatolik yuz berdi.", 'error', 4000);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Slotga bog'lash";
+      }
+    }
   },
 
   onPlayerSearch(value) {
