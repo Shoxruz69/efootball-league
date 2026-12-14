@@ -36,9 +36,9 @@ module.exports = {
   forceSubscriptionEnabled: process.env.FORCE_SUBSCRIPTION_ENABLED !== undefined
     ? (String(process.env.FORCE_SUBSCRIPTION_ENABLED).toLowerCase() !== 'false' && String(process.env.FORCE_SUBSCRIPTION_ENABLED) !== '0')
     : true,
-  requiredChannel: (process.env.REQUIRED_CHANNEL || '@efootballleagueuz').trim(),
-  requiredChannelUrl: (process.env.REQUIRED_CHANNEL_URL || 'https://t.me/efootballleagueuz').trim(),
-  requiredGroupId: (process.env.REQUIRED_GROUP_ID || '').trim(),
+  requiredChannel: (process.env.REQUIRED_CHANNEL || '@EfootballLeagueUz').trim(),
+  requiredChannelUrl: (process.env.REQUIRED_CHANNEL_URL || 'https://t.me/EfootballLeagueUz').trim(),
+  requiredGroupId: (process.env.REQUIRED_GROUP_ID || '-1001948538816').trim(),
   requiredGroupUrl: (process.env.REQUIRED_GROUP_URL || '').trim(),
   // Waiting Room (Kutuv zali) & Updated VIP Prices
   waitingRoomLimit: parseInt(process.env.WAITING_ROOM_LIMIT, 10) || 50,

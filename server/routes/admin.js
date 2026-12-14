@@ -10,7 +10,7 @@ const { createAdminSession, destroyAdminSession } = require('../middleware/auth'
 const { generateRoundRobinFixtures, generateSingleRoundFixtures, calculateStandings } = require('../services/fixtureGenerator');
 const { parseRoundLocks, isRoundLockedForLeague, settleWithdrawnMatchesInRound, checkAndAdvanceRound } = require('../services/roundManager');
 const { sendTelegramNotification, getBotInstance, escapeHtml, createAppButton } = require('../services/botNotifier');
-const { getSubscriptionSettings, setSubscriptionSettings } = require('../services/subscriptionService');
+const { getSubscriptionSettings, setSubscriptionSettings, diagnoseSubscriptionAccess } = require('../services/subscriptionService');
 const { t, getUserLang } = require('../services/i18n');
 const { getPaymentConfig, approvePaymentRequest, rejectPaymentRequest } = require('../services/paymentService');
 const { resolveLeague, listActiveDivisions, enrichClubFields, findGlobalClubHolder, getClubsAvailability } = require('../services/leagueHelper');
@@ -718,7 +718,16 @@ router.put('/notifications/settings', (req, res) => {
   }
 });
 
-// 6c-4. Mandatory Subscription Settings (Channel + Group toggle & links)
+// 6c-4. Mandatory Subscription Settings (Channel + Group toggle & links) + Live Bot Permission Diagnostics
+router.get('/subscription/diagnose', async (req, res) => {
+  try {
+    const diag = await diagnoseSubscriptionAccess();
+    res.json({ success: true, ...diag });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 router.put('/subscription/settings', (req, res) => {
   try {
     const { enabled, channel_id, channel_url, group_id, group_url } = req.body || {};
