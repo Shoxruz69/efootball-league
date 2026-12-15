@@ -112,7 +112,11 @@ function initSchema() {
       base_gf INTEGER NOT NULL DEFAULT 0,
       base_ga INTEGER NOT NULL DEFAULT 0,
       base_points INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'active', -- 'active', 'waitlist', 'removed'
+      penalty_points INTEGER NOT NULL DEFAULT 0,
+      language TEXT NOT NULL DEFAULT 'uz',
+      club_locked INTEGER NOT NULL DEFAULT 0,
+      vacated_at DATETIME DEFAULT NULL,
+      status TEXT NOT NULL DEFAULT 'active', -- 'active', 'waitlist', 'removed', 'withdrawn', 'vacant'
       waitlist_order INTEGER DEFAULT 0,
       registered_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       FOREIGN KEY (league_id) REFERENCES leagues(id) ON DELETE CASCADE,
@@ -349,6 +353,8 @@ function initSchema() {
     addColumnIfMissing('participants', 'base_points', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('participants', 'penalty_points', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('participants', 'language', "TEXT NOT NULL DEFAULT 'uz'");
+    addColumnIfMissing('participants', 'club_locked', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'vacated_at', 'DATETIME DEFAULT NULL');
 
     addColumnIfMissing('bot_users', 'language', "TEXT NOT NULL DEFAULT 'uz'");
 
@@ -358,7 +364,12 @@ function initSchema() {
     addColumnIfMissing('matches', 'home_postpone_req', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('matches', 'away_postpone_req', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('matches', 'reminded16_at', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('matches', 'reminded18_at', 'TEXT DEFAULT NULL');
     addColumnIfMissing('matches', 'reminded21_at', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('matches', 'proposed_time', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('matches', 'proposed_by_participant_id', 'INTEGER DEFAULT NULL');
+    addColumnIfMissing('matches', 'agreed_time', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('matches', 'agreed_at', 'DATETIME DEFAULT NULL');
   } catch (err) {
     console.warn('Database column migration warning:', err.message);
   }

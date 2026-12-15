@@ -18,6 +18,7 @@ const StandingsView = {
   currentLeague: null,
   divisions: [],
   waitlistStatus: null,
+  vacantSlots: [],
   _contactsCache: [],
   _scorersCache: [],
 
@@ -120,7 +121,12 @@ const StandingsView = {
       const wlLimit = Number(wl?.limit) || 50;
       const wlPos = wl?.myEntry?.position || null;
 
+      const vacantBlockHtml = (window.RegisterModal && Array.isArray(this.vacantSlots) && this.vacantSlots.length > 0)
+        ? RegisterModal.renderVacantSlotsBlockHtml(this.vacantSlots, true)
+        : '';
+
       return `
+        ${vacantBlockHtml}
         ${allFull ? `
           <div class="spectator-cta-banner is-waitlist-cta" id="spectatorWaitlistBanner">
             <div class="spectator-cta-text">
@@ -516,12 +522,21 @@ const StandingsView = {
     const code = this.getActiveCode();
 
     try {
-      const [data, wlRes] = await Promise.all([
+      const [data, wlRes, vsRes] = await Promise.all([
         API.getLeagueStandings(code),
-        !this.isRegisteredPlayer() ? API.getWaitlistStatus().catch(() => null) : Promise.resolve(null)
+        !this.isRegisteredPlayer() ? API.getWaitlistStatus().catch(() => null) : Promise.resolve(null),
+        !this.isRegisteredPlayer() ? API.getVacantSlots().catch(() => null) : Promise.resolve(null)
       ]);
       if (wlRes && wlRes.success) {
         this.waitlistStatus = wlRes;
+      }
+      if (vsRes && Array.isArray(vsRes.slots)) {
+        this.vacantSlots = vsRes.slots;
+        if (window.RegisterModal?.state) {
+          RegisterModal.state.vacantSlots = vsRes.slots;
+        }
+      } else if (this.isRegisteredPlayer()) {
+        this.vacantSlots = [];
       }
       const rawStandings = data.standings || [];
       const league = data.league || {};
@@ -649,21 +664,22 @@ const StandingsView = {
       }
 
       const isWithdrawn = p.status === 'withdrawn';
+      const isVacant = p.status === 'vacant';
       const displayClub = isWithdrawn ? (p.club_name || p.player_name || 'Chetlatilgan') : (p.club_name || p.player_name || "Noma'lum");
-      const showSubPlayer = Boolean(!isWithdrawn && p.club_name && p.player_name && p.club_name !== p.player_name);
+      const showSubPlayer = Boolean(!isWithdrawn && !isVacant && p.club_name && p.player_name && p.club_name !== p.player_name);
       const logoHtml = isWithdrawn
         ? UI.withdrawnBadgeHtml(22)
         : UI.clubLogoHtml(p.club_logo, displayClub, p.club_badge_color, 22);
 
       return `
         <div
-          class="table-data-row table-row-clickable ${colClass} ${zoneClass} ${isFirst ? 'rank-first' : ''} ${isMe ? 'is-current-user' : ''} ${isWithdrawn ? 'is-withdrawn-row' : ''} ${hasChanged ? 'flash-update' : ''}"
+          class="table-data-row table-row-clickable ${colClass} ${zoneClass} ${isFirst ? 'rank-first' : ''} ${isMe ? 'is-current-user' : ''} ${isWithdrawn ? 'is-withdrawn-row' : ''} ${isVacant ? 'is-vacant-row' : ''} ${hasChanged ? 'flash-update' : ''}"
           id="${rowId}"
           data-key="${rowId}"
           role="button"
           tabindex="0"
-          onclick="StandingsView.openPlayerProfile(${pid})"
-          onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();StandingsView.openPlayerProfile(${pid});}"
+          onclick="${isVacant && !this.isRegisteredPlayer() ? `RegisterModal.openClaimVacantModal(${pid})` : `StandingsView.openPlayerProfile(${pid})`}"
+          onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();${isVacant && !this.isRegisteredPlayer() ? `RegisterModal.openClaimVacantModal(${pid})` : `StandingsView.openPlayerProfile(${pid})`};}"
         >
           <span class="table-rank-cell">${p.rank}</span>
           <span class="table-club-cell">
@@ -671,12 +687,15 @@ const StandingsView = {
             <span class="table-club-text">
               <span class="table-club-title-line">
                 <em>${this.escape(displayClub)}</em>
+                ${isVacant ? '<b class="tag-vacant">BO\'SH</b>' : ''}
                 ${isWithdrawn && displayClub.toLowerCase() !== 'chetlatilgan' ? '<b class="tag-withdrawn">Chiqib ketgan</b>' : ''}
-                ${!isWithdrawn && !showSubPlayer && p.is_vip ? '<b class="tag-vip">VIP</b>' : ''}
-                ${!isWithdrawn && !showSubPlayer && isMe ? '<b class="tag-siz">SIZ</b>' : ''}
+                ${!isWithdrawn && !isVacant && !showSubPlayer && p.is_vip ? '<b class="tag-vip">VIP</b>' : ''}
+                ${!isWithdrawn && !isVacant && !showSubPlayer && isMe ? '<b class="tag-siz">SIZ</b>' : ''}
               </span>
               ${isWithdrawn ? `
                 <small class="table-player-sub"><span>Turnirdan chetlatilgan</span></small>
+              ` : isVacant ? `
+                <small class="table-player-sub"><span style="color:var(--cyan);">Bo'sh o'rin — kirish mumkin</span></small>
               ` : (showSubPlayer ? `
                 <small class="table-player-sub">
                   <span>${this.escape(p.player_name)}</span>

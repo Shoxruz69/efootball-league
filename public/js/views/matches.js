@@ -67,6 +67,150 @@ const MatchesView = {
     return `Dedlayngacha: ${mins} daq`;
   },
 
+  formatTimeSlotLabel(slot) {
+    if (!slot) return '';
+    return String(slot).toLowerCase() === 'now' ? 'Hozir' : String(slot);
+  },
+
+  toggleTimePicker(matchId) {
+    const el = document.getElementById(`matchTimePicker_${matchId}`);
+    if (!el) return;
+    el.classList.toggle('is-open');
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+  },
+
+  async submitProposeTime(matchId, timeSlot, btnEl = null) {
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const res = await API.proposeMatchTime(matchId, timeSlot);
+      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      UI.toast(res.message || `Vaqt taklif qilindi: ${this.formatTimeSlotLabel(timeSlot)}`, 'success', 3800);
+      await this.loadMatches();
+    } catch (err) {
+      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      UI.toast(err.message || 'Vaqt taklif qilishda xatolik yuz berdi.', 'error', 3800);
+      if (btnEl) btnEl.disabled = false;
+    }
+  },
+
+  async confirmProposedTime(matchId, btnEl = null) {
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = 'Tasdiqlanmoqda...';
+    }
+    try {
+      const res = await API.confirmMatchTime(matchId);
+      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      UI.toast(res.message || "O'yin vaqti kelishildi!", 'success', 3800);
+      await this.loadMatches();
+    } catch (err) {
+      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      UI.toast(err.message || 'Vaqtni tasdiqlashda xatolik yuz berdi.', 'error', 3800);
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.textContent = 'Tasdiqlash';
+      }
+    }
+  },
+
+  renderMatchTimeAgreementHtml(m, isMyMatch, myParticipantId) {
+    if (!isMyMatch || m.status !== 'scheduled') return '';
+    if (m.home_status === 'withdrawn' || m.away_status === 'withdrawn' || m.home_status === 'vacant' || m.away_status === 'vacant') {
+      return '';
+    }
+
+    const agreed = m.agreed_time ? this.formatTimeSlotLabel(m.agreed_time) : '';
+    const proposed = m.proposed_time ? this.formatTimeSlotLabel(m.proposed_time) : '';
+    const proposedByMe = Boolean(
+      m.proposed_by_participant_id &&
+      myParticipantId &&
+      Number(m.proposed_by_participant_id) === Number(myParticipantId)
+    );
+
+    const chips = [
+      { val: 'now', label: 'Hozir', fast: true },
+      { val: '17:00', label: '17:00' },
+      { val: '18:00', label: '18:00' },
+      { val: '19:00', label: '19:00' },
+      { val: '20:00', label: '20:00' },
+      { val: '21:00', label: '21:00' },
+      { val: '22:00', label: '22:00' }
+    ];
+
+    let statusRowHtml = '';
+    if (agreed) {
+      statusRowHtml = `
+        <div class="match-time-row is-agreed">
+          <span class="match-time-badge is-agreed">
+            ${UI.icon('check-circle', 13)}
+            <span>Kelishildi: ${this.escape(agreed)}</span>
+          </span>
+          <button type="button" class="match-time-toggle-btn" onclick="MatchesView.toggleTimePicker(${m.id})">
+            O'zgartirish
+          </button>
+        </div>
+      `;
+    } else if (proposed && !proposedByMe) {
+      statusRowHtml = `
+        <div class="match-time-row is-incoming">
+          <span class="match-time-badge is-pending">
+            ${UI.icon('clock', 13)}
+            <span>Raqib taklifi: ${this.escape(proposed)}</span>
+          </span>
+          <div class="match-time-inline-btns">
+            <button type="button" class="match-time-accept-btn" onclick="MatchesView.confirmProposedTime(${m.id}, this)">
+              ${UI.icon('check', 12)}
+              <span>Tasdiqlash</span>
+            </button>
+            <button type="button" class="match-time-toggle-btn" onclick="MatchesView.toggleTimePicker(${m.id})">
+              Boshqa vaqt
+            </button>
+          </div>
+        </div>
+      `;
+    } else if (proposed && proposedByMe) {
+      statusRowHtml = `
+        <div class="match-time-row is-outgoing">
+          <span class="match-time-badge is-waiting">
+            ${UI.icon('clock', 13)}
+            <span>Taklif yuborildi: ${this.escape(proposed)} (javob kutilmoqda)</span>
+          </span>
+          <button type="button" class="match-time-toggle-btn" onclick="MatchesView.toggleTimePicker(${m.id})">
+            O'zgartirish
+          </button>
+        </div>
+      `;
+    } else {
+      statusRowHtml = `
+        <button type="button" class="pill match-time-trigger-btn" onclick="MatchesView.toggleTimePicker(${m.id})">
+          ${UI.icon('clock', 14)}
+          <span>Vaqt kelishish</span>
+        </button>
+      `;
+    }
+
+    return `
+      <div class="match-time-box" id="matchTimeBox_${m.id}">
+        ${statusRowHtml}
+        <div class="match-time-chips" id="matchTimePicker_${m.id}">
+          <span class="match-time-chips-label">O'yin vaqtini tanlang (raqibga botdan xabar boradi):</span>
+          <div class="match-time-chips-grid">
+            ${chips.map(ch => `
+              <button
+                type="button"
+                class="match-time-chip ${ch.fast ? 'is-fast' : ''} ${m.proposed_time === ch.val ? 'is-active' : ''}"
+                onclick="MatchesView.submitProposeTime(${m.id}, '${ch.val}', this)"
+              >
+                ${ch.fast ? UI.icon('flame', 12) : ''}
+                <span>${ch.label}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  },
+
   async render(container) {
     const code = (window.App && App.activeLeagueCode) ? App.activeLeagueCode : 'A';
     const isAdmin = Boolean(window.App?.isAdmin);
@@ -242,7 +386,7 @@ const MatchesView = {
           <span class="matches-channel-lock-icon">${UI.icon('lock', 16)}</span>
           <div class="matches-channel-lock-body">
             <strong>Boshqa o'yinlar yopiq — natijalarni @efootballleagueuz kanalida kuzating</strong>
-            <p>Oddiy ishtirokchi faqat joriy faol turdagi o'zining 1 ta o'yinini ko'radi va kuniga 1 ta natija kiritadi.</p>
+            <p>Oddiy ishtirokchi faqat joriy faol turdagi o'zining o'yinini ko'radi.</p>
             <button type="button" class="matches-channel-link-btn" onclick="StandingsView.openTelegramDm('https://t.me/efootballleagueuz')">
               ${UI.icon('send', 13)}
               <span>@efootballleagueuz kanalini ochish</span>
@@ -505,6 +649,10 @@ const MatchesView = {
             `
           ) : '';
 
+          const timeAgreeHtml = (!isCurrentRoundLocked && isMyMatch && m.status === 'scheduled')
+            ? this.renderMatchTimeAgreementHtml(m, isMyMatch, myParticipantId)
+            : '';
+
           const extrasRowHtml = (restrictedView && isMyMatch && !isConfirmed && !isCancelled) ? (
             isPostponed ? `
               <div class="match-postponed-note">
@@ -513,10 +661,11 @@ const MatchesView = {
               </div>
             ` : isVsWithdrawn ? `
               <div class="match-withdrawn-note">
-                ${UI.icon('check-circle-2', 14)}
+                ${UI.icon('check-circle', 14)}
                 <span>Raqib turnirdan chiqib ketgan — sizga 3:0 texnik g'alaba avtomatik yoziladi.</span>
               </div>
             ` : `
+              ${timeAgreeHtml}
               <div class="match-extra-actions">
                 <button type="button" class="pill on" style="flex:1;min-height:38px;font-size:12px;" onclick="MatchesView.openMatchModal(${m.id})">
                   ${UI.icon('camera', 14)}
@@ -527,7 +676,7 @@ const MatchesView = {
               ${oppFallbackRowHtml}
               ${mutualPostponeBtnHtml}
             `
-          ) : '';
+          ) : (timeAgreeHtml);
 
           return `
             <div style="display:flex;flex-direction:column;gap:8px;animation: viewFadeIn 280ms ease-out ${animDelay}ms both;">

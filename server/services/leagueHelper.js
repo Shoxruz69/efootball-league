@@ -55,7 +55,10 @@ function listActiveDivisions() {
     const league = resolveLeague(code);
     if (!league) return null;
     const activeCount = db.prepare(
-      "SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')"
+      "SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')"
+    ).get(league.id).count;
+    const vacantCount = db.prepare(
+      "SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'vacant'"
     ).get(league.id).count;
     const waitlistCount = db.prepare(
       "SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status = 'waitlist'"
@@ -82,6 +85,7 @@ function listActiveDivisions() {
       match_duration: league.match_duration || 10,
       round_deadline_at: league.round_deadline_at || null,
       active_count: activeCount,
+      vacant_count: vacantCount,
       waitlist_count: waitlistCount,
       total_matches: totalMatches,
       finished_matches: finishedMatches
@@ -158,7 +162,7 @@ function findGlobalClubHolder(clubId, excludeParticipantId = null) {
                UPPER(COALESCE(l.code, 'A')) as league_code
         FROM participants p
         JOIN leagues l ON p.league_id = l.id
-        WHERE p.status = 'active'
+        WHERE p.status IN ('active', 'vacant')
           AND l.status != 'completed'
           AND LOWER(TRIM(COALESCE(p.club_id, ''))) = ?
           AND p.id != ?
@@ -169,7 +173,7 @@ function findGlobalClubHolder(clubId, excludeParticipantId = null) {
                UPPER(COALESCE(l.code, 'A')) as league_code
         FROM participants p
         JOIN leagues l ON p.league_id = l.id
-        WHERE p.status = 'active'
+        WHERE p.status IN ('active', 'vacant')
           AND l.status != 'completed'
           AND LOWER(TRIM(COALESCE(p.club_id, ''))) = ?
         LIMIT 1
@@ -188,7 +192,7 @@ function getClubsAvailability(_leagueId) {
            UPPER(COALESCE(l.code, 'A')) as league_code
     FROM participants p
     JOIN leagues l ON p.league_id = l.id
-    WHERE p.status = 'active' AND l.status != 'completed'
+    WHERE p.status IN ('active', 'vacant') AND l.status != 'completed'
   `).all();
 
   const takenMap = new Map();
@@ -239,7 +243,7 @@ function findUserParticipant(telegramId, preferredCode = null) {
         SELECT p.*, l.code as league_code, l.name as league_name
         FROM participants p
         JOIN leagues l ON p.league_id = l.id
-        WHERE p.league_id = ? AND p.telegram_id = ? AND p.status != 'removed'
+        WHERE p.league_id = ? AND p.telegram_id = ? AND p.status NOT IN ('removed', 'vacant')
         LIMIT 1
       `).get(prefLeague.id, tg);
       if (inPref) return enrichClubFields(inPref);
@@ -250,7 +254,7 @@ function findUserParticipant(telegramId, preferredCode = null) {
     SELECT p.*, l.code as league_code, l.name as league_name
     FROM participants p
     JOIN leagues l ON p.league_id = l.id
-    WHERE p.telegram_id = ? AND p.status != 'removed' AND l.status != 'completed'
+    WHERE p.telegram_id = ? AND p.status NOT IN ('removed', 'vacant') AND l.status != 'completed'
     ORDER BY CASE p.status WHEN 'active' THEN 0 ELSE 1 END, p.id DESC
     LIMIT 1
   `).get(tg);

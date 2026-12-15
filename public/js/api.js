@@ -204,6 +204,26 @@ const API = {
       body: JSON.stringify({ cancel: Boolean(cancel) })
     });
   },
+  proposeMatchTime(matchId, timeSlot) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/propose-time`, {
+      method: 'POST',
+      body: JSON.stringify({ timeSlot })
+    });
+  },
+  confirmMatchTime(matchId) {
+    return this.request(`/api/matches/${encodeURIComponent(matchId)}/confirm-time`, {
+      method: 'POST'
+    });
+  },
+  getVacantSlots() {
+    return this.request('/api/participants/vacant-slots');
+  },
+  claimVacantSlot(slotId, newClubId = null) {
+    return this.request('/api/participants/claim-vacant-slot', {
+      method: 'POST',
+      body: JSON.stringify({ slotId, newClubId })
+    });
+  },
   getStandings(leagueCode = null) {
     if (leagueCode) {
       return this.getLeagueStandings(leagueCode);
@@ -379,6 +399,12 @@ const API = {
     return this.request('/api/admin/replace-slot', {
       method: 'POST',
       body: JSON.stringify(data)
+    });
+  },
+  adminVacateSlot(participantId, leagueCode = null) {
+    return this.request('/api/admin/vacate-slot', {
+      method: 'POST',
+      body: JSON.stringify({ participantId, leagueCode })
     });
   },
   adminImportBulk(data) {

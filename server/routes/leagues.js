@@ -135,7 +135,7 @@ router.get('/:code/standings', (req, res) => {
     }
 
     const participants = db.prepare(
-      "SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')"
+      "SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')"
     ).all(league.id);
     const matches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
 
@@ -180,7 +180,7 @@ router.get('/:code/scorers', (req, res) => {
     }
 
     const participants = db.prepare(
-      "SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')"
+      "SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')"
     ).all(league.id);
     const matches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
     const standings = calculateStandings(participants, matches);

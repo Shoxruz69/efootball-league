@@ -9,6 +9,8 @@ const { analyzeMatchScreenshot } = require('./services/ocrService');
 const { scheduleNeonSync } = require('./services/neonSync');
 const { setArchiveChatId, getArchiveInfo } = require('./services/telegramMedia');
 const { autoLinkParticipantByUsername, syncParticipantTelegramProfile } = require('./middleware/auth');
+const { listVacantSlots } = require('./services/slotService');
+const { findUserParticipant } = require('./services/leagueHelper');
 const {
   broadcastSessions,
   getTargetLabel,
@@ -278,7 +280,29 @@ function initBot() {
       ]);
     }
 
-    await ctx.reply(t(lang, 'bot.welcome', { name: firstName }), {
+    let welcomeText = t(lang, 'bot.welcome', { name: firstName });
+
+    // For unregistered users, highlight any open vacant slots they can claim immediately
+    try {
+      const existingPart = findUserParticipant(user?.id);
+      if (!existingPart) {
+        const vacant = listVacantSlots();
+        if (vacant.length > 0) {
+          const lines = vacant.slice(0, 5).map(v => {
+            const clubTxt = escapeHtml(v.club_name || "Bo'sh o'rin");
+            return lang === 'pt'
+              ? `• <b>Liga ${escapeHtml(v.leagueCode)}</b> — ${clubTxt} (${v.points} pts · ${v.remainingMatches} jogos restantes)`
+              : `• <b>${escapeHtml(v.leagueCode)} Liga</b> — ${clubTxt} (${v.points} ochko · ${v.remainingMatches} ta o'yin qolgan)`;
+          }).join('\n');
+          const header = lang === 'pt'
+            ? `\n\n🔥 <b>Vagas abertas para jogar agora (${vacant.length}):</b>\n`
+            : `\n\n🔥 <b>Bo'shagan o'rinlar — darhol o'ynash mumkin (${vacant.length}):</b>\n`;
+          welcomeText += header + lines;
+        }
+      }
+    } catch (e) {}
+
+    await ctx.reply(welcomeText, {
       parse_mode: 'HTML',
       reply_markup: { inline_keyboard: inlineKeyboard }
     });
@@ -579,7 +603,7 @@ function initBot() {
       return ctx.reply('Hozirda faol liga mavjud emas.');
     }
 
-    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").all(league.id);
+    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')").all(league.id);
     const matches = db.prepare("SELECT * FROM matches WHERE league_id = ?").all(league.id);
 
     const { calculateStandings } = require('./services/fixtureGenerator');
@@ -1014,6 +1038,108 @@ function initBot() {
     } catch (err) {
       console.error('dispute_match xatoligi:', err);
       ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => { });
+    }
+  });
+
+  // Callback query: match_time_accept:<matchId> (1-click accept proposed match start time directly in Telegram)
+  bot.action(/^match_time_accept:(\d+)$/, async (ctx) => {
+    try {
+      const matchId = parseInt(ctx.match[1], 10);
+      const clickerTgId = String(ctx.from?.id || '').trim();
+
+      const match = db.prepare(`
+        SELECT
+          m.*,
+          l.code as league_code, l.name as league_name,
+          h.player_name as home_name, h.first_name as home_first_name, h.username as home_username, h.club_name as home_club, h.telegram_id as home_tg, h.status as home_status,
+          a.player_name as away_name, a.first_name as away_first_name, a.username as away_username, a.club_name as away_club, a.telegram_id as away_tg, a.status as away_status
+        FROM matches m
+        JOIN leagues l ON m.league_id = l.id
+        JOIN participants h ON m.home_participant_id = h.id
+        JOIN participants a ON m.away_participant_id = a.id
+        WHERE m.id = ?
+      `).get(matchId);
+
+      if (!match) {
+        return ctx.answerCbQuery('❌ Uchrashuv topilmadi.', { show_alert: true });
+      }
+      if (match.status !== 'scheduled') {
+        return ctx.answerCbQuery('ℹ️ Bu o‘yin endi rejalashtirilgan holatda emas.', { show_alert: true });
+      }
+      if (!match.proposed_time || !match.proposed_by_participant_id) {
+        return ctx.answerCbQuery('ℹ️ Faol vaqt taklifi topilmadi.', { show_alert: true });
+      }
+
+      const isHome = String(match.home_tg) === clickerTgId && match.home_status === 'active';
+      const isAway = String(match.away_tg) === clickerTgId && match.away_status === 'active';
+      if (!isHome && !isAway) {
+        return ctx.answerCbQuery('⛔ Faqat shu o‘yin ishtirokchilari tasdiqlay oladi.', { show_alert: true });
+      }
+
+      const myParticipantId = isHome ? match.home_participant_id : match.away_participant_id;
+      if (Number(match.proposed_by_participant_id) === Number(myParticipantId)) {
+        return ctx.answerCbQuery('⏳ O‘zingiz yuborgan taklifni raqibingiz tasdiqlashi kerak.', { show_alert: true });
+      }
+
+      const timeLabel = match.proposed_time === 'now' ? 'Hozir' : String(match.proposed_time);
+
+      db.prepare(`
+        UPDATE matches
+        SET agreed_time = proposed_time,
+            agreed_at = CURRENT_TIMESTAMP,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(matchId);
+
+      scheduleNeonSync('bot_match_time_accepted');
+
+      const { broadcast, broadcastMatchEvent } = require('./services/websocket');
+      broadcast({ type: 'match_event', leagueId: match.league_id, matchId, reason: 'time_confirmed' });
+      if (typeof broadcastMatchEvent === 'function') {
+        broadcastMatchEvent(matchId, {
+          status: match.status,
+          proposed_time: match.proposed_time,
+          proposed_by_participant_id: match.proposed_by_participant_id,
+          agreed_time: match.proposed_time,
+          agreed_at: new Date().toISOString()
+        });
+      }
+
+      const { formatClubWithUserHtml } = require('./services/notificationsService');
+      const leagueLabel = `${(match.league_code || 'A').toUpperCase()} Liga`;
+      const homeTag = formatClubWithUserHtml({ clubName: match.home_club || match.home_name, username: match.home_username, firstName: match.home_first_name, playerName: match.home_name, telegramId: match.home_tg });
+      const awayTag = formatClubWithUserHtml({ clubName: match.away_club || match.away_name, username: match.away_username, firstName: match.away_first_name, playerName: match.away_name, telegramId: match.away_tg });
+
+      await ctx.answerCbQuery(`✅ Vaqt tasdiqlandi: ${timeLabel}`).catch(() => {});
+
+      const updatedMsgText =
+        `✅ <b>Vaqt tasdiqlandi: ${escapeHtml(timeLabel)}</b>\n\n` +
+        `Liga: <b>${escapeHtml(leagueLabel)}</b> | <b>${match.round}-tur</b>\n` +
+        `Juftlik: ${homeTag} vs ${awayTag}`;
+      const appBtnMarkup = {
+        inline_keyboard: [[createAppButton('🏆 O‘yinni ochish', `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]]
+      };
+
+      await ctx.editMessageText(updatedMsgText, {
+        parse_mode: 'HTML',
+        reply_markup: appBtnMarkup
+      }).catch(() => {});
+
+      // Notify proposer that opponent accepted
+      const proposerTg = Number(match.proposed_by_participant_id) === Number(match.home_participant_id)
+        ? String(match.home_tg || '').trim()
+        : String(match.away_tg || '').trim();
+      if (/^\d+$/.test(proposerTg) && proposerTg !== clickerTgId) {
+        const { sendTelegramNotification } = require('./services/botNotifier');
+        sendTelegramNotification(
+          proposerTg,
+          `✅ <b>O'yin vaqti kelishildi: ${escapeHtml(timeLabel)}</b>\n\nLiga: <b>${escapeHtml(leagueLabel)}</b> | <b>${match.round}-tur</b>\nJuftlik: ${homeTag} vs ${awayTag}`,
+          appBtnMarkup
+        ).catch(() => {});
+      }
+    } catch (err) {
+      console.error('match_time_accept callback xatoligi:', err);
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
     }
   });
 

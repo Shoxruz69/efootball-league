@@ -7,8 +7,9 @@
  */
 const crypto = require('crypto');
 const db = require('../db');
-const { resolveClub } = require('../../data/clubs');
-const { findGlobalClubHolder } = require('./leagueHelper');
+const { resolveClub, getClubById } = require('../../data/clubs');
+const { findGlobalClubHolder, resolveLeague, enrichClubFields } = require('./leagueHelper');
+const { calculateStandings } = require('./fixtureGenerator');
 
 /**
  * Find orphaned participant slots in a league that still own unplayed matches
@@ -180,7 +181,12 @@ function replaceLeagueSlot(leagueId, oldPlayerId, newPlayerId, options = {}) {
             away_postpone_req = 0,
             dispute_reason = NULL,
             reminded16_at = NULL,
+            reminded18_at = NULL,
             reminded21_at = NULL,
+            proposed_time = NULL,
+            proposed_by_participant_id = NULL,
+            agreed_time = NULL,
+            agreed_at = NULL,
             updated_at = CURRENT_TIMESTAMP
         WHERE league_id = ? AND home_participant_id = ? AND away_participant_id != ? ${statusClause}
       `).run(newId, leagueId, oldId, newId);
@@ -199,7 +205,12 @@ function replaceLeagueSlot(leagueId, oldPlayerId, newPlayerId, options = {}) {
             away_postpone_req = 0,
             dispute_reason = NULL,
             reminded16_at = NULL,
+            reminded18_at = NULL,
             reminded21_at = NULL,
+            proposed_time = NULL,
+            proposed_by_participant_id = NULL,
+            agreed_time = NULL,
+            agreed_at = NULL,
             updated_at = CURRENT_TIMESTAMP
         WHERE league_id = ? AND away_participant_id = ? AND home_participant_id != ? ${statusClause}
       `).run(newId, leagueId, oldId, newId);
@@ -640,10 +651,406 @@ function autoInheritOrphanedSlot(leagueId, newPlayerId) {
   };
 }
 
+/**
+ * Admin vacates an active/withdrawn participant's slot in-place WITHOUT touching id, club, stats, or matches.
+ * The vacated slot remains in the league with status='vacant' so a new player can claim it directly.
+ */
+function vacateLeagueSlot(participantId, leagueCodeOrId = null) {
+  const pid = parseInt(participantId, 10);
+  if (!Number.isFinite(pid)) {
+    const err = new Error("Ishtirokchi ID noto'g'ri.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  let leagueFilter = null;
+  if (leagueCodeOrId !== null && leagueCodeOrId !== undefined && String(leagueCodeOrId).trim() !== '') {
+    leagueFilter = resolveLeague(leagueCodeOrId);
+  }
+
+  let updatedRow = null;
+  let leagueRow = null;
+  let previousPlayerName = '';
+
+  const vacateTx = db.transaction(() => {
+    const p = db.prepare('SELECT * FROM participants WHERE id = ?').get(pid);
+    if (!p) {
+      const err = new Error('Ishtirokchi topilmadi.');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (leagueFilter && Number(p.league_id) !== Number(leagueFilter.id)) {
+      const err = new Error("Ishtirokchi tanlangan ligada topilmadi.");
+      err.statusCode = 404;
+      throw err;
+    }
+    if (p.status === 'vacant') {
+      const err = new Error("Bu slot allaqachon bo'shatilgan.");
+      err.statusCode = 409;
+      throw err;
+    }
+    if (p.status === 'removed') {
+      const err = new Error("O'chirilgan ishtirokchini bo'shatib bo'lmaydi.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    leagueRow = db.prepare('SELECT * FROM leagues WHERE id = ?').get(p.league_id);
+    if (!leagueRow || leagueRow.status === 'completed') {
+      const err = new Error("Yakunlangan ligada slotni bo'shatib bo'lmaydi.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    previousPlayerName = p.player_name || (p.username ? `@${p.username}` : `ID_${p.telegram_id}`);
+    const vacantTgId = `vacant_${p.id}`;
+
+    // Only clear personal user fields & set status = 'vacant'.
+    // NEVER touch id, club_id, club_name, club_badge_color, tech_losses, base_*, or matches!
+    db.prepare(`
+      UPDATE participants
+      SET status = 'vacant',
+          telegram_id = ?,
+          username = NULL,
+          first_name = 'Bo''sh o''rin',
+          player_name = 'Bo''sh o''rin',
+          avatar_url = NULL,
+          club_locked = 0,
+          vacated_at = CURRENT_TIMESTAMP,
+          waitlist_order = 0
+      WHERE id = ?
+    `).run(vacantTgId, p.id);
+
+    updatedRow = enrichClubFields(db.prepare('SELECT * FROM participants WHERE id = ?').get(p.id));
+  });
+
+  vacateTx();
+
+  const remainingMatches = db.prepare(`
+    SELECT COUNT(*) as c FROM matches
+    WHERE league_id = ? AND (home_participant_id = ? OR away_participant_id = ?)
+      AND status NOT IN ('finished', 'cancelled')
+  `).get(leagueRow.id, pid, pid).c;
+
+  return {
+    success: true,
+    slot: updatedRow,
+    league: {
+      id: leagueRow.id,
+      code: (leagueRow.code || 'A').toUpperCase(),
+      name: leagueRow.name,
+      currentRound: leagueRow.current_round || 1
+    },
+    previousPlayerName,
+    remainingMatches
+  };
+}
+
+/**
+ * List all open vacant slots across all non-completed leagues with live inherited stats & remaining matches.
+ * Public-safe: never returns real telegram_id.
+ */
+function listVacantSlots() {
+  const leagues = db.prepare(`
+    SELECT id, code, name, season, status, current_round, total_rounds
+    FROM leagues
+    WHERE status != 'completed'
+    ORDER BY code ASC, id ASC
+  `).all();
+
+  const results = [];
+
+  for (const league of leagues) {
+    const vacantRows = db.prepare(`
+      SELECT * FROM participants
+      WHERE league_id = ? AND status = 'vacant'
+      ORDER BY vacated_at DESC, id ASC
+    `).all(league.id);
+
+    if (!vacantRows.length) continue;
+
+    const leagueParticipants = db.prepare(
+      "SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')"
+    ).all(league.id);
+    const leagueMatches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
+    const standings = calculateStandings(leagueParticipants, leagueMatches);
+    const stMap = new Map(standings.map(s => [s.participant_id || s.id, s]));
+
+    const leagueCode = (league.code || 'A').toUpperCase();
+
+    for (const v of vacantRows) {
+      const enriched = enrichClubFields(v);
+      const st = stMap.get(v.id) || {
+        rank: null, played: 0, won: 0, drawn: 0, lost: 0, goals_for: 0, goals_against: 0, points: 0
+      };
+      const remainingMatches = leagueMatches.filter(
+        m => (m.home_participant_id === v.id || m.away_participant_id === v.id)
+          && m.status !== 'finished' && m.status !== 'cancelled'
+      ).length;
+
+      results.push({
+        slotId: v.id,
+        leagueId: league.id,
+        leagueCode,
+        leagueName: league.name || `${leagueCode} Liga`,
+        season: league.season || '',
+        currentRound: league.current_round || 1,
+        totalRounds: league.total_rounds || 1,
+        club_id: enriched.club_id,
+        club_name: enriched.club_name,
+        club_short: enriched.club_short,
+        club_logo: enriched.club_logo,
+        club_badge_color: enriched.club_badge_color,
+        tech_losses: Number(v.tech_losses) || 0,
+        rank: st.rank,
+        played: Number(st.played) || 0,
+        won: Number(st.won) || 0,
+        drawn: Number(st.drawn) || 0,
+        lost: Number(st.lost) || 0,
+        gf: Number(st.goals_for) || 0,
+        ga: Number(st.goals_against) || 0,
+        points: Number(st.points) || 0,
+        remainingMatches,
+        vacated_at: v.vacated_at || null
+      });
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Claim a vacant slot in-place as an authenticated Telegram user.
+ * - Atomic transaction prevents race condition when 2 players click simultaneously (409 Conflict).
+ * - Allows changing the club ONCE at claim time (to any club not taken by active/vacant in league or globally).
+ * - Sets club_locked = 1 permanently so regular users can NEVER change club afterwards.
+ * - Preserves participant.id and ALL matches (played + unplayed) untouched!
+ */
+function claimVacantSlot(tgUser, { slotId, newClubId = null } = {}) {
+  const sid = parseInt(slotId, 10);
+  if (!Number.isFinite(sid)) {
+    const err = new Error("Slot ID noto'g'ri.");
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const telegramId = tgUser?.id !== undefined && tgUser?.id !== null ? String(tgUser.id).trim() : '';
+  if (!telegramId) {
+    const err = new Error('Telegram autentifikatsiyasi talab qilinadi.');
+    err.statusCode = 401;
+    throw err;
+  }
+
+  const cleanUsername = tgUser.username ? String(tgUser.username).trim().replace(/^@+/, '') : null;
+  const cleanFirstName = [tgUser.first_name, tgUser.last_name].filter(Boolean).join(' ').trim().slice(0, 64)
+    || (cleanUsername ? cleanUsername : `ID_${telegramId}`);
+  const avatarUrl = tgUser.photo_url ? String(tgUser.photo_url).trim() : null;
+  const reqClubId = newClubId !== undefined && newClubId !== null && String(newClubId).trim() !== ''
+    ? String(newClubId).trim()
+    : null;
+
+  let claimedParticipant = null;
+  let leagueInfo = null;
+  let clubChanged = false;
+  let previousClubName = '';
+
+  const claimTx = db.transaction(() => {
+    // 1. Ensure user is NOT already an active participant in ANY active league
+    const alreadyPlaying = db.prepare(`
+      SELECT p.id, p.club_name, UPPER(COALESCE(l.code, 'A')) as league_code
+      FROM participants p
+      JOIN leagues l ON p.league_id = l.id
+      WHERE p.telegram_id = ? AND p.status = 'active' AND l.status != 'completed'
+      LIMIT 1
+    `).get(telegramId);
+
+    if (alreadyPlaying) {
+      const err = new Error(`Siz allaqachon ${alreadyPlaying.league_code} Ligada (${alreadyPlaying.club_name || 'jamoa'}) faol ishtirokchisiz.`);
+      err.statusCode = 409;
+      err.code = 'ALREADY_ACTIVE';
+      throw err;
+    }
+
+    // 2. Atomically verify slot is still 'vacant'
+    const slot = db.prepare(`
+      SELECT p.*, l.code as league_code, l.name as league_name, l.status as league_status, l.current_round
+      FROM participants p
+      JOIN leagues l ON p.league_id = l.id
+      WHERE p.id = ? AND p.status = 'vacant'
+      LIMIT 1
+    `).get(sid);
+
+    if (!slot) {
+      const err = new Error("Bu bo'sh o'rin allaqachon boshqa o'yinchi tomonidan egallangan.");
+      err.statusCode = 409;
+      err.code = 'SLOT_ALREADY_CLAIMED';
+      throw err;
+    }
+    if (slot.league_status === 'completed') {
+      const err = new Error("Bu liga allaqachon yakunlangan.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    previousClubName = slot.club_name || '';
+
+    // 3. Optional one-time club change on entry
+    let finalClubId = slot.club_id || null;
+    let finalClubName = slot.club_name || '';
+    let finalClubColor = slot.club_badge_color || '#19c9ff';
+
+    if (reqClubId && reqClubId.toLowerCase() !== String(slot.club_id || '').trim().toLowerCase()) {
+      const chosenClub = getClubById(reqClubId);
+      if (!chosenClub) {
+        const err = new Error("Tanlangan klub katalogda topilmadi.");
+        err.statusCode = 400;
+        throw err;
+      }
+
+      // Check within this league (active or vacant)
+      const leagueClubTaken = db.prepare(`
+        SELECT id, player_name FROM participants
+        WHERE league_id = ? AND id != ? AND status IN ('active', 'vacant')
+          AND LOWER(TRIM(COALESCE(club_id, ''))) = LOWER(?)
+        LIMIT 1
+      `).get(slot.league_id, slot.id, chosenClub.id);
+
+      if (leagueClubTaken) {
+        const err = new Error(`Bu klub (${chosenClub.name}) ushbu ligada allaqachon band!`);
+        err.statusCode = 409;
+        err.code = 'CLUB_TAKEN';
+        throw err;
+      }
+
+      // Also enforce global uniqueness across active/vacant divisions so DB unique index never trips
+      const globalHolder = findGlobalClubHolder(chosenClub.id, slot.id);
+      if (globalHolder) {
+        const err = new Error(`Bu klub (${chosenClub.name}) ${globalHolder.league_code} Ligada allaqachon band!`);
+        err.statusCode = 409;
+        err.code = 'CLUB_TAKEN';
+        throw err;
+      }
+
+      finalClubId = chosenClub.id;
+      finalClubName = chosenClub.name;
+      finalClubColor = chosenClub.color;
+      clubChanged = true;
+    } else if (finalClubId) {
+      // Ensure original club_id is not blocked by any other active team globally
+      const globalHolder = findGlobalClubHolder(finalClubId, slot.id);
+      if (globalHolder) {
+        finalClubId = null;
+      }
+    }
+
+    // 4. Handle any stale removed/waitlist row in THIS league holding (league_id, telegram_id)
+    const staleDup = db.prepare(`
+      SELECT id, status FROM participants
+      WHERE league_id = ? AND telegram_id = ? AND id != ?
+      LIMIT 1
+    `).get(slot.league_id, telegramId, slot.id);
+
+    if (staleDup) {
+      const mRefs = db.prepare('SELECT COUNT(*) as c FROM matches WHERE home_participant_id = ? OR away_participant_id = ?')
+        .get(staleDup.id, staleDup.id).c;
+      const cRefs = db.prepare('SELECT COUNT(*) as c FROM cup_matches WHERE home_participant_id = ? OR away_participant_id = ?')
+        .get(staleDup.id, staleDup.id).c;
+      if (mRefs === 0 && cRefs === 0 && staleDup.status !== 'active') {
+        db.prepare('DELETE FROM participants WHERE id = ?').run(staleDup.id);
+      } else {
+        db.prepare('UPDATE participants SET telegram_id = ? WHERE id = ?')
+          .run(`archived_${telegramId}_${staleDup.id}`, staleDup.id);
+      }
+    }
+
+    // 5. Auto player_name (same convention as register)
+    let autoPlayerName = cleanUsername ? `@${cleanUsername}` : cleanFirstName;
+    const nameCollision = db.prepare(`
+      SELECT id FROM participants
+      WHERE league_id = ? AND id != ? AND status != 'removed' AND LOWER(TRIM(player_name)) = LOWER(?)
+      LIMIT 1
+    `).get(slot.league_id, slot.id, autoPlayerName);
+    if (nameCollision) {
+      autoPlayerName = `${autoPlayerName} #${telegramId.slice(-4)}`;
+    }
+
+    // 6. Update the EXACT vacant participant row IN-PLACE (never touching id or matches!)
+    const upd = db.prepare(`
+      UPDATE participants
+      SET telegram_id = ?,
+          username = ?,
+          first_name = ?,
+          player_name = ?,
+          avatar_url = ?,
+          club_id = ?,
+          club_name = ?,
+          club_badge_color = ?,
+          status = 'active',
+          club_locked = 1,
+          vacated_at = NULL,
+          waitlist_order = 0,
+          registered_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND status = 'vacant'
+    `).run(
+      telegramId,
+      cleanUsername,
+      cleanFirstName,
+      autoPlayerName,
+      avatarUrl,
+      finalClubId,
+      finalClubName,
+      finalClubColor,
+      slot.id
+    );
+
+    if (!upd || upd.changes !== 1) {
+      const err = new Error("Bu bo'sh o'rin allaqachon band qilingan.");
+      err.statusCode = 409;
+      err.code = 'SLOT_ALREADY_CLAIMED';
+      throw err;
+    }
+
+    // Mark user assigned in waiting_room if they were queued
+    db.prepare(`
+      UPDATE waiting_room
+      SET status = 'assigned', assigned_league_code = ?, assigned_club_id = ?, updated_at = CURRENT_TIMESTAMP
+      WHERE telegram_id = ? AND status = 'waiting'
+    `).run((slot.league_code || 'A').toUpperCase(), finalClubId, telegramId);
+
+    claimedParticipant = enrichClubFields(db.prepare('SELECT * FROM participants WHERE id = ?').get(slot.id));
+    leagueInfo = {
+      id: slot.league_id,
+      code: (slot.league_code || 'A').toUpperCase(),
+      name: slot.league_name || `${(slot.league_code || 'A').toUpperCase()} Liga`,
+      currentRound: slot.current_round || 1
+    };
+  });
+
+  claimTx();
+
+  const remainingMatches = db.prepare(`
+    SELECT COUNT(*) as c FROM matches
+    WHERE league_id = ? AND (home_participant_id = ? OR away_participant_id = ?)
+      AND status NOT IN ('finished', 'cancelled')
+  `).get(leagueInfo.id, claimedParticipant.id, claimedParticipant.id).c;
+
+  return {
+    success: true,
+    participant: claimedParticipant,
+    league: leagueInfo,
+    clubChanged,
+    previousClubName,
+    remainingMatches
+  };
+}
+
 module.exports = {
   findOrphanedSlots,
   getLeagueSlotDiagnostics,
   replaceLeagueSlot,
   replaceLeagueSlotByUsername,
-  autoInheritOrphanedSlot
+  autoInheritOrphanedSlot,
+  vacateLeagueSlot,
+  listVacantSlots,
+  claimVacantSlot
 };

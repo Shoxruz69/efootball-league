@@ -35,7 +35,7 @@ const TABLES_CONFIG = [
       'club_id', 'club_name', 'club_badge_color', 'avatar_url',
       'vip_type', 'vip_expires_at', 'tech_losses',
       'base_played', 'base_won', 'base_drawn', 'base_lost', 'base_gf', 'base_ga', 'base_points',
-      'penalty_points', 'language',
+      'penalty_points', 'language', 'club_locked', 'vacated_at',
       'status', 'waitlist_order', 'registered_at'
     ]
   },
@@ -46,7 +46,8 @@ const TABLES_CONFIG = [
       'id', 'league_id', 'round', 'home_participant_id', 'away_participant_id',
       'home_score', 'away_score', 'status', 'scheduled_date', 'uploader_participant_id',
       'screenshot_url', 'stats_json', 'ai_summary', 'home_confirmed', 'away_confirmed',
-      'home_postpone_req', 'away_postpone_req', 'reminded16_at', 'reminded21_at',
+      'home_postpone_req', 'away_postpone_req', 'reminded16_at', 'reminded18_at', 'reminded21_at',
+      'proposed_time', 'proposed_by_participant_id', 'agreed_time', 'agreed_at',
       'dispute_reason', 'live_state_json', 'created_at', 'updated_at'
     ]
   },
@@ -179,6 +180,8 @@ const PG_SCHEMA_SQL = `
     base_points INTEGER NOT NULL DEFAULT 0,
     penalty_points INTEGER NOT NULL DEFAULT 0,
     language TEXT NOT NULL DEFAULT 'uz',
+    club_locked INTEGER NOT NULL DEFAULT 0,
+    vacated_at TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     waitlist_order INTEGER DEFAULT 0,
     registered_at TEXT
@@ -203,7 +206,12 @@ const PG_SCHEMA_SQL = `
     home_postpone_req INTEGER NOT NULL DEFAULT 0,
     away_postpone_req INTEGER NOT NULL DEFAULT 0,
     reminded16_at TEXT,
+    reminded18_at TEXT,
     reminded21_at TEXT,
+    proposed_time TEXT,
+    proposed_by_participant_id INTEGER,
+    agreed_time TEXT,
+    agreed_at TEXT,
     dispute_reason TEXT,
     live_state_json TEXT,
     created_at TEXT,
@@ -374,11 +382,18 @@ const PG_SCHEMA_SQL = `
   ALTER TABLE leagues ADD COLUMN IF NOT EXISTS round_completed INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS penalty_points INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'uz';
+  ALTER TABLE participants ADD COLUMN IF NOT EXISTS club_locked INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE participants ADD COLUMN IF NOT EXISTS vacated_at TEXT;
   ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'uz';
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS home_postpone_req INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS away_postpone_req INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS reminded16_at TEXT;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS reminded18_at TEXT;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS reminded21_at TEXT;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS proposed_time TEXT;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS proposed_by_participant_id INTEGER;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS agreed_time TEXT;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS agreed_at TEXT;
 `;
 
 const PG_GLOBAL_CLUB_INDEX_SQL = `

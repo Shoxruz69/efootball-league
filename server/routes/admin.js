@@ -31,8 +31,10 @@ const {
   getLeagueSlotDiagnostics,
   replaceLeagueSlot,
   replaceLeagueSlotByUsername,
-  autoInheritOrphanedSlot
+  autoInheritOrphanedSlot,
+  vacateLeagueSlot
 } = require('../services/slotService');
+const { scheduleNeonSync } = require('../services/neonSync');
 
 // 1. Web Admin Login Endpoint (Password Authentication)
 router.post('/login', (req, res) => {
@@ -136,12 +138,12 @@ router.get('/overview', (req, res) => {
     const active = db.prepare(`
       SELECT id, telegram_id, username, first_name, player_name,
              club_id, club_name, club_badge_color, avatar_url,
-             vip_type, vip_expires_at, tech_losses, status,
+             vip_type, vip_expires_at, tech_losses, penalty_points, club_locked, vacated_at, status,
              base_played, base_won, base_drawn, base_lost, base_gf, base_ga, base_points,
              registered_at
       FROM participants
-      WHERE league_id = ? AND status IN ('active', 'withdrawn')
-      ORDER BY registered_at ASC
+      WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')
+      ORDER BY CASE status WHEN 'vacant' THEN 1 WHEN 'withdrawn' THEN 2 ELSE 0 END, registered_at ASC
     `).all(league.id).map(enrichClubFields);
 
     const waitlist = db.prepare(`
@@ -400,6 +402,41 @@ router.post('/replace-slot', (req, res) => {
   }
 });
 
+// 4a-4. Vacate an active participant's slot in-place (Admin only, preserves id, club, stats & matches)
+router.post('/vacate-slot', (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ruxsat berilmagan. Ushbu amal faqat adminlar uchun.'
+      });
+    }
+
+    const body = req.body || {};
+    const participantId = body.participantId ?? body.participant_id;
+    const leagueCode = body.leagueCode ?? body.league_code ?? body.league ?? null;
+
+    const result = vacateLeagueSlot(participantId, leagueCode);
+    scheduleNeonSync('vacate_slot');
+
+    broadcast({ type: 'participants_updated', leagueId: result.league.id, leagueCode: result.league.code });
+    broadcast({ type: 'standings_updated', leagueId: result.league.id, leagueCode: result.league.code });
+    broadcast({ type: 'match_event', leagueId: result.league.id, leagueCode: result.league.code, reason: 'slot_vacated' });
+
+    const clubLabel = result.slot?.club_name || `#${result.slot?.id}`;
+    res.json({
+      ...result,
+      message: `${result.league.code} Liga: ${clubLabel} (${result.previousPlayerName}) sloti bo'shatildi! Endi yangi o'yinchi o'zi egallashi mumkin.`
+    });
+  } catch (err) {
+    console.error('Slotni bo‘shatishda xatolik:', err);
+    res.status(err.statusCode || 500).json({
+      success: false,
+      message: err.message || "Slotni bo'shatishda xatolik."
+    });
+  }
+});
+
 // 4b. Get all participants with Telegram IDs (Admin-only)
 router.get('/participants', (req, res) => {
   try {
@@ -409,9 +446,9 @@ router.get('/participants', (req, res) => {
     }
 
     const active = db.prepare(`
-      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, avatar_url, status, registered_at
+      SELECT id, telegram_id, username, first_name, player_name, club_name, club_badge_color, avatar_url, club_locked, vacated_at, status, registered_at
       FROM participants
-      WHERE league_id = ? AND status IN ('active', 'withdrawn')
+      WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')
       ORDER BY registered_at ASC
     `).all(league.id);
 
@@ -598,7 +635,7 @@ router.post('/draw', (req, res) => {
 
     const drawDl = computeDefaultDeadline(req.body?.deadline || null);
     if (req.body?.notifyPlayers !== false) {
-      notifyLeagueDrawGenerated(league.id, drawDl.label).catch(() => {});
+      notifyLeagueDrawGenerated(league.id, drawDl.label).catch(() => { });
     }
 
     broadcast({ type: 'schedule_generated', leagueId: league.id, leagueCode: (league.code || 'A').toUpperCase(), totalMatches: fixtures.length, totalRounds: maxRound });
@@ -975,7 +1012,7 @@ router.post('/waiting-room/:id/assign', async (req, res) => {
         : baseMsg;
       await sendTelegramNotification(telegramId, msg, {
         inline_keyboard: [[createAppButton(t(userLang, 'bot.openAppBtn'), config.miniAppUrl)]]
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     res.json({
@@ -1046,7 +1083,7 @@ router.post('/participants/:id/penalty', async (req, res) => {
       });
       await sendTelegramNotification(tgStr, msg, {
         inline_keyboard: [[createAppButton(t(lang, 'bot.openAppBtn'), `${config.miniAppUrl}?view=standings`)]]
-      }).catch(() => {});
+      }).catch(() => { });
     }
 
     res.json({
@@ -1111,7 +1148,7 @@ router.patch('/rounds/:roundNumber', (req, res) => {
     if (set_current === true) {
       settleWithdrawnMatchesInRound(league.id, roundNumber);
       if (req.body?.notifyPlayers !== false) {
-        notifyNewRoundOpened(league.id, roundNumber, dl.label).catch(() => {});
+        notifyNewRoundOpened(league.id, roundNumber, dl.label).catch(() => { });
       }
     }
 
@@ -1328,7 +1365,9 @@ router.post('/participants/kick', (req, res) => {
                 home_confirmed = 0, away_confirmed = 0,
                 home_postpone_req = 0, away_postpone_req = 0,
                 dispute_reason = NULL, screenshot_url = NULL,
-                reminded16_at = NULL, reminded21_at = NULL,
+                reminded16_at = NULL, reminded18_at = NULL, reminded21_at = NULL,
+                proposed_time = NULL, proposed_by_participant_id = NULL,
+                agreed_time = NULL, agreed_at = NULL,
                 updated_at = CURRENT_TIMESTAMP
             WHERE league_id = ? AND home_participant_id = ? AND away_participant_id != ?
               AND status NOT IN ('finished', 'cancelled')
@@ -1342,7 +1381,9 @@ router.post('/participants/kick', (req, res) => {
                 home_confirmed = 0, away_confirmed = 0,
                 home_postpone_req = 0, away_postpone_req = 0,
                 dispute_reason = NULL, screenshot_url = NULL,
-                reminded16_at = NULL, reminded21_at = NULL,
+                reminded16_at = NULL, reminded18_at = NULL, reminded21_at = NULL,
+                proposed_time = NULL, proposed_by_participant_id = NULL,
+                agreed_time = NULL, agreed_at = NULL,
                 updated_at = CURRENT_TIMESTAMP
             WHERE league_id = ? AND away_participant_id = ? AND home_participant_id != ?
               AND status NOT IN ('finished', 'cancelled')
@@ -1364,14 +1405,14 @@ router.post('/participants/kick', (req, res) => {
             settlePredictions(tm.id, tm.home_score, tm.away_score);
           }
         }
-      } catch (e) {}
+      } catch (e) { }
       checkAndAdvanceRound(leagueId);
       if (/^\d+$/.test(String(participant.telegram_id || ''))) {
         notifyTechnicalLoss({
           telegramId: participant.telegram_id,
           roundNumber: league?.current_round || 1,
           techLossesTotal: 3
-        }).catch(() => {});
+        }).catch(() => { });
       }
     }
 
@@ -1382,7 +1423,7 @@ router.post('/participants/kick', (req, res) => {
         `🎉 <b>Xushxabar!</b>\n\neFootball ligasida joy bo‘shadi va siz kutish ro‘yxatidan asosiy tarkibga qabul qilindingiz!\n` +
         `O‘yinchi: <b>${promoted.player_name}</b>${reassignedCount > 0 ? `\nSizga ${reassignedCount} ta o‘ynalmagan uchrashuv biriktirildi.` : ''}`,
         { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
-      ).catch(() => {});
+      ).catch(() => { });
     }
 
     broadcast({ type: 'participants_updated', leagueId });
@@ -1731,7 +1772,7 @@ router.patch('/participants/:id', (req, res) => {
     const nextFirstName = req.body?.first_name !== undefined
       ? (String(req.body.first_name).trim().slice(0, 64) || null)
       : participant.first_name;
-    const nextStatus = req.body?.status !== undefined && ['active', 'waitlist', 'removed', 'withdrawn'].includes(req.body.status)
+    const nextStatus = req.body?.status !== undefined && ['active', 'waitlist', 'removed', 'withdrawn', 'vacant'].includes(req.body.status)
       ? req.body.status
       : participant.status;
     const nextTelegramId = req.body?.telegram_id !== undefined && String(req.body.telegram_id).trim() !== ''
@@ -1831,7 +1872,7 @@ router.patch('/participants/:id/vip', async (req, res) => {
       sendTelegramNotification(
         participant.telegram_id,
         `👑 <b>Admin sizga ${label} maqomini berdi!</b>\n\nEndi kelajak turlarni himoyalangan tarzda ko‘rishingiz va o‘yin ko‘chirish so‘rovini yuborishingiz mumkin.`
-      ).catch(() => {});
+      ).catch(() => { });
     }
 
     broadcast({ type: 'participants_updated', leagueId: participant.league_id });
@@ -1880,7 +1921,7 @@ router.post('/waitlist/:id/promote', (req, res) => {
         `🎉 <b>Tabriklaymiz!</b>\n\nAdmin sizni kutish ro‘yxatidan asosiy tarkibga qabul qildi: <b>${player.player_name}</b>` +
         (inherited.count > 0 ? `\nSizga <b>${inherited.count} ta</b> o‘ynalmagan uchrashuv avtomatik biriktirildi!` : ''),
         { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
-      ).catch(() => {});
+      ).catch(() => { });
     }
 
     broadcast({ type: 'participants_updated', leagueId: player.league_id });
@@ -2222,7 +2263,7 @@ router.post('/cups/generate', (req, res) => {
     });
 
     createCupTx();
-    notifyCupDraw(cupId).catch(() => {});
+    notifyCupDraw(cupId).catch(() => { });
     broadcast({ type: 'cups_updated', cupId, cupType: type });
 
     res.json({
@@ -2375,7 +2416,7 @@ router.post('/postpones/:id/resolve', async (req, res) => {
 
     for (const tg of [pr.home_tg, pr.away_tg]) {
       if (tg && /^\d+$/.test(String(tg))) {
-        sendTelegramNotification(tg, statusMsg).catch(() => {});
+        sendTelegramNotification(tg, statusMsg).catch(() => { });
       }
     }
 
@@ -2404,7 +2445,7 @@ router.post('/puskas/:id/resolve', async (req, res) => {
       const msg = action === 'approved'
         ? `🎬 <b>Tabriklaymiz! Puskas golingiz tasdiqlandi!</b>\n\n⚽ "${escapeHtml(goal.title)}" endi barcha ishtirokchilarga ko‘rinmoqda.`
         : `❌ <b>Puskas golingiz rad etildi:</b> "${escapeHtml(goal.title)}".`;
-      sendTelegramNotification(goal.telegram_id, msg).catch(() => {});
+      sendTelegramNotification(goal.telegram_id, msg).catch(() => { });
     }
 
     broadcast({ type: 'puskas_updated', goalId: id });
@@ -2499,7 +2540,7 @@ router.post('/complete-season', (req, res) => {
       ? resolveLeague(req.body.league_code || req.body.league_id)
       : db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
     if (league && league.status === 'completed') league = null;
-    
+
     // Idempotent check: if already completed, don't error or create duplicate archive
     if (!league) {
       const latest = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
@@ -2573,7 +2614,7 @@ router.post('/complete-season', (req, res) => {
     // Mark league as completed and archive active participants so global clubs unlock for new seasons
     db.prepare("UPDATE leagues SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(league.id);
     db.prepare("UPDATE participants SET status = 'archived' WHERE league_id = ? AND status = 'active'").run(league.id);
-    notifySeasonCompleted(league.id, finalStandings).catch(() => {});
+    notifySeasonCompleted(league.id, finalStandings).catch(() => { });
     broadcast({ type: 'season_completed', leagueId: league.id });
     broadcast({ type: 'standings_updated', leagueId: league.id });
 
@@ -2600,7 +2641,7 @@ router.post('/start-new-season', (req, res) => {
     }
 
     const prevLeague = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
-    
+
     // Auto-increment season name: e.g. "1-Mavsum (2026)" -> "2-Mavsum (2026)"
     let nextNum = 2;
     if (prevLeague && prevLeague.season) {
@@ -2811,7 +2852,7 @@ router.put('/matches/:id', async (req, res) => {
         if (typeof settlePredictions === 'function') {
           settlePredictions(matchId, h, a);
         }
-      } catch (e) {}
+      } catch (e) { }
 
       // If admin explicitly recorded a technical loss (3:0 or 0:3), increment loser's tech_losses & notify them (4G.3)
       if (is_technical_loss === true && ((h === 3 && a === 0) || (h === 0 && a === 3))) {
@@ -2820,14 +2861,14 @@ router.put('/matches/:id', async (req, res) => {
         const loserTg = loserIsHome ? match.home_tg : match.away_tg;
         const nextTechLosses = (Number(loserIsHome ? match.home_tech_losses : match.away_tech_losses) || 0) + 1;
         db.prepare('UPDATE participants SET tech_losses = ? WHERE id = ?').run(nextTechLosses, loserId);
-        notifyTechnicalLoss({ telegramId: loserTg, roundNumber: match.round, techLossesTotal: nextTechLosses }).catch(() => {});
+        notifyTechnicalLoss({ telegramId: loserTg, roundNumber: match.round, techLossesTotal: nextTechLosses }).catch(() => { });
       }
 
       checkAndAdvanceRound(match.league_id);
       broadcast({ type: 'standings_updated', leagueId: match.league_id });
     } else if (s === 'postponed') {
       if (match.status !== 'postponed') {
-        notifyAdminPostponedMatch(match).catch(() => {});
+        notifyAdminPostponedMatch(match).catch(() => { });
       }
       checkAndAdvanceRound(match.league_id);
       broadcast({ type: 'standings_updated', leagueId: match.league_id });
@@ -2839,7 +2880,7 @@ router.put('/matches/:id', async (req, res) => {
     }
 
     let parsedStats = null;
-    try { if (statsJson) parsedStats = JSON.parse(statsJson); } catch (e) {}
+    try { if (statsJson) parsedStats = JSON.parse(statsJson); } catch (e) { }
 
     if (typeof broadcastMatchEvent === 'function') {
       broadcastMatchEvent(matchId, {
@@ -2881,7 +2922,7 @@ router.put('/matches/:id', async (req, res) => {
 router.post('/playoffs/:type/generate', (req, res) => {
   try {
     const { bracket, teamsCount } = generatePlayoffBracket(req.params.type);
-    notifyPlayoffBracketDraw(bracket).catch(() => {});
+    notifyPlayoffBracketDraw(bracket).catch(() => { });
     broadcast({ type: 'playoffs_updated', playoffType: bracket.type });
     broadcast({ type: 'cups_updated', cupType: bracket.type.toLowerCase() });
     res.json({

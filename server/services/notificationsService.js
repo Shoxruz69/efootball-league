@@ -363,21 +363,21 @@ async function notifyNewRoundOpened(leagueId, roundNumber, deadlineLabel = null)
 }
 
 // ============================================================================
-// 4C. O'YNAMAGAN O'YINCHILARGA AVTO-ESLATMA (16:00 va 21:00 — Asia/Tashkent)
+// 4C. O'YNAMAGAN O'YINCHILARGA AVTO-ESLATMA (18:00 va 21:00 — Asia/Tashkent)
 // ============================================================================
 async function checkDailyTashkentReminders(nowDate = new Date()) {
   try {
     const settings = db.getNotificationSettings();
     if (!settings.reminders_enabled) return { totalSent: 0, skippedByToggle: true };
 
-    const t = getTashkentNow(nowDate);
+    const tNow = getTashkentNow(nowDate);
     let slot = null;
-    if (t.hour === 16) slot = '16';
-    else if (t.hour === 21) slot = '21';
-    if (!slot) return { totalSent: 0, hour: t.hour };
+    if (tNow.hour === 18) slot = '18';
+    else if (tNow.hour === 21) slot = '21';
+    if (!slot) return { totalSent: 0, hour: tNow.hour };
 
-    const col = slot === '16' ? 'reminded16_at' : 'reminded21_at';
-    const stampValue = `${t.dateKey}T${slot}:00:00+05:00`;
+    const col = slot === '18' ? 'reminded18_at' : 'reminded21_at';
+    const stampValue = `${tNow.dateKey}T${slot}:00:00+05:00`;
 
     const activeLeagues = db.prepare(`
       SELECT * FROM leagues
@@ -393,7 +393,7 @@ async function checkDailyTashkentReminders(nowDate = new Date()) {
 
       const unplayed = db.prepare(`
         SELECT
-          m.id, m.round, m.${col} as reminded_at,
+          m.id, m.round, m.${col} as reminded_at, m.agreed_time,
           h.player_name as home_name, h.first_name as home_first_name, h.username as home_username, h.club_name as home_club, h.telegram_id as home_tg,
           a.player_name as away_name, a.first_name as away_first_name, a.username as away_username, a.club_name as away_club, a.telegram_id as away_tg
         FROM matches m
@@ -404,7 +404,7 @@ async function checkDailyTashkentReminders(nowDate = new Date()) {
       `).all(league.id, curRound);
 
       for (const m of unplayed) {
-        if (m.reminded_at && String(m.reminded_at).startsWith(t.dateKey)) {
+        if (m.reminded_at && String(m.reminded_at).startsWith(tNow.dateKey)) {
           continue; // Already reminded today in this slot!
         }
 
@@ -424,11 +424,18 @@ async function checkDailyTashkentReminders(nowDate = new Date()) {
           if (!/^\d+$/.test(tg)) continue;
           const lang = getUserLang(db, tg);
           const oppTag = formatClubWithUserHtml(rec.opp);
+          const agreedVal = m.agreed_time
+            ? (m.agreed_time === 'now' ? (lang === 'pt' ? 'Agora' : 'Hozir') : String(m.agreed_time))
+            : '';
+          const agreedLine = agreedVal
+            ? t(lang, 'bot.reminderAgreedLine', { time: escapeHtml(agreedVal) })
+            : '';
 
-          const text = t(lang, slot === '16' ? 'bot.reminder16' : 'bot.reminder21', {
+          const text = t(lang, slot === '18' ? 'bot.reminder18' : 'bot.reminder21', {
             league: escapeHtml(leagueName),
             round: curRound,
-            opponent: oppTag
+            opponent: oppTag,
+            agreedLine
           });
 
           const rows = [];

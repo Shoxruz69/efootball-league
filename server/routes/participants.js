@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { broadcast } = require('../services/websocket');
-const { sendTelegramNotification } = require('../services/botNotifier');
+const { sendTelegramNotification, createAppButton, escapeHtml } = require('../services/botNotifier');
 const { requireAuth, syncParticipantTelegramProfile } = require('../middleware/auth');
 const config = require('../config');
 const { getClubById, resolveClub } = require('../../data/clubs');
@@ -15,7 +15,13 @@ const {
   findUserParticipant,
   getUserVipStatus
 } = require('../services/leagueHelper');
-const { autoInheritOrphanedSlot, replaceLeagueSlot } = require('../services/slotService');
+const {
+  autoInheritOrphanedSlot,
+  replaceLeagueSlot,
+  listVacantSlots,
+  claimVacantSlot
+} = require('../services/slotService');
+const { scheduleNeonSync } = require('../services/neonSync');
 
 // Get all participants of selected league (Public: NEVER exposes telegram_id)
 router.get('/', (req, res) => {
@@ -26,9 +32,9 @@ router.get('/', (req, res) => {
     }
 
     const active = db.prepare(`
-      SELECT id, username, first_name, player_name, club_id, club_name, club_badge_color, avatar_url, vip_type, vip_expires_at, status, registered_at
+      SELECT id, username, first_name, player_name, club_id, club_name, club_badge_color, avatar_url, vip_type, vip_expires_at, club_locked, vacated_at, status, registered_at
       FROM participants
-      WHERE league_id = ? AND status IN ('active', 'withdrawn')
+      WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')
       ORDER BY registered_at ASC
     `).all(league.id).map(enrichClubFields);
 
@@ -57,6 +63,110 @@ router.get('/', (req, res) => {
     console.error('Ishtirokchilarni olishda xatolik:', err);
     res.status(500).json({ success: false, error: err.message });
   }
+});
+
+// Public: List all open vacant slots across active leagues (with inherited stats & remaining matches)
+router.get('/vacant-slots', (req, res) => {
+  try {
+    const slots = listVacantSlots();
+    res.json({
+      success: true,
+      count: slots.length,
+      slots
+    });
+  } catch (err) {
+    console.error("Bo'sh slotlarni olishda xatolik:", err);
+    res.status(500).json({ success: false, message: "Bo'sh o'rinlarni yuklashda xatolik." });
+  }
+});
+
+// Authenticated user claims an open vacant slot in-place (optional one-time club change, then club_locked = 1)
+router.post('/claim-vacant-slot', requireAuth, async (req, res) => {
+  try {
+    if (!req.telegramUser || !req.telegramUser.id || req.isAdminSession) {
+      return res.status(401).json({ success: false, message: 'Telegram autentifikatsiyasi talab qilinadi.' });
+    }
+
+    const slotId = req.body?.slotId ?? req.body?.slot_id;
+    const newClubId = req.body?.newClubId ?? req.body?.new_club_id ?? null;
+
+    const result = claimVacantSlot(req.telegramUser, { slotId, newClubId });
+    scheduleNeonSync('claim_vacant_slot');
+
+    broadcast({ type: 'participants_updated', leagueId: result.league.id, leagueCode: result.league.code });
+    broadcast({ type: 'standings_updated', leagueId: result.league.id, leagueCode: result.league.code });
+    broadcast({ type: 'match_event', leagueId: result.league.id, leagueCode: result.league.code, reason: 'slot_claimed' });
+    broadcast({ type: 'waitlist_updated' });
+
+    const p = result.participant;
+    const leagueLabel = `${result.league.code} Liga`;
+    const tgStr = String(req.telegramUser.id).trim();
+
+    // Notify claiming player via Telegram Bot
+    if (/^\d+$/.test(tgStr)) {
+      const clubNote = result.clubChanged
+        ? `Klubingiz: <b>${escapeHtml(p.club_name)}</b> (oldingi: ${escapeHtml(result.previousClubName)})`
+        : `Klubingiz: <b>${escapeHtml(p.club_name)}</b>`;
+      const userMsg =
+        `🎉 <b>Tabriklaymiz! Siz bo‘sh o‘rinni egalladingiz!</b>\n\n` +
+        `🏆 Liga: <b>${escapeHtml(leagueLabel)}</b> (${result.league.currentRound}-tur)\n` +
+        `⚽ ${clubNote}\n` +
+        `📅 Qolgan o‘yinlar: <b>${result.remainingMatches} ta</b>\n\n` +
+        `Joriy turdagi raqibingiz bilan bog‘lanib o‘yinni davom ettirishingiz mumkin!`;
+      sendTelegramNotification(tgStr, userMsg, {
+        inline_keyboard: [[createAppButton('🏆 O‘yinlarni ochish', `${config.miniAppUrl}?view=matches`)]]
+      }).catch(() => {});
+    }
+
+    // Notify Admins via Telegram Bot
+    const adminMsg =
+      `🔥 <b>Bo‘sh slot egallandi (${escapeHtml(leagueLabel)})</b>\n\n` +
+      `👤 O‘yinchi: <b>${escapeHtml(p.player_name)}</b>${p.username ? ` (@${escapeHtml(p.username)})` : ''}\n` +
+      `⚽ Klub: <b>${escapeHtml(p.club_name)}</b>${result.clubChanged ? ` <i>(oldingi: ${escapeHtml(result.previousClubName)})</i>` : ''}\n` +
+      `📌 Slot ID: #${p.id} • Qolgan o‘yinlar: ${result.remainingMatches} ta`;
+    for (const aId of (config.adminId || [])) {
+      if (/^\d+$/.test(String(aId))) {
+        sendTelegramNotification(String(aId), adminMsg, {
+          inline_keyboard: [[createAppButton('⚙️ Admin Panel', `${config.miniAppUrl}?tab=admin`)]]
+        }).catch(() => {});
+      }
+    }
+
+    const { telegram_id: _tg, ...safeParticipant } = p;
+    res.json({
+      success: true,
+      participant: {
+        ...safeParticipant,
+        league_code: result.league.code
+      },
+      league: result.league,
+      clubChanged: result.clubChanged,
+      remainingMatches: result.remainingMatches,
+      message: `Tabriklaymiz! ${p.club_name} bilan ${leagueLabel}ga qo'shildingiz (${result.remainingMatches} ta o'yin qolgan)!`
+    });
+  } catch (err) {
+    console.error("Bo'sh slotni egallashda xatolik:", err);
+    res.status(err.statusCode || 500).json({
+      success: false,
+      code: err.code || undefined,
+      message: err.message || "Bo'sh o'rinni egallashda xatolik yuz berdi."
+    });
+  }
+});
+
+// Strict guard: Regular players can NEVER change their club after joining (club_locked = 1 / status = 'active')
+router.patch('/me/club', requireAuth, (req, res) => {
+  if (!req.isAdmin) {
+    return res.status(403).json({
+      success: false,
+      code: 'CLUB_LOCKED',
+      message: "Kirib bo'lgandan keyin klubni o'zgartirish mumkin emas. Faqat admin o'zgartira oladi."
+    });
+  }
+  return res.status(400).json({
+    success: false,
+    message: 'Admin klubni tahrirlash uchun /api/admin/participants/:id endpointidan foydalaning.'
+  });
 });
 
 // Check current user status, club, VIP, league & stats (Requires verified Telegram initData or Admin session)
@@ -385,7 +495,7 @@ router.post('/register', requireAuth, (req, res) => {
     }
 
     // 4. Check slots limit
-    const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").get(league.id).count;
+    const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')").get(league.id).count;
     const isFull = activeCount >= league.participant_limit;
 
     let status = 'active';
@@ -418,6 +528,7 @@ router.post('/register', requireAuth, (req, res) => {
               club_id = ?,
               club_name = ?,
               club_badge_color = ?,
+              club_locked = ?,
               status = ?,
               waitlist_order = ?,
               registered_at = CURRENT_TIMESTAMP
@@ -429,6 +540,7 @@ router.post('/register', requireAuth, (req, res) => {
           clubIdVal,
           clubNameVal,
           clubColorVal,
+          status === 'active' ? 1 : 0,
           status,
           waitlistOrder,
           removedRow.id
@@ -438,8 +550,8 @@ router.post('/register', requireAuth, (req, res) => {
         const result = db.prepare(`
           INSERT INTO participants (
             league_id, telegram_id, username, first_name, player_name,
-            club_id, club_name, club_badge_color, avatar_url, status, waitlist_order
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+            club_id, club_name, club_badge_color, avatar_url, club_locked, status, waitlist_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
         `).run(
           league.id,
           telegramId,
@@ -449,6 +561,7 @@ router.post('/register', requireAuth, (req, res) => {
           clubIdVal,
           clubNameVal,
           clubColorVal,
+          status === 'active' ? 1 : 0,
           status,
           waitlistOrder
         );

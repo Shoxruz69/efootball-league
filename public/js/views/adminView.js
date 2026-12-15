@@ -1491,12 +1491,13 @@ const AdminView = {
       const hasUsername = Boolean(p.username && String(p.username).trim());
       const isVip = p.vip_type && p.vip_type !== 'none';
       const isWithdrawn = p.status === 'withdrawn';
+      const isVacant = p.status === 'vacant';
       const logoHtml = isWithdrawn
         ? UI.withdrawnBadgeHtml(28)
         : UI.clubLogoHtml(p.club_logo, p.club_name || p.player_name, p.club_badge_color, 28);
 
       return `
-        <div class="admin-player-card ${isWithdrawn ? 'is-withdrawn-row' : ''}">
+        <div class="admin-player-card ${isWithdrawn ? 'is-withdrawn-row' : ''} ${isVacant ? 'is-vacant-row' : ''}">
           <div class="admin-player-info">
             <div class="admin-player-name-row">
               <span class="admin-rank-pill">#${st.rank}</span>
@@ -1504,12 +1505,13 @@ const AdminView = {
               <div style="min-width:0;">
                 <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                   ${this.escape(p.club_name || p.player_name)}
+                  ${isVacant ? '<span class="tag-vacant" style="margin-left:4px;">BO\'SH SLOT</span>' : ''}
                   ${isWithdrawn ? '<span class="tag-withdrawn" style="margin-left:4px;">Chiqib ketgan</span>' : ''}
-                  ${!isWithdrawn && isVip ? '<span class="tag-vip" style="margin-left:4px;">VIP</span>' : ''}
-                  ${!isWithdrawn && !hasUsername ? '<span class="tag-no-username" style="margin-left:4px;">@username yo‘q</span>' : ''}
+                  ${!isWithdrawn && !isVacant && isVip ? '<span class="tag-vip" style="margin-left:4px;">VIP</span>' : ''}
+                  ${!isWithdrawn && !isVacant && !hasUsername ? '<span class="tag-no-username" style="margin-left:4px;">@username yo‘q</span>' : ''}
                   ${needsSlotBind ? '<span class="tag-no-username" style="margin-left:4px;">0 ta tur</span>' : ''}
                 </strong>
-                <div class="admin-player-meta">${this.escape(p.player_name)}${handle ? ' • ' + handle : ''}</div>
+                <div class="admin-player-meta">${isVacant ? "Yangi o'yinchi kutilmoqda" : `${this.escape(p.player_name)}${handle ? ' • ' + handle : ''}`}</div>
               </div>
             </div>
             <div class="admin-player-stats" style="margin-top:6px;">
@@ -1526,19 +1528,51 @@ const AdminView = {
           <div class="admin-player-actions" style="flex-direction:column;align-items:stretch;">
             <div style="display:flex;gap:5px;">
               <button type="button" class="admin-mini-btn" onclick="AdminView.openEditPlayerModal(${p.id})">Tahrir</button>
-              <button type="button" class="admin-mini-btn ${!hasUsername ? 'btn-warn-outline' : ''}" onclick="AdminView.openEditUsernameModal(${p.id})" title="Telegram @username tahrirlash">@user</button>
-              <button type="button" class="admin-mini-btn ${isVip ? 'btn-accent' : ''}" onclick="AdminView.openVipAssignModal(${p.id})">VIP</button>
+              ${!isVacant ? `<button type="button" class="admin-mini-btn ${!hasUsername ? 'btn-warn-outline' : ''}" onclick="AdminView.openEditUsernameModal(${p.id})" title="Telegram @username tahrirlash">@user</button>` : ''}
+              ${!isVacant ? `<button type="button" class="admin-mini-btn ${isVip ? 'btn-accent' : ''}" onclick="AdminView.openVipAssignModal(${p.id})">VIP</button>` : ''}
             </div>
             <div style="display:flex;gap:5px;">
+              ${!isVacant ? `
+                <button type="button" class="admin-mini-btn btn-accent" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;" onclick="AdminView.vacatePlayerSlot(${p.id})" title="Slotni bo'shatish — yangi o'yinchi o'zi kirishi uchun">
+                  ${UI.icon('unlock', 12)}
+                  <span>Slotni bo'shatish</span>
+                </button>
+              ` : ''}
               ${needsSlotBind
                 ? `<button type="button" class="admin-mini-btn btn-accent" style="flex:1;" onclick="AdminView.openReplaceSlotModal(${orphanedSlots[0].id}, ${p.id})" title="Egasiz qolgan o'yin slotini biriktirish">Slotga bog'lash</button>`
-                : `<button type="button" class="admin-mini-btn btn-warn-outline" style="flex:1;" onclick="AdminView.openPenaltyModal(${p.id})" title="Jadvaldan -3 ochko jarima ayirish">-3 ochko</button>`}
-              <button type="button" class="admin-mini-btn btn-danger-outline" style="flex:1;" onclick="AdminView.openKickPlayerModal(${p.id})">Chiqarish</button>
+                : (!isVacant ? `<button type="button" class="admin-mini-btn btn-warn-outline" onclick="AdminView.openPenaltyModal(${p.id})" title="Jadvaldan -3 ochko jarima ayirish">-3</button>` : '')}
+              <button type="button" class="admin-mini-btn btn-danger-outline" ${isVacant ? 'style="flex:1;"' : ''} onclick="AdminView.openKickPlayerModal(${p.id})">Chiqarish</button>
             </div>
           </div>
         </div>
       `;
     }).join('');
+  },
+
+  async vacatePlayerSlot(participantId) {
+    const p = (this.state.active || []).find(x => Number(x.id) === Number(participantId));
+    if (!p) return;
+    const code = this.state.activeLeagueCode || 'A';
+    const clubLabel = p.club_name || p.player_name || `#${p.id}`;
+
+    const ok = await UI.confirm(
+      `${code} Ligadagi "${clubLabel}" (${p.player_name}) slotini bo'shatmoqchimisiz? Eski natijalar, ochkolar va barcha turlar saqlanadi — yangi o'yinchi Mini App orqali o'zi kirib davom ettira oladi.`,
+      {
+        title: "Slotni bo'shatish",
+        confirmText: "Bo'shatish",
+        cancelText: 'Bekor qilish',
+        danger: true
+      }
+    );
+    if (!ok) return;
+
+    try {
+      const res = await API.adminVacateSlot(p.id, code);
+      UI.toast(res.message || "Slot bo'shatildi!", 'success', 4200);
+      await this.loadAdminData(true);
+    } catch (err) {
+      UI.toast(err.message || "Slotni bo'shatishda xatolik yuz berdi.", 'error', 4000);
+    }
   },
 
   async openReplaceSlotModal(preselectedOldId = null, preselectedNewId = null) {
@@ -3272,7 +3306,7 @@ const AdminView = {
         <div class="admin-switches-box">
           <label class="admin-switch-row">
             <div>
-              <strong>16:00 va 21:00 eslatmalar</strong>
+              <strong>18:00 va 21:00 eslatmalar</strong>
               <small>O'ynamagan o'yinchilarga Toshkent vaqti bilan kunlik shaxsiy eslatma</small>
             </div>
             <span class="admin-switch">

@@ -20,6 +20,8 @@ const RegisterModal = {
     clubs: [],
     loadingClubs: false,
     submitting: false,
+    vacantSlots: [],
+    claimState: null,
     categoriesList: [
       "O'zbekiston", 'Angliya', 'Ispaniya', 'Italiya', 'Germaniya',
       'Fransiya', 'Portugaliya/NL', 'Turkiya', 'Saudiya', 'Amerika', 'Boshqa'
@@ -49,19 +51,348 @@ const RegisterModal = {
 
   async loadDivisions() {
     try {
-      const [res, wl] = await Promise.all([
+      const [res, wl, vs] = await Promise.all([
         API.getLeagues().catch(() => null),
-        API.getWaitlistStatus().catch(() => null)
+        API.getWaitlistStatus().catch(() => null),
+        API.getVacantSlots().catch(() => null)
       ]);
       if (res && Array.isArray(res.leagues) && res.leagues.length > 0) {
         this.state.divisions = res.leagues;
       }
       this.state.waitlistState = wl || null;
+      this.state.vacantSlots = (vs && Array.isArray(vs.slots)) ? vs.slots : [];
       if (this.state.step === 1) {
         this.renderCurrentStep();
       }
     } catch (err) {
       // Keep default division counts if offline
+    }
+  },
+
+  renderVacantSlotsBlockHtml(slots, compact = false) {
+    if (!Array.isArray(slots) || slots.length === 0) return '';
+    return `
+      <div class="vacant-slots-box ${compact ? 'is-compact' : ''}" id="vacantSlotsBlock">
+        <div class="vacant-slots-head">
+          <span class="vacant-slots-head-icon">${UI.icon('flame', 16)}</span>
+          <div>
+            <strong>Bo'shagan o'rinlar (Darhol o'ynash)</strong>
+            <small>Joriy turdan darhol kirib davom ettiring — kirishda klubni 1 marta o'zgartirish mumkin</small>
+          </div>
+        </div>
+        <div class="vacant-slots-list">
+          ${slots.map(v => {
+            const statsParts = [
+              `${Number(v.points) || 0} ochko`,
+              `${Number(v.lost) || 0} mag'lubiyat`
+            ];
+            if (Number(v.tech_losses) > 0) statsParts.push(`${v.tech_losses} texnik`);
+            statsParts.push(`${Number(v.remainingMatches) || 0} ta o'yin qolgan`);
+            return `
+              <div class="vacant-slot-card">
+                <div class="vacant-slot-left">
+                  ${UI.clubLogoHtml(v.club_logo, v.club_name || "Bo'sh o'rin", v.club_badge_color, 34, v.club_short)}
+                  <div class="vacant-slot-meta">
+                    <div class="vacant-slot-title-row">
+                      <span class="vacant-league-pill">${this.escape(v.leagueCode)} Liga • ${v.currentRound || 1}-tur</span>
+                      <strong>${this.escape(v.club_name || "Bo'sh o'rin")}</strong>
+                    </div>
+                    <small>${this.escape(statsParts.join(' · '))}</small>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="pill on vacant-claim-btn"
+                  onclick="RegisterModal.openClaimVacantModal(${v.slotId})"
+                >
+                  Slotni egallash
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+  },
+
+  async openClaimVacantModal(slotId, cachedSlotObj = null) {
+    const existingEl = document.getElementById('claimVacantSlotModal');
+    if (existingEl) existingEl.remove();
+
+    let slot = cachedSlotObj || (this.state.vacantSlots || []).find(s => Number(s.slotId) === Number(slotId));
+    if (!slot) {
+      try {
+        const vs = await API.getVacantSlots();
+        this.state.vacantSlots = (vs && Array.isArray(vs.slots)) ? vs.slots : [];
+        slot = this.state.vacantSlots.find(s => Number(s.slotId) === Number(slotId));
+      } catch (e) {}
+    }
+    if (!slot) {
+      UI.toast("Bu bo'sh o'rin topilmadi yoki allaqachon band qilingan.", 'warning');
+      return;
+    }
+
+    this.state.claimState = {
+      slot,
+      changingClub: false,
+      loadingClubs: false,
+      clubs: [],
+      search: '',
+      selectedClubId: slot.club_id || null,
+      selectedClub: {
+        id: slot.club_id,
+        name: slot.club_name,
+        logo: slot.club_logo,
+        color: slot.club_badge_color,
+        shortName: slot.club_short
+      },
+      submitting: false
+    };
+
+    const html = `
+      <div class="modal-overlay ui-dialog-overlay" id="claimVacantSlotModal" onclick="if(event.target===this) RegisterModal.closeClaimModal()">
+        <div class="modal-dialog claim-vacant-dialog" id="claimVacantDialogBody" style="max-width:440px;"></div>
+      </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+    this.renderClaimVacantDialog();
+  },
+
+  closeClaimModal() {
+    const el = document.getElementById('claimVacantSlotModal');
+    if (el) el.remove();
+    this.state.claimState = null;
+  },
+
+  renderClaimVacantDialog() {
+    const box = document.getElementById('claimVacantDialogBody');
+    const st = this.state.claimState;
+    if (!box || !st || !st.slot) return;
+    const v = st.slot;
+    const chosen = st.selectedClub || { id: v.club_id, name: v.club_name, logo: v.club_logo, color: v.club_badge_color, shortName: v.club_short };
+    const clubChanged = Boolean(st.selectedClubId && st.selectedClubId !== v.club_id);
+
+    let clubPickerHtml = '';
+    if (st.changingClub) {
+      const q = String(st.search || '').trim();
+      const filtered = (st.clubs || []).filter(c => {
+        if (q && !UI.matchesClubSearch(c, q)) return false;
+        return true;
+      });
+      clubPickerHtml = `
+        <div class="claim-club-picker-wrap">
+          <input
+            type="search"
+            id="claimClubSearchInput"
+            class="form-control"
+            placeholder="Klub qidirish..."
+            value="${this.escape(st.search || '')}"
+            autocomplete="off"
+            oninput="RegisterModal.onClaimClubSearch(this.value)"
+            style="margin-bottom:8px;"
+          />
+          <div class="claim-club-grid" id="claimClubGrid">
+            ${st.loadingClubs ? `
+              <div style="grid-column:1/-1;text-align:center;padding:20px;"><div class="spinner"></div></div>
+            ` : filtered.length === 0 ? `
+              <div style="grid-column:1/-1;text-align:center;padding:16px;color:var(--text-secondary);font-size:12px;">Mos klub topilmadi.</div>
+            ` : filtered.map(c => {
+              const isOwnOld = c.id === v.club_id;
+              const takenByOther = c.is_taken && !isOwnOld && c.taken_by_participant_id !== v.slotId;
+              const isSelected = st.selectedClubId === c.id && !takenByOther;
+              return `
+                <button
+                  type="button"
+                  class="admin-club-item ${takenByOther ? 'is-taken' : (isSelected ? 'is-selected' : '')}"
+                  id="claimClubItem_${this.escape(c.id)}"
+                  onclick="RegisterModal.selectClaimClub('${this.escape(c.id)}')"
+                >
+                  ${UI.clubLogoHtml(c.logo, c.name, c.color, 24, c.shortName)}
+                  <span class="admin-club-item-meta">
+                    <strong class="admin-club-item-name">${this.escape(c.name)}</strong>
+                    ${takenByOther
+                      ? `<small class="admin-club-item-band">Band${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
+                      : `<small class="admin-club-item-sub">${isOwnOld ? 'Eski klub' : this.escape(c.category || c.league)}</small>`}
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    box.innerHTML = `
+      <span class="admin-eyebrow">${this.escape(v.leagueCode)} LIGA • ${v.currentRound || 1}-TUR</span>
+      <h3 style="margin-bottom:8px;">Bo'sh o'rinni egallash</h3>
+
+      <div class="claim-inherit-warning">
+        <span class="claim-warn-icon">${UI.icon('alert-triangle', 16)}</span>
+        <div>
+          <strong>Diqqat!</strong> Eski jamoaning oldingi natijalari (<b>${v.points} ochko</b>, <b>${v.played} o'yin</b>, <b>${v.lost} mag'lubiyat</b>${v.tech_losses > 0 ? `, <b>${v.tech_losses} texnik</b>` : ''}) saqlanib qoladi va siz joriy turdan davom ettirasiz (<b>${v.remainingMatches} ta o'yin qolgan</b>).
+        </div>
+      </div>
+
+      <div class="claim-selected-club-card">
+        <div class="claim-selected-club-left">
+          ${UI.clubLogoHtml(chosen.logo, chosen.name || "Bo'sh o'rin", chosen.color, 34, chosen.shortName)}
+          <div>
+            <strong>${this.escape(chosen.name || "Bo'sh o'rin")}</strong>
+            <small>${clubChanged ? `Yangi klub tanlandi (oldingi: ${this.escape(v.club_name)})` : 'Eski klub saqlanadi'}</small>
+          </div>
+        </div>
+        <button
+          type="button"
+          class="admin-mini-btn btn-accent"
+          onclick="RegisterModal.toggleClaimClubPicker()"
+        >
+          ${st.changingClub ? 'Yopish' : "Klubni o'zgartirish"}
+        </button>
+      </div>
+
+      ${!st.changingClub ? `
+        <button
+          type="button"
+          class="claim-change-club-link"
+          onclick="RegisterModal.toggleClaimClubPicker()"
+        >
+          ${UI.icon('refresh-cw', 13)}
+          <span>Klubni o'zgartirish (faqat kirishda 1 marta)</span>
+        </button>
+      ` : ''}
+
+      ${clubPickerHtml}
+
+      <div class="claim-lock-note">
+        ${UI.icon('lock', 13)}
+        <span>Kirgandan keyin klubni o'zgartirib bo'lmaydi!</span>
+      </div>
+
+      <div class="ui-dialog-actions" style="margin-top:14px;">
+        <button type="button" class="pill ui-dialog-btn" onclick="RegisterModal.closeClaimModal()" ${st.submitting ? 'disabled' : ''}>Bekor qilish</button>
+        <button type="button" id="btnConfirmClaimVacant" class="pill on ui-dialog-btn" onclick="RegisterModal.submitClaimVacantSlot()" ${st.submitting ? 'disabled' : ''}>
+          ${st.submitting ? 'Kirilmoqda...' : 'Slotni egallash'}
+        </button>
+      </div>
+    `;
+  },
+
+  async toggleClaimClubPicker() {
+    const st = this.state.claimState;
+    if (!st) return;
+    st.changingClub = !st.changingClub;
+    if (st.changingClub && (!st.clubs || st.clubs.length === 0)) {
+      st.loadingClubs = true;
+      this.renderClaimVacantDialog();
+      try {
+        const res = await API.getLeagueClubs(st.slot.leagueCode);
+        st.clubs = res.clubs || [];
+      } catch (err) {
+        UI.toast(err.message || "Klublarni yuklab bo'lmadi.", 'error');
+      } finally {
+        st.loadingClubs = false;
+      }
+    }
+    this.renderClaimVacantDialog();
+  },
+
+  onClaimClubSearch(val) {
+    const st = this.state.claimState;
+    if (!st) return;
+    st.search = String(val || '');
+    const grid = document.getElementById('claimClubGrid');
+    if (!grid) {
+      this.renderClaimVacantDialog();
+      return;
+    }
+    const v = st.slot;
+    const q = st.search.trim();
+    const filtered = (st.clubs || []).filter(c => !q || UI.matchesClubSearch(c, q));
+    if (filtered.length === 0) {
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:16px;color:var(--text-secondary);font-size:12px;">Mos klub topilmadi.</div>`;
+      return;
+    }
+    grid.innerHTML = filtered.map(c => {
+      const isOwnOld = c.id === v.club_id;
+      const takenByOther = c.is_taken && !isOwnOld && c.taken_by_participant_id !== v.slotId;
+      const isSelected = st.selectedClubId === c.id && !takenByOther;
+      return `
+        <button
+          type="button"
+          class="admin-club-item ${takenByOther ? 'is-taken' : (isSelected ? 'is-selected' : '')}"
+          id="claimClubItem_${this.escape(c.id)}"
+          onclick="RegisterModal.selectClaimClub('${this.escape(c.id)}')"
+        >
+          ${UI.clubLogoHtml(c.logo, c.name, c.color, 24, c.shortName)}
+          <span class="admin-club-item-meta">
+            <strong class="admin-club-item-name">${this.escape(c.name)}</strong>
+            ${takenByOther
+              ? `<small class="admin-club-item-band">Band${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
+              : `<small class="admin-club-item-sub">${isOwnOld ? 'Eski klub' : this.escape(c.category || c.league)}</small>`}
+          </span>
+        </button>
+      `;
+    }).join('');
+  },
+
+  selectClaimClub(clubId) {
+    const st = this.state.claimState;
+    if (!st) return;
+    const v = st.slot;
+    const club = (st.clubs || []).find(c => c.id === clubId);
+    if (!club) return;
+    const isOwnOld = club.id === v.club_id;
+    const takenByOther = club.is_taken && !isOwnOld && club.taken_by_participant_id !== v.slotId;
+    if (takenByOther) {
+      const el = document.getElementById(`claimClubItem_${clubId}`);
+      if (el) {
+        el.classList.remove('club-shake');
+        void el.offsetWidth;
+        el.classList.add('club-shake');
+      }
+      UI.toast(`Bu klub band${club.taken_in_league ? ` (${club.taken_in_league} Liga)` : ''}! Boshqa klub tanlang.`, 'error');
+      return;
+    }
+    st.selectedClubId = club.id;
+    st.selectedClub = club;
+    st.changingClub = false;
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.renderClaimVacantDialog();
+  },
+
+  async submitClaimVacantSlot() {
+    const st = this.state.claimState;
+    if (!st || st.submitting) return;
+    st.submitting = true;
+    this.renderClaimVacantDialog();
+
+    try {
+      const newClubId = (st.selectedClubId && st.selectedClubId !== st.slot.club_id)
+        ? st.selectedClubId
+        : null;
+      const res = await API.claimVacantSlot(st.slot.slotId, newClubId);
+      try { window.TelegramService?.haptic('success'); } catch (e) {}
+
+      this.closeClaimModal();
+      this.closeImmediate();
+
+      if (window.App) {
+        if (res.league?.code) App.setActiveLeague(res.league.code, false);
+        if (res.participant) {
+          App.currentUser = res.participant;
+          try { localStorage.setItem('efootball_current_user', JSON.stringify(res.participant)); } catch (e) {}
+          App.renderHeaderUser();
+        }
+        await App.checkUserRegistration();
+        App.navigateTo('matches');
+      }
+
+      UI.toast(res.message || "Bo'sh o'rin muvaffaqiyatli egallandi!", 'success', 4500);
+    } catch (err) {
+      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      st.submitting = false;
+      UI.toast(err.message || "Slotni egallashda xatolik yuz berdi.", 'error', 4200);
+      this.renderClaimVacantDialog();
     }
   },
 
@@ -187,6 +518,8 @@ const RegisterModal = {
         ` : ''}
 
         <!-- Auto-detected Telegram Identity Card -->
+        ${this.renderVacantSlotsBlockHtml(this.state.vacantSlots, false)}
+
         <div class="reg-tg-card" id="regTgAutoCard">
           <div class="reg-tg-card-top">
             <span class="reg-tg-check" style="display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>Telegram avtomatik aniqlandi</span></span>

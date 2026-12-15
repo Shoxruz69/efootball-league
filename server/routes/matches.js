@@ -11,6 +11,14 @@ const { formatMatchRow } = require('./leagues');
 const { requireAuth } = require('../middleware/auth');
 const { handleSubmitMatchResult } = require('./results');
 const { pingOpponent } = require('../services/pingService');
+const { scheduleNeonSync } = require('../services/neonSync');
+const { formatClubWithUserHtml } = require('../services/notificationsService');
+
+const ALLOWED_TIME_SLOTS = ['now', '16:00', '17:00', '18:00', '19:00', '20:00', '21:00', '22:00'];
+
+function formatTimeSlotLabel(slot) {
+  return slot === 'now' ? 'Hozir' : String(slot || '');
+}
 
 // Ping opponent via Telegram bot (for opponents without @username or direct call-out)
 router.post('/ping-opponent', requireAuth, async (req, res) => {
@@ -427,7 +435,7 @@ router.get('/table/standings', (req, res) => {
       return res.json({ success: true, standings: [] });
     }
 
-    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").all(league.id);
+    const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')").all(league.id);
     const matches = db.prepare("SELECT * FROM matches WHERE league_id = ?").all(league.id);
 
     const standings = calculateStandings(participants, matches).map(({ telegram_id, ...safeRow }) => ({
@@ -634,6 +642,225 @@ router.post('/:id/postpone-vote', requireAuth, async (req, res) => {
   } catch (err) {
     console.error('Match postpone-vote xatoligi:', err);
     return res.status(500).json({ success: false, message: "O'yinni qoldirishda xatolik yuz berdi." });
+  }
+});
+
+// Propose an upfront match start time (only home/away active participant, status === 'scheduled')
+router.post('/:id/propose-time', requireAuth, async (req, res) => {
+  try {
+    const matchId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(matchId)) {
+      return res.status(400).json({ success: false, message: "Noto'g'ri uchrashuv ID." });
+    }
+
+    const rawSlot = String(req.body?.timeSlot ?? req.body?.time_slot ?? '').trim().toLowerCase();
+    if (!ALLOWED_TIME_SLOTS.includes(rawSlot)) {
+      return res.status(400).json({
+        success: false,
+        message: "Noto'g'ri vaqt tanlandi. Ruxsat etilgan: Hozir yoki 16:00–22:00."
+      });
+    }
+
+    const telegramId = String(req.telegramUser?.id || '').trim();
+    const match = db.prepare(`
+      SELECT
+        m.*,
+        l.code as league_code, l.name as league_name,
+        h.player_name as home_name, h.first_name as home_first_name, h.username as home_username, h.club_name as home_club, h.telegram_id as home_tg, h.status as home_status,
+        a.player_name as away_name, a.first_name as away_first_name, a.username as away_username, a.club_name as away_club, a.telegram_id as away_tg, a.status as away_status
+      FROM matches m
+      JOIN leagues l ON m.league_id = l.id
+      JOIN participants h ON m.home_participant_id = h.id
+      JOIN participants a ON m.away_participant_id = a.id
+      WHERE m.id = ?
+    `).get(matchId);
+
+    if (!match) {
+      return res.status(404).json({ success: false, message: 'Uchrashuv topilmadi.' });
+    }
+
+    const isHome = Boolean(telegramId && String(match.home_tg) === telegramId && match.home_status === 'active');
+    const isAway = Boolean(telegramId && String(match.away_tg) === telegramId && match.away_status === 'active');
+    if (!isHome && !isAway) {
+      return res.status(403).json({
+        success: false,
+        message: "Faqat shu o'yindagi mezbon yoki mehmon ishtirokchi vaqt taklif qila oladi."
+      });
+    }
+
+    if (match.status !== 'scheduled') {
+      return res.status(400).json({
+        success: false,
+        message: "Faqat hali o'ynalmagan (rejalashtirilgan) uchrashuv uchun vaqt kelishish mumkin."
+      });
+    }
+
+    const proposerId = isHome ? match.home_participant_id : match.away_participant_id;
+    const oppTg = isHome ? String(match.away_tg || '').trim() : String(match.home_tg || '').trim();
+    const proposerTag = isHome
+      ? formatClubWithUserHtml({ clubName: match.home_club || match.home_name, username: match.home_username, firstName: match.home_first_name, playerName: match.home_name, telegramId: match.home_tg })
+      : formatClubWithUserHtml({ clubName: match.away_club || match.away_name, username: match.away_username, firstName: match.away_first_name, playerName: match.away_name, telegramId: match.away_tg });
+
+    db.prepare(`
+      UPDATE matches
+      SET proposed_time = ?,
+          proposed_by_participant_id = ?,
+          agreed_time = NULL,
+          agreed_at = NULL,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(rawSlot, proposerId, matchId);
+
+    scheduleNeonSync('match_time_proposed');
+
+    const timeLabel = formatTimeSlotLabel(rawSlot);
+    broadcast({ type: 'match_event', leagueId: match.league_id, matchId, reason: 'time_proposed' });
+    if (typeof broadcastMatchEvent === 'function') {
+      broadcastMatchEvent(matchId, {
+        status: match.status,
+        proposed_time: rawSlot,
+        proposed_by_participant_id: proposerId,
+        agreed_time: null,
+        agreed_at: null
+      });
+    }
+
+    // Notify opponent immediately via Telegram Bot with 1-click accept callback
+    if (/^\d+$/.test(oppTg)) {
+      const oppMsg =
+        `⏰ ${proposerTag} siz bilan <b>${match.round}-tur</b> o'yinini <b>${escapeHtml(timeLabel)}</b> da o'ynashni taklif qildi.\n\n` +
+        `Tasdiqlash uchun quyidagi tugmani bosing yoki boshqa vaqt tanlang:`;
+      const inlineKeyboard = [
+        [{ text: `✅ Tasdiqlash (${timeLabel})`, callback_data: `match_time_accept:${matchId}` }],
+        [createAppButton('🔄 Boshqa vaqt tanlash', `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]
+      ];
+      sendTelegramNotification(oppTg, oppMsg, { inline_keyboard: inlineKeyboard }).catch(() => {});
+    }
+
+    return res.json({
+      success: true,
+      matchId,
+      proposed_time: rawSlot,
+      proposed_by_participant_id: proposerId,
+      agreed_time: null,
+      agreed_at: null,
+      timeLabel,
+      message: `Taklif yuborildi: ${timeLabel}. Raqib tasdiqlashi kutilmoqda.`
+    });
+  } catch (err) {
+    console.error('Match propose-time xatoligi:', err);
+    return res.status(500).json({ success: false, message: 'Vaqt taklif qilishda xatolik yuz berdi.' });
+  }
+});
+
+// Confirm opponent's proposed match start time (strictly the OTHER participant only)
+router.post('/:id/confirm-time', requireAuth, async (req, res) => {
+  try {
+    const matchId = parseInt(req.params.id, 10);
+    if (!Number.isFinite(matchId)) {
+      return res.status(400).json({ success: false, message: "Noto'g'ri uchrashuv ID." });
+    }
+
+    const telegramId = String(req.telegramUser?.id || '').trim();
+    const match = db.prepare(`
+      SELECT
+        m.*,
+        l.code as league_code, l.name as league_name,
+        h.player_name as home_name, h.first_name as home_first_name, h.username as home_username, h.club_name as home_club, h.telegram_id as home_tg, h.status as home_status,
+        a.player_name as away_name, a.first_name as away_first_name, a.username as away_username, a.club_name as away_club, a.telegram_id as away_tg, a.status as away_status
+      FROM matches m
+      JOIN leagues l ON m.league_id = l.id
+      JOIN participants h ON m.home_participant_id = h.id
+      JOIN participants a ON m.away_participant_id = a.id
+      WHERE m.id = ?
+    `).get(matchId);
+
+    if (!match) {
+      return res.status(404).json({ success: false, message: 'Uchrashuv topilmadi.' });
+    }
+
+    const isHome = Boolean(telegramId && String(match.home_tg) === telegramId && match.home_status === 'active');
+    const isAway = Boolean(telegramId && String(match.away_tg) === telegramId && match.away_status === 'active');
+    if (!isHome && !isAway) {
+      return res.status(403).json({
+        success: false,
+        message: "Faqat shu uchrashuv ishtirokchilari vaqtni tasdiqlay oladi."
+      });
+    }
+
+    if (match.status !== 'scheduled') {
+      return res.status(400).json({
+        success: false,
+        message: "Bu uchrashuv endi rejalashtirilgan holatda emas."
+      });
+    }
+
+    if (!match.proposed_time || !match.proposed_by_participant_id) {
+      return res.status(400).json({
+        success: false,
+        message: "Tasdiqlash uchun faol vaqt taklifi topilmadi."
+      });
+    }
+
+    const myParticipantId = isHome ? match.home_participant_id : match.away_participant_id;
+    if (Number(match.proposed_by_participant_id) === Number(myParticipantId)) {
+      return res.status(403).json({
+        success: false,
+        message: "O'zingiz yuborgan vaqt taklifini o'zingiz tasdiqlay olmaysiz — raqib tasdig'ini kuting."
+      });
+    }
+
+    db.prepare(`
+      UPDATE matches
+      SET agreed_time = proposed_time,
+          agreed_at = CURRENT_TIMESTAMP,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(matchId);
+
+    scheduleNeonSync('match_time_confirmed');
+
+    const timeLabel = formatTimeSlotLabel(match.proposed_time);
+    const leagueLabel = `${(match.league_code || 'A').toUpperCase()} Liga`;
+    const homeTag = formatClubWithUserHtml({ clubName: match.home_club || match.home_name, username: match.home_username, firstName: match.home_first_name, playerName: match.home_name, telegramId: match.home_tg });
+    const awayTag = formatClubWithUserHtml({ clubName: match.away_club || match.away_name, username: match.away_username, firstName: match.away_first_name, playerName: match.away_name, telegramId: match.away_tg });
+
+    broadcast({ type: 'match_event', leagueId: match.league_id, matchId, reason: 'time_confirmed' });
+    if (typeof broadcastMatchEvent === 'function') {
+      broadcastMatchEvent(matchId, {
+        status: match.status,
+        proposed_time: match.proposed_time,
+        proposed_by_participant_id: match.proposed_by_participant_id,
+        agreed_time: match.proposed_time,
+        agreed_at: new Date().toISOString()
+      });
+    }
+
+    const agreedMsg =
+      `✅ <b>O'yin vaqti kelishildi: ${escapeHtml(timeLabel)}</b>\n\n` +
+      `Liga: <b>${escapeHtml(leagueLabel)}</b> | <b>${match.round}-tur</b>\n` +
+      `Juftlik: ${homeTag} vs ${awayTag}`;
+    const appMarkup = {
+      inline_keyboard: [[createAppButton('🏆 O‘yinni ochish', `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]]
+    };
+
+    if (/^\d+$/.test(String(match.home_tg || ''))) {
+      sendTelegramNotification(String(match.home_tg), agreedMsg, appMarkup).catch(() => {});
+    }
+    if (/^\d+$/.test(String(match.away_tg || ''))) {
+      sendTelegramNotification(String(match.away_tg), agreedMsg, appMarkup).catch(() => {});
+    }
+
+    return res.json({
+      success: true,
+      matchId,
+      agreed_time: match.proposed_time,
+      timeLabel,
+      message: `O'yin vaqti kelishildi: ${timeLabel}`
+    });
+  } catch (err) {
+    console.error('Match confirm-time xatoligi:', err);
+    return res.status(500).json({ success: false, message: 'Vaqtni tasdiqlashda xatolik yuz berdi.' });
   }
 });
 
