@@ -668,13 +668,17 @@ function scheduleNeonSync(reason = 'mutation') {
 /**
  * Immediately flush pending changes to Neon (for shutdown or explicit await).
  */
-async function flushNeonSync() {
+async function flushNeonSync(onlyIfDirty = false) {
   if (!statusState.enabled) return false;
+  const hadPending = Boolean(dirty || syncTimer);
   if (syncTimer) {
     clearTimeout(syncTimer);
     syncTimer = null;
   }
   dirty = false;
+  if (onlyIfDirty && !hadPending) {
+    return syncInFlight;
+  }
   syncInFlight = syncInFlight.then(() => performSyncToNeon(sqliteRef));
   return syncInFlight;
 }
@@ -682,7 +686,7 @@ async function flushNeonSync() {
 async function closeNeonPool() {
   try {
     if (statusState.enabled && initialized) {
-      await flushNeonSync();
+      await flushNeonSync(true);
     }
   } catch (e) {}
   if (pool) {

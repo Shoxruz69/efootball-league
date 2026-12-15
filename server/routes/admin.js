@@ -1728,17 +1728,67 @@ router.patch('/participants/:id', (req, res) => {
     const nextBaseGa = req.body?.base_ga !== undefined ? Math.max(0, parseInt(req.body.base_ga, 10) || 0) : (participant.base_ga || 0);
     const nextBasePts = req.body?.base_points !== undefined ? Math.max(0, parseInt(req.body.base_points, 10) || 0) : (participant.base_points || 0);
 
-    db.prepare(`
-      UPDATE participants
-      SET player_name = ?, username = ?, club_id = ?, club_name = ?, club_badge_color = ?,
-          vip_type = ?, base_played = ?, base_won = ?, base_drawn = ?, base_lost = ?,
-          base_gf = ?, base_ga = ?, base_points = ?
-      WHERE id = ?
-    `).run(
-      newName, newUsername, nextClubId, nextClubName, nextClubColor,
-      nextVipType, nextBasePlayed, nextBaseWon, nextBaseDrawn, nextBaseLost,
-      nextBaseGf, nextBaseGa, nextBasePts, participantId
-    );
+    const nextFirstName = req.body?.first_name !== undefined
+      ? (String(req.body.first_name).trim().slice(0, 64) || null)
+      : participant.first_name;
+    const nextStatus = req.body?.status !== undefined && ['active', 'waitlist', 'removed', 'withdrawn'].includes(req.body.status)
+      ? req.body.status
+      : participant.status;
+    const nextTelegramId = req.body?.telegram_id !== undefined && String(req.body.telegram_id).trim() !== ''
+      ? String(req.body.telegram_id).trim()
+      : participant.telegram_id;
+
+    let removedDuplicateId = null;
+
+    const updateTx = db.transaction(() => {
+      if (nextTelegramId !== participant.telegram_id) {
+        const conflict = db.prepare(`
+          SELECT id, status FROM participants
+          WHERE league_id = ? AND telegram_id = ? AND id != ?
+          LIMIT 1
+        `).get(participant.league_id, nextTelegramId, participantId);
+
+        if (conflict) {
+          if (conflict.status === 'active') {
+            const err = new Error(`Bu Telegram ID (${nextTelegramId}) ushbu ligada boshqa faol ishtirokchiga (#${conflict.id}) biriktirilgan.`);
+            err.statusCode = 409;
+            throw err;
+          }
+          const matchRefs = db.prepare(`
+            SELECT COUNT(*) as c FROM matches
+            WHERE home_participant_id = ? OR away_participant_id = ?
+          `).get(conflict.id, conflict.id).c;
+          const cupRefs = db.prepare(`
+            SELECT COUNT(*) as c FROM cup_matches
+            WHERE home_participant_id = ? OR away_participant_id = ?
+          `).get(conflict.id, conflict.id).c;
+
+          if (matchRefs === 0 && cupRefs === 0) {
+            db.prepare('DELETE FROM participants WHERE id = ?').run(conflict.id);
+            removedDuplicateId = conflict.id;
+          } else {
+            db.prepare('UPDATE participants SET telegram_id = ? WHERE id = ?')
+              .run(`archived_${nextTelegramId}_${conflict.id}`, conflict.id);
+          }
+        }
+      }
+
+      db.prepare(`
+        UPDATE participants
+        SET telegram_id = ?, first_name = ?, player_name = ?, username = ?, status = ?,
+            club_id = ?, club_name = ?, club_badge_color = ?,
+            vip_type = ?, base_played = ?, base_won = ?, base_drawn = ?, base_lost = ?,
+            base_gf = ?, base_ga = ?, base_points = ?
+        WHERE id = ?
+      `).run(
+        nextTelegramId, nextFirstName, newName, newUsername, nextStatus,
+        nextClubId, nextClubName, nextClubColor,
+        nextVipType, nextBasePlayed, nextBaseWon, nextBaseDrawn, nextBaseLost,
+        nextBaseGf, nextBaseGa, nextBasePts, participantId
+      );
+    });
+
+    updateTx();
     const updated = enrichClubFields(db.prepare('SELECT * FROM participants WHERE id = ?').get(participantId));
 
     broadcast({ type: 'participants_updated', leagueId: participant.league_id });
@@ -1747,11 +1797,12 @@ router.patch('/participants/:id', (req, res) => {
     res.json({
       success: true,
       participant: updated,
+      removedDuplicateId,
       message: `${newName} ma‘lumotlari yangilandi.`
     });
   } catch (err) {
     console.error('Ishtirokchini tahrirlashda xatolik:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.statusCode || 500).json({ success: false, message: err.message, error: err.message });
   }
 });
 
