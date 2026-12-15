@@ -196,7 +196,9 @@ function calculateStandings(participants, matches) {
 
   participants.forEach(p => {
     const club = resolveClub(p.club_id, p.club_name);
-    const isVip = p.vip_type === 'permanent' || (
+    const isVip = (
+      p.vip_type === 'permanent' && (!p.vip_expires_at || new Date(p.vip_expires_at).getTime() > Date.now())
+    ) || (
       p.vip_type === 'tournament' && (!p.vip_expires_at || new Date(p.vip_expires_at).getTime() > Date.now())
     );
     const basePlayed = Number(p.base_played) || 0;
@@ -226,6 +228,7 @@ function calculateStandings(participants, matches) {
       username: p.username,
       is_vip: isVip,
       vip_type: isVip ? p.vip_type : 'none',
+      ucl_direct_qualified: Boolean(Number(p.ucl_direct_qualified) === 1),
       tech_losses: Number(p.tech_losses) || 0,
       penalty_points: penaltyPoints,
       played: basePlayed,

@@ -272,23 +272,38 @@ const ExtrasView = {
 
       <div class="vip-perks-box">
         <div>${UI.icon('check', 13)} <b>Kelajak turlar:</b> Telegram botdan <code>protect_content</code> (skrinshot bloklangan) jadval + watermark ko'rinish</div>
-        <div>${UI.icon('check', 13)} <b>O'yinni qoldirish:</b> Band bo'lsangiz o'yiningizni ko'chirish so'rovini yuborish</div>
-        <div>${UI.icon('check', 13)} <b>VIP nishoni:</b> Turnir jadvali va profilda VIP belgisi</div>
+        <div>${UI.icon('check', 13)} <b>O'yinni ko'chirish:</b> Yarim mavsumda <b>2 marta</b> / 1 mavsumda <b>4 marta</b> ko'chirish kvotasi</div>
+        <div>${UI.icon('check', 13)} <b>1-tanlash huquqi:</b> Mavsumlararo liga va klubni birinchi bo'lib tanlash</div>
+        <div>${UI.icon('check', 13)} <b>Oltin VIP ramka:</b> Turnir jadvali, profil va statistika kartasida oltin VIP bezagi</div>
       </div>
 
-      <!-- Free VIP Cup Champion Rewards -->
+      ${isVip && d.postponeQuota && d.postponeQuota.limit > 0 ? `
+        <div class="vip-quota-bar" style="margin-bottom:10px;">
+          <span class="vip-quota-label">${UI.icon('clock', 12)} <span>Mavsumiy kvota:</span></span>
+          <strong class="vip-quota-val ${d.postponeQuota.remaining === 0 ? 'is-empty' : ''}">O'yin ko'chirish: ${d.postponeQuota.remaining} / ${d.postponeQuota.limit} qoldi</strong>
+        </div>
+      ` : ''}
+
+      <!-- Free VIP Champion Rewards & Rotating Titles -->
       <div class="vip-rewards-box" id="vipCupRewardsBox">
         <div class="vip-rewards-head">
           ${UI.icon('award', 15)}
-          <strong>${this.escape(tr('ui.vip.rewardsTitle', "Kubok g'oliblariga bepul VIP mukofotlar"))}</strong>
+          <strong>${this.escape(tr('ui.vip.rewardsTitle', "Chempionlarga bepul VIP va ko'chma nishonlar"))}</strong>
         </div>
         <div class="vip-reward-line">
           ${UI.icon('trophy', 13)}
-          <span>${this.escape(tr('ui.vip.rewardUcl', "Chempionlar Ligasi g'olibi — 1 mavsum bepul VIP"))}</span>
+          <span>${this.escape(tr('ui.vip.rewardUcl', "Chempionlar Ligasi (ChL) g'olibi — 1 mavsum bepul VIP + Amaldagi ChL Chempioni"))}</span>
+        </div>
+        <div class="vip-reward-line">
+          ${UI.icon('award', 13)}
+          <span>${this.escape(tr('ui.vip.rewardLeague', "Liga chempioni (A, B, C, D) — Yarim mavsum bepul VIP + Amaldagi Liga Chempioni"))}</span>
         </div>
         <div class="vip-reward-line">
           ${UI.icon('shield', 13)}
-          <span>${this.escape(tr('ui.vip.rewardChallenge', "Chellenj Liga g'olibi — Yarim mavsum bepul VIP"))}</span>
+          <span>${this.escape(tr('ui.vip.rewardChallenge', "Chellenj Liga g'olibi — Yarim mavsum bepul VIP + Chellenj G'olibi + ChL yo'llanmasi"))}</span>
+        </div>
+        <div style="font-size:11px;color:var(--text-secondary);margin-top:6px;line-height:1.4;border-top:1px solid rgba(255,255,255,0.06);padding-top:6px;">
+          ${this.escape(tr('ui.vip.rotatingRuleNote', "Barcha chempionlik nishonlari ko'chma bo'lib, keyingi mavsum yangi chempionga o'tadi."))}
         </div>
       </div>
 

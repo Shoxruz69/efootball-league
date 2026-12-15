@@ -1,38 +1,234 @@
 /**
- * Match Result Graphic Card Generator (HTML5 Canvas)
- * Creates sleek eFootball-style shareable match posters
+ * Match Result & Player Statistics Graphic Card Generator (HTML5 Canvas)
+ * - Automatic Gold Premium VIP frame & crown emblem for VIP players
+ * - Reigning Champion rotating trophy corner badge (ChL / Liga / Chellenj)
+ * - Direct ChL qualification badge support
+ * - Safe dark-mode in-app modal preview (no dead WebView navigation on iPhone)
  */
 const CardGenerator = {
+  _loadImageSafe(url) {
+    return new Promise((resolve) => {
+      if (!url) return resolve(null);
+      const raw = String(url).trim();
+      let src = raw;
+      if (raw.startsWith('https://')) {
+        src = `/api/logo-proxy?url=${encodeURIComponent(raw)}`;
+      }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      const timer = setTimeout(() => resolve(null), 3500);
+      img.onload = () => { clearTimeout(timer); resolve(img); };
+      img.onerror = () => { clearTimeout(timer); resolve(null); };
+      img.src = src;
+    });
+  },
+
+  _drawRoundedRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(x, y, w, h, r);
+    } else {
+      ctx.moveTo(x + r, y);
+      ctx.arcTo(x + w, y, x + w, y + h, r);
+      ctx.arcTo(x + w, y + h, x, y + h, r);
+      ctx.arcTo(x, y + h, x, y, r);
+      ctx.arcTo(x, y, x + w, y, r);
+      ctx.closePath();
+    }
+  },
+
+  _drawCrownVector(ctx, cx, cy, size, color = '#fde047') {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const s = size / 24;
+    ctx.scale(s, s);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(-10, 7);
+    ctx.lineTo(-11, -5);
+    ctx.lineTo(-5, 0);
+    ctx.lineTo(0, -8);
+    ctx.lineTo(5, 0);
+    ctx.lineTo(11, -5);
+    ctx.lineTo(10, 7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(-10, 9, 20, 2.6);
+    ctx.restore();
+  },
+
+  _drawTrophyVector(ctx, cx, cy, size, color = '#fde047') {
+    ctx.save();
+    ctx.translate(cx, cy);
+    const s = size / 24;
+    ctx.scale(s, s);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2.2;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-7, -9);
+    ctx.lineTo(7, -9);
+    ctx.lineTo(5.5, 0);
+    ctx.quadraticCurveTo(0, 5.5, -5.5, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-7, -7);
+    ctx.quadraticCurveTo(-12, -7, -11, -2);
+    ctx.quadraticCurveTo(-10, 1, -6, 0);
+    ctx.moveTo(7, -7);
+    ctx.quadraticCurveTo(12, -7, 11, -2);
+    ctx.quadraticCurveTo(10, 1, 6, 0);
+    ctx.stroke();
+    ctx.fillRect(-2, 3.5, 4, 5.5);
+    ctx.fillRect(-6, 9, 12, 2.8);
+    ctx.restore();
+  },
+
+  _drawVipGoldFrame(ctx, W, H) {
+    // Outer metallic gold gradient border
+    const goldGrad = ctx.createLinearGradient(0, 0, W, H);
+    goldGrad.addColorStop(0, '#fef08a');
+    goldGrad.addColorStop(0.28, '#f59e0b');
+    goldGrad.addColorStop(0.55, '#fde047');
+    goldGrad.addColorStop(0.82, '#b45309');
+    goldGrad.addColorStop(1, '#fef08a');
+
+    ctx.save();
+    ctx.strokeStyle = goldGrad;
+    ctx.lineWidth = 10;
+    this._drawRoundedRect(ctx, 22, 22, W - 44, H - 44, 34);
+    ctx.stroke();
+
+    // Inner hairline gold frame
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.38)';
+    ctx.lineWidth = 2;
+    this._drawRoundedRect(ctx, 38, 38, W - 76, H - 76, 26);
+    ctx.stroke();
+
+    // Corner gold accent brackets
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 4;
+    const m = 48;
+    const len = 34;
+    const corners = [
+      [m, m, 1, 1],
+      [W - m, m, -1, 1],
+      [m, H - m, 1, -1],
+      [W - m, H - m, -1, -1]
+    ];
+    for (const [cx, cy, dx, dy] of corners) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + dy * len);
+      ctx.lineTo(cx, cy);
+      ctx.lineTo(cx + dx * len, cy);
+      ctx.stroke();
+    }
+
+    // Top-left VIP PREMIUM gold pill
+    const pillX = 64;
+    const pillY = 62;
+    const pillW = 228;
+    const pillH = 46;
+    const pillGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY);
+    pillGrad.addColorStop(0, 'rgba(245, 158, 11, 0.28)');
+    pillGrad.addColorStop(1, 'rgba(253, 224, 71, 0.14)');
+    ctx.fillStyle = pillGrad;
+    ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+    ctx.lineWidth = 2;
+    this._drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 23);
+    ctx.fill();
+    ctx.stroke();
+
+    this._drawCrownVector(ctx, pillX + 30, pillY + 23, 22, '#fde047');
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '700 20px "Rubik", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('VIP PREMIUM', pillX + 52, pillY + 24);
+    ctx.restore();
+  },
+
+  _drawCornerTrophyBadge(ctx, W, primaryTitle) {
+    if (!primaryTitle) return;
+    const kind = primaryTitle.kind || (primaryTitle.title_key === 'ucl' ? 'ucl' : (primaryTitle.title_key === 'challenge' ? 'challenge' : 'league'));
+    const isSilver = kind === 'challenge';
+    const strokeCol = isSilver ? 'rgba(203, 213, 225, 0.75)' : 'rgba(253, 224, 71, 0.85)';
+    const bgCol = isSilver ? 'rgba(148, 163, 184, 0.2)' : 'rgba(245, 158, 11, 0.24)';
+    const textCol = isSilver ? '#e2e8f0' : '#fef08a';
+    const iconCol = isSilver ? '#e2e8f0' : '#fde047';
+
+    const labelText = String(primaryTitle.label || primaryTitle.short_label || 'CHEMPION').toUpperCase();
+    ctx.save();
+    ctx.font = '700 17px "Rubik", system-ui, sans-serif';
+    const textW = ctx.measureText(labelText).width;
+    const pillW = Math.min(420, Math.max(210, Math.ceil(textW + 72)));
+    const pillH = 46;
+    const pillX = W - 64 - pillW;
+    const pillY = 62;
+
+    ctx.fillStyle = bgCol;
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 2;
+    this._drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 23);
+    ctx.fill();
+    ctx.stroke();
+
+    this._drawTrophyVector(ctx, pillX + 28, pillY + 23, 22, iconCol);
+    ctx.fillStyle = textCol;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelText, pillX + 50, pillY + 24, pillW - 64);
+    ctx.restore();
+  },
+
   renderCard(match, options = {}) {
     const canvas = document.createElement('canvas');
-    canvas.width = 1080;
-    canvas.height = 1080;
+    const W = 1080;
+    const H = 1080;
+    canvas.width = W;
+    canvas.height = H;
     const ctx = canvas.getContext('2d');
 
-    // 1. Sporty Gradient Background
-    const bgGrad = ctx.createRadialGradient(540, 540, 100, 540, 540, 750);
-    bgGrad.addColorStop(0, '#101d36');
-    bgGrad.addColorStop(0.5, '#090f1d');
-    bgGrad.addColorStop(1, '#04070e');
+    const isVip = Boolean(
+      options.isVip ||
+      match.is_vip ||
+      match.home_is_vip ||
+      match.away_is_vip ||
+      (window.App?.currentUser?.is_vip)
+    );
+    const titles = Array.isArray(options.reigningTitles)
+      ? options.reigningTitles
+      : (Array.isArray(match.reigning_titles) ? match.reigning_titles : []);
+
+    // 1. Background (Gold-Onyx Premium for VIP, Electric Dark Blue for Standard)
+    const bgGrad = ctx.createRadialGradient(540, 420, 80, 540, 540, 780);
+    if (isVip) {
+      bgGrad.addColorStop(0, '#271e0a');
+      bgGrad.addColorStop(0.45, '#110e0a');
+      bgGrad.addColorStop(1, '#050508');
+    } else {
+      bgGrad.addColorStop(0, '#101d36');
+      bgGrad.addColorStop(0.5, '#090f1d');
+      bgGrad.addColorStop(1, '#04070e');
+    }
     ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, 1080, 1080);
+    ctx.fillRect(0, 0, W, H);
 
     // 2. Subtle Pitch Pattern / Geometric Stadium lines
-    ctx.strokeStyle = 'rgba(0, 229, 255, 0.08)';
+    ctx.strokeStyle = isVip ? 'rgba(253, 224, 71, 0.08)' : 'rgba(25, 201, 255, 0.08)';
     ctx.lineWidth = 4;
-    // Center circle
     ctx.beginPath();
     ctx.arc(540, 540, 240, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Center dividing line
     ctx.beginPath();
     ctx.moveTo(540, 0);
     ctx.lineTo(540, 1080);
     ctx.stroke();
 
-    // Diagonal accents
-    ctx.strokeStyle = 'rgba(0, 102, 255, 0.12)';
+    ctx.strokeStyle = isVip ? 'rgba(245, 158, 11, 0.12)' : 'rgba(21, 105, 255, 0.12)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(0, 200);
@@ -41,121 +237,135 @@ const CardGenerator = {
     ctx.lineTo(1080, 200);
     ctx.stroke();
 
+    // VIP Gold Frame + Corner Reigning Champion Trophy Badge
+    if (isVip) {
+      this._drawVipGoldFrame(ctx, W, H);
+    }
+    if (titles.length > 0) {
+      this._drawCornerTrophyBadge(ctx, W, titles[0]);
+    }
+
     // 3. Top Banner: League Branding
-    ctx.fillStyle = '#ccff00';
-    ctx.font = 'bold 32px "Rajdhani", sans-serif, system-ui';
+    ctx.fillStyle = isVip ? '#fde047' : '#19c9ff';
+    ctx.font = '700 32px "Rubik", system-ui, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('eFOOTBALL SUPERLIGA', 540, 120);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('EFOOTBALL SUPERLIGA', 540, 165);
 
     ctx.fillStyle = '#9cb1ce';
-    ctx.font = '600 24px "Rajdhani", sans-serif';
-    ctx.fillText(`${match.round}-TUR • RASMIY NATIJA`, 540, 165);
+    ctx.font = '600 24px "Rubik", system-ui, sans-serif';
+    ctx.fillText(`${match.round || 1}-TUR • RASMIY NATIJA`, 540, 206);
 
     // 4. Glow pill under title
-    ctx.strokeStyle = '#00f0ff';
+    ctx.strokeStyle = isVip ? '#f59e0b' : '#19c9ff';
     ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(420, 185, 240, 36, 18);
+    this._drawRoundedRect(ctx, 405, 226, 270, 38, 19);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(0, 240, 255, 0.12)';
+    ctx.fillStyle = isVip ? 'rgba(245, 158, 11, 0.16)' : 'rgba(25, 201, 255, 0.12)';
     ctx.fill();
 
-    ctx.fillStyle = '#ccff00';
-    ctx.font = 'bold 18px "Rajdhani", sans-serif';
-    ctx.fillText('MATCH COMPLETED', 540, 210);
+    ctx.fillStyle = isVip ? '#fef08a' : '#7dd3fc';
+    ctx.font = '700 17px "Rubik", system-ui, sans-serif';
+    ctx.fillText('RASMIY TASDIQLANGAN', 540, 251);
 
     // 5. Teams & Players
-    // Left (Home)
     const homeX = 270;
     const awayX = 810;
-    const teamY = 440;
+    const teamY = 470;
 
     // Home Badge Circle
     ctx.save();
-    ctx.shadowColor = match.home_badge_color || '#00e5ff';
-    ctx.shadowBlur = 25;
-    ctx.fillStyle = match.home_badge_color || '#00e5ff';
+    ctx.shadowColor = isVip ? '#f59e0b' : (match.home_badge_color || '#19c9ff');
+    ctx.shadowBlur = 26;
+    ctx.fillStyle = match.home_badge_color || '#19c9ff';
     ctx.beginPath();
-    ctx.arc(homeX, teamY - 100, 80, 0, Math.PI * 2);
+    ctx.arc(homeX, teamY - 96, 80, 0, Math.PI * 2);
     ctx.fill();
+    if (isVip) {
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
     ctx.restore();
 
     ctx.fillStyle = '#04070e';
-    ctx.font = 'bold 36px "Rajdhani", sans-serif';
-    ctx.fillText((match.home_club_name || 'H').substring(0, 3).toUpperCase(), homeX, teamY - 88);
+    ctx.font = '700 34px "Rubik", system-ui, sans-serif';
+    ctx.fillText((match.home_club_name || 'H').substring(0, 3).toUpperCase(), homeX, teamY - 84);
 
-    // Home Team Names
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 44px "Rajdhani", sans-serif';
-    ctx.fillText(match.home_player_name || 'Home', homeX, teamY + 40);
+    ctx.font = '700 40px "Rubik", system-ui, sans-serif';
+    ctx.fillText(match.home_player_name || 'Mezbon', homeX, teamY + 38, 340);
 
-    ctx.fillStyle = '#00e5ff';
-    ctx.font = '600 30px "Rajdhani", sans-serif';
-    ctx.fillText(match.home_club_name || 'Klub', homeX, teamY + 80);
+    ctx.fillStyle = isVip ? '#fde047' : '#19c9ff';
+    ctx.font = '600 28px "Rubik", system-ui, sans-serif';
+    ctx.fillText(match.home_club_name || 'Klub', homeX, teamY + 78, 340);
 
     // Away Badge Circle
     ctx.save();
-    ctx.shadowColor = match.away_badge_color || '#ff3366';
-    ctx.shadowBlur = 25;
-    ctx.fillStyle = match.away_badge_color || '#ff3366';
+    ctx.shadowColor = isVip ? '#f59e0b' : (match.away_badge_color || '#ff4d6d');
+    ctx.shadowBlur = 26;
+    ctx.fillStyle = match.away_badge_color || '#ff4d6d';
     ctx.beginPath();
-    ctx.arc(awayX, teamY - 100, 80, 0, Math.PI * 2);
+    ctx.arc(awayX, teamY - 96, 80, 0, Math.PI * 2);
     ctx.fill();
+    if (isVip) {
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
     ctx.restore();
 
     ctx.fillStyle = '#04070e';
-    ctx.font = 'bold 36px "Rajdhani", sans-serif';
-    ctx.fillText((match.away_club_name || 'A').substring(0, 3).toUpperCase(), awayX, teamY - 88);
+    ctx.font = '700 34px "Rubik", system-ui, sans-serif';
+    ctx.fillText((match.away_club_name || 'A').substring(0, 3).toUpperCase(), awayX, teamY - 84);
 
-    // Away Team Names
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 44px "Rajdhani", sans-serif';
-    ctx.fillText(match.away_player_name || 'Away', awayX, teamY + 40);
+    ctx.font = '700 40px "Rubik", system-ui, sans-serif';
+    ctx.fillText(match.away_player_name || 'Mehmon', awayX, teamY + 38, 340);
 
-    ctx.fillStyle = '#ff3366';
-    ctx.font = '600 30px "Rajdhani", sans-serif';
-    ctx.fillText(match.away_club_name || 'Klub', awayX, teamY + 80);
+    ctx.fillStyle = isVip ? '#fde047' : '#ff4d6d';
+    ctx.font = '600 28px "Rubik", system-ui, sans-serif';
+    ctx.fillText(match.away_club_name || 'Klub', awayX, teamY + 78, 340);
 
     // 6. Score Center
-    const scoreY = teamY - 10;
+    const scoreY = teamY - 12;
     ctx.save();
-    ctx.shadowColor = '#00e5ff';
-    ctx.shadowBlur = 30;
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 120px "Rajdhani", sans-serif';
+    ctx.shadowColor = isVip ? '#f59e0b' : '#19c9ff';
+    ctx.shadowBlur = 32;
+    ctx.fillStyle = isVip ? '#fef9c3' : '#ffffff';
+    ctx.font = '700 116px "Rubik", system-ui, sans-serif';
     ctx.fillText(`${match.home_score ?? 0} : ${match.away_score ?? 0}`, 540, scoreY);
     ctx.restore();
 
     // 7. Stats Box if available
     if (match.stats && (match.stats.possession || match.stats.shots)) {
-      const boxY = 650;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
-      ctx.strokeStyle = 'rgba(0, 229, 255, 0.2)';
+      const boxY = 665;
+      ctx.fillStyle = 'rgba(16, 19, 30, 0.84)';
+      ctx.strokeStyle = isVip ? 'rgba(253, 224, 71, 0.35)' : 'rgba(25, 201, 255, 0.22)';
       ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(140, boxY, 800, 220, 20);
+      this._drawRoundedRect(ctx, 140, boxY, 800, 210, 20);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = 'bold 22px "Rajdhani", sans-serif';
-      ctx.fillText('UCHRASHUV STATISTIKASI', 540, boxY + 40);
+      ctx.fillStyle = isVip ? '#fde047' : '#94a3b8';
+      ctx.font = '700 22px "Rubik", system-ui, sans-serif';
+      ctx.fillText('UCHRASHUV STATISTIKASI', 540, boxY + 42);
 
-      let rowY = boxY + 90;
+      let rowY = boxY + 95;
       if (match.stats.possession) {
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 26px "Rajdhani", sans-serif';
+        ctx.font = '700 26px "Rubik", system-ui, sans-serif';
         ctx.fillText(`${match.stats.possession[0]}%`, 260, rowY);
         ctx.fillStyle = '#94a3b8';
         ctx.fillText('To‘p nazorati', 540, rowY);
         ctx.fillStyle = '#ffffff';
         ctx.fillText(`${match.stats.possession[1]}%`, 820, rowY);
-        rowY += 45;
+        rowY += 48;
       }
 
       if (match.stats.shots) {
         ctx.fillStyle = '#ffffff';
-        ctx.font = 'bold 26px "Rajdhani", sans-serif';
+        ctx.font = '700 26px "Rubik", system-ui, sans-serif';
         ctx.fillText(`${match.stats.shots[0]}`, 260, rowY);
         ctx.fillStyle = '#94a3b8';
         ctx.fillText('Jami zarbalar', 540, rowY);
@@ -165,64 +375,291 @@ const CardGenerator = {
     }
 
     // 8. Footer
-    ctx.fillStyle = '#64748b';
-    ctx.font = '500 22px "Rajdhani", sans-serif';
-    ctx.fillText('Rasmiy Telegram Mini App orqali tasdiqlangan', 540, 1000);
+    ctx.fillStyle = isVip ? 'rgba(253, 224, 71, 0.72)' : '#64748b';
+    ctx.font = '600 22px "Rubik", system-ui, sans-serif';
+    ctx.fillText('EFOOTBALL SUPERLIGA • @efootballleagueuz', 540, 998);
 
     return canvas;
   },
 
-  showModal(match) {
-    const canvas = this.renderCard(match);
-    const dataUrl = canvas.toDataURL('image/png');
+  /**
+   * Render 1080x1080 Player Statistics Card with automatic Gold Premium VIP frame & Reigning Champion Corner Badge.
+   */
+  async renderPlayerStatsCard(profileData = {}) {
+    const canvas = document.createElement('canvas');
+    const W = 1080;
+    const H = 1080;
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
 
-    const modalHtml = `
-      <div class="modal-overlay" id="cardModal">
-        <div class="modal-dialog card-generator-dialog">
-          <div class="modal-header">
-            <h3>Natija kartasi</h3>
-            <button class="close-btn" onclick="document.getElementById('cardModal').remove()">✕</button>
-          </div>
-          <div class="modal-body text-center">
-            <div class="card-preview-wrap">
-              <img src="${dataUrl}" alt="Match Card" class="generated-card-img" />
-            </div>
-            <div class="card-actions mt-3">
-              <a href="${dataUrl}" download="efootball_match_${match.id}.png" class="btn btn-primary">
-                Yuklab olish (PNG)
-              </a>
-              <button class="btn btn-secondary ml-2" onclick="CardGenerator.shareCard('${dataUrl}', ${match.id})">
-                Telegram'da ulashish
-              </button>
-            </div>
-          </div>
-        </div>
+    const p = profileData.participant || profileData;
+    const stats = profileData.stats || {};
+    const isVip = Boolean(profileData.isVip || p.is_vip);
+    const titles = Array.isArray(profileData.reigningTitles)
+      ? profileData.reigningTitles
+      : (Array.isArray(p.reigning_titles) ? p.reigning_titles : []);
+    const uclTicket = Boolean(profileData.uclDirectQualified || p.ucl_direct_qualified);
+    const leagueCode = profileData.leagueCode || p.league_code || 'A';
+    const clubName = p.club_name || p.player_name || 'Klub';
+    const playerName = p.player_name || '';
+    const clubColor = p.club_badge_color || (isVip ? '#f59e0b' : '#19c9ff');
+
+    // 1. Background
+    const bgGrad = ctx.createRadialGradient(540, 340, 80, 540, 540, 820);
+    if (isVip) {
+      bgGrad.addColorStop(0, '#2a1f08');
+      bgGrad.addColorStop(0.45, '#120e09');
+      bgGrad.addColorStop(1, '#050508');
+    } else {
+      bgGrad.addColorStop(0, '#0f1c3b');
+      bgGrad.addColorStop(0.5, '#090e1d');
+      bgGrad.addColorStop(1, '#050508');
+    }
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle decorative rings
+    ctx.strokeStyle = isVip ? 'rgba(253, 224, 71, 0.08)' : 'rgba(25, 201, 255, 0.08)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(540, 340, 260, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 2. Frame (Gold Premium VIP vs Standard Electric Cyan)
+    if (isVip) {
+      this._drawVipGoldFrame(ctx, W, H);
+    } else {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(25, 201, 255, 0.35)';
+      ctx.lineWidth = 4;
+      this._drawRoundedRect(ctx, 26, 26, W - 52, H - 52, 30);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3. Top-right Reigning Champion Corner Badge
+    if (titles.length > 0) {
+      this._drawCornerTrophyBadge(ctx, W, titles[0]);
+    }
+
+    // 4. League Eyebrow
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = isVip ? '#fde047' : '#19c9ff';
+    ctx.font = '700 26px "Rubik", system-ui, sans-serif';
+    ctx.fillText(`EFOOTBALL SUPERLIGA • ${String(leagueCode).toUpperCase()} LIGA`, 540, 165);
+
+    // 5. Club Crest / Logo Ring
+    const logoImg = await this._loadImageSafe(p.club_logo);
+    const cx = 540;
+    const cy = 305;
+    ctx.save();
+    ctx.shadowColor = isVip ? '#f59e0b' : clubColor;
+    ctx.shadowBlur = 36;
+    ctx.fillStyle = isVip ? 'rgba(28, 22, 10, 0.92)' : 'rgba(16, 19, 30, 0.92)';
+    ctx.strokeStyle = isVip ? '#fde047' : clubColor;
+    ctx.lineWidth = isVip ? 6 : 4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 98, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    if (logoImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, 82, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(logoImg, cx - 72, cy - 72, 144, 144);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = isVip ? '#fef08a' : '#ffffff';
+      ctx.font = '700 48px "Rubik", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(clubName).slice(0, 3).toUpperCase(), cx, cy + 2);
+      ctx.textBaseline = 'alphabetic';
+    }
+
+    // 6. Club Name & Player Handle
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 54px "Rubik", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(clubName, 540, 466, 880);
+
+    ctx.fillStyle = isVip ? '#fde68a' : '#94a3b8';
+    ctx.font = '500 30px "Rubik", system-ui, sans-serif';
+    ctx.fillText(playerName, 540, 512, 820);
+
+    // Optional ChL Direct Qualification / Extra Titles Pills
+    if (uclTicket) {
+      const tw = 310;
+      const th = 40;
+      const tx = 540 - tw / 2;
+      const ty = 532;
+      ctx.fillStyle = 'rgba(25, 201, 255, 0.16)';
+      ctx.strokeStyle = 'rgba(25, 201, 255, 0.65)';
+      ctx.lineWidth = 2;
+      this._drawRoundedRect(ctx, tx, ty, tw, th, 20);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#7dd3fc';
+      ctx.font = '700 18px "Rubik", system-ui, sans-serif';
+      ctx.fillText("ChL YO'LLANMASI (TO'G'RIDAN-TO'G'RI)", 540, ty + 26);
+    }
+
+    // 7. 2x3 Stats Grid
+    const gd = Number(stats.goal_diff ?? ((stats.goals_for || 0) - (stats.goals_against || 0)));
+    const gdStr = gd > 0 ? `+${gd}` : String(gd);
+    const statCards = [
+      { label: "O'RIN", value: `#${stats.current_rank ?? stats.rank ?? '—'}`, accent: isVip ? '#fde047' : '#ffffff' },
+      { label: 'OCHKO', value: `${stats.current_points ?? stats.points ?? 0}`, accent: isVip ? '#fbbf24' : '#19c9ff' },
+      { label: "O'YINLAR", value: `${stats.played ?? ((stats.won || 0) + (stats.drawn || 0) + (stats.lost || 0))}`, accent: '#ffffff' },
+      { label: "G' - D - M", value: `${stats.won || 0} - ${stats.drawn || 0} - ${stats.lost || 0}`, accent: '#2de08a' },
+      { label: "URGAN / O'TKAZGAN", value: `${stats.goals_for || 0} : ${stats.goals_against || 0}`, accent: '#ffffff' },
+      { label: "TO'P FARQI", value: gdStr, accent: gd > 0 ? '#2de08a' : (gd < 0 ? '#ff4d6d' : '#94a3b8') }
+    ];
+
+    const startX = 90;
+    const startY = uclTicket ? 600 : 576;
+    const cardW = 282;
+    const cardH = 152;
+    const gapX = 27;
+    const gapY = 24;
+
+    statCards.forEach((sc, idx) => {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      const x = startX + col * (cardW + gapX);
+      const y = startY + row * (cardH + gapY);
+
+      ctx.fillStyle = isVip ? 'rgba(30, 24, 12, 0.85)' : 'rgba(16, 19, 30, 0.88)';
+      ctx.strokeStyle = isVip ? 'rgba(253, 224, 71, 0.32)' : 'rgba(255, 255, 255, 0.1)';
+      ctx.lineWidth = 2;
+      this._drawRoundedRect(ctx, x, y, cardW, cardH, 20);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#94a3b8';
+      ctx.font = '700 18px "Rubik", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(sc.label, x + cardW / 2, y + 48);
+
+      ctx.fillStyle = sc.accent;
+      ctx.font = '700 44px "Rubik", system-ui, sans-serif';
+      ctx.fillText(sc.value, x + cardW / 2, y + 112, cardW - 24);
+    });
+
+    // 8. Footer
+    ctx.fillStyle = isVip ? 'rgba(253, 224, 71, 0.78)' : '#64748b';
+    ctx.font = '600 22px "Rubik", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('EFOOTBALL SUPERLIGA • @efootballleagueuz', 540, 1002);
+
+    return canvas;
+  },
+
+  async showPlayerStatsModal(profileData = {}) {
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    const isVip = Boolean(profileData.isVip || profileData.participant?.is_vip);
+
+    UI.modal('cardModal', `
+      <div class="pp-modal-head">
+        <span class="${isVip ? 'tag-vip tag-vip-crown' : 'admin-badge badge-cyan'}">
+          ${UI.icon(isVip ? 'crown' : 'image', 13)}
+          <span>${isVip ? 'VIP STATISTIKA KARTASI' : 'STATISTIKA KARTASI'}</span>
+        </span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
       </div>
-    `;
+      <div style="padding:28px 12px;text-align:center;">
+        <div class="spinner"></div>
+        <div style="color:var(--text-secondary);font-size:12.5px;margin-top:8px;">Karta tayyorlanmoqda...</div>
+      </div>
+    `, { maxWidth: '460px' });
 
-    // Remove existing if any
-    const existing = document.getElementById('cardModal');
-    if (existing) existing.remove();
+    try {
+      const canvas = await this.renderPlayerStatsCard(profileData);
+      const dataUrl = canvas.toDataURL('image/png');
+      this._lastCardDataUrl = dataUrl;
 
-    document.body.insertAdjacentHTML('beforeend', modalHtml);
+      UI.modal('cardModal', `
+        <div class="pp-modal-head">
+          <span class="${isVip ? 'tag-vip tag-vip-crown' : 'admin-badge badge-cyan'}">
+            ${UI.icon(isVip ? 'crown' : 'image', 13)}
+            <span>${isVip ? 'VIP STATISTIKA KARTASI' : 'STATISTIKA KARTASI'}</span>
+          </span>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+        </div>
+        <div class="card-preview-wrap" style="margin:8px 0 12px;">
+          <img src="${dataUrl}" alt="Statistika kartasi" class="generated-card-img" style="width:100%;border-radius:14px;display:block;" />
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="pill on" style="flex:1;min-height:40px;" onclick="CardGenerator.shareLastCard()">
+            ${UI.icon('send', 14)}
+            <span>Ulashish</span>
+          </button>
+          <button type="button" class="pill" style="flex:1;min-height:40px;" onclick="UI.closeModal('cardModal')">
+            Yopish
+          </button>
+        </div>
+      `, { maxWidth: '460px' });
+    } catch (err) {
+      UI.closeModal('cardModal');
+      UI.toast("Statistika kartasini yaratishda xatolik.", 'error');
+    }
+  },
+
+  showModal(match, options = {}) {
+    const canvas = this.renderCard(match, options);
+    const dataUrl = canvas.toDataURL('image/png');
+    this._lastCardDataUrl = dataUrl;
+    const isVip = Boolean(options.isVip || match.is_vip || match.home_is_vip || match.away_is_vip);
+
+    UI.modal('cardModal', `
+      <div class="pp-modal-head">
+        <span class="${isVip ? 'tag-vip tag-vip-crown' : 'admin-badge badge-cyan'}">
+          ${UI.icon(isVip ? 'crown' : 'image', 13)}
+          <span>${isVip ? 'VIP NATIJA KARTASI' : 'NATIJA KARTASI'}</span>
+        </span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+      </div>
+      <div class="card-preview-wrap" style="margin:8px 0 12px;">
+        <img src="${dataUrl}" alt="Natija kartasi" class="generated-card-img" style="width:100%;border-radius:14px;display:block;" />
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="pill on" style="flex:1;min-height:40px;" onclick="CardGenerator.shareCard(CardGenerator._lastCardDataUrl, ${match.id || 0})">
+          ${UI.icon('send', 14)}
+          <span>Ulashish</span>
+        </button>
+        <button type="button" class="pill" style="flex:1;min-height:40px;" onclick="UI.closeModal('cardModal')">
+          Yopish
+        </button>
+      </div>
+    `, { maxWidth: '460px' });
+  },
+
+  shareLastCard() {
+    if (!this._lastCardDataUrl) return;
+    this.shareCard(this._lastCardDataUrl, 'stats');
   },
 
   shareCard(dataUrl, matchId) {
+    if (!dataUrl) return;
     if (navigator.share) {
       fetch(dataUrl)
         .then(res => res.blob())
         .then(blob => {
-          const file = new File([blob], `efootball_match_${matchId}.png`, { type: 'image/png' });
-          navigator.share({
-            title: 'eFootball Natijasi',
-            text: 'eFootball ligamizdagi uchrashuv natijasi!',
+          const file = new File([blob], `efootball_${matchId}.png`, { type: 'image/png' });
+          return navigator.share({
+            title: 'EFOOTBALL SUPERLIGA',
+            text: 'EFOOTBALL SUPERLIGA rasmiy statistika kartasi!',
             files: [file]
-          }).catch(() => {});
-        });
+          });
+        })
+        .catch(() => {});
     } else {
-      // Fallback: copy link or open telegram
-      const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(window.location.origin)}&text=${encodeURIComponent('eFootball uchrashuv natijasi tasdiqlandi!')}`;
-      window.open(shareUrl, '_blank');
+      UI.toast("Karta tayyor! Rasmni bosib saqlab olishingiz mumkin.", 'info');
     }
   }
 };

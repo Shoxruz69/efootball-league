@@ -419,6 +419,15 @@ const API = {
       body: JSON.stringify({ vip_type: vipType })
     });
   },
+  adminGetReigningTitles() {
+    return this.request('/api/admin/reigning-titles');
+  },
+  adminAwardTitle(data = {}) {
+    return this.request('/api/admin/award-title', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
   adminGenerateCup(type) {
     return this.request('/api/admin/cups/generate', {
       method: 'POST',

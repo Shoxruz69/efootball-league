@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../db');
 const { CLUB_CATEGORIES, CLUB_LEAGUES, resolveClub } = require('../../data/clubs');
 const { calculateStandings } = require('../services/fixtureGenerator');
+const { attachTitlesToStandings } = require('../services/titlesService');
 const { parseRoundLocks, isRoundLockedForLeague } = require('../services/roundManager');
 const {
   resolveLeague,
@@ -139,10 +140,11 @@ router.get('/:code/standings', (req, res) => {
     ).all(league.id);
     const matches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
 
-    const standings = calculateStandings(participants, matches).map(({ telegram_id, ...safeRow }) => ({
-      ...safeRow,
-      zone: safeRow.rank <= 4 ? 'ucl' : (safeRow.rank <= 8 ? 'challenge' : 'normal')
-    }));
+    const standings = attachTitlesToStandings(calculateStandings(participants, matches))
+      .map(({ telegram_id, ...safeRow }) => ({
+        ...safeRow,
+        zone: safeRow.rank <= 4 ? 'ucl' : (safeRow.rank <= 8 ? 'challenge' : 'normal')
+      }));
 
     res.json({
       success: true,

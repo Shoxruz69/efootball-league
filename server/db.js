@@ -42,10 +42,14 @@ const DEFAULT_LEAGUE_RULES = `EFOOTBALL SUPERLIGA — RASMIY REGLAMENT
 • Belgilangan muddatda o'yinga kirmagan ishtirokchiga 0:3 texnik mag'lubiyat yoziladi.
 • 3 ta texnik mag'lubiyat olgan ishtirokchi ligadan chetlatiladi.
 
-6. OCHKO TIZIMI, JARIMA VA VIP MUKOFOTLAR
+6. OCHKO TIZIMI, JARIMA, KO'CHMA NISHONLAR VA VIP MUKOFOTLAR
 • G'alaba — 3 ochko | Durang — 1 ochko | Mag'lubiyat — 0 ochko.
 • Yutqazgan o'yinni 2 marta qasddan tasdiqlamagan o'yinchidan jadvalda -3 ochko ayiriladi.
-• Chempionlar Ligasi g'olibiga — 1 mavsum bepul VIP, Chellenj Liga g'olibiga — Yarim mavsum bepul VIP beriladi.
+• Chempionlar Ligasi (ChL) g'olibi: 1 mavsum bepul VIP + 🏆 Amaldagi ChL Chempioni ko'chma nishoni.
+• Liga chempioni (A, B, C, D): Yarim mavsum bepul VIP + 🥇 Amaldagi Liga Chempioni ko'chma nishoni.
+• Chellenj Liga g'olibi: Yarim mavsum bepul VIP + 🥈 Amaldagi Chellenj G'olibi ko'chma nishoni + keyingi mavsum Chempionlar Ligasiga to'g'ridan-to'g'ri yo'llanma.
+• Ko'chma nishon qoidasi: Barcha chempionlik nishonlari umrbod berilmaydi — faqat amaldagi g'olibda turadi va keyingi mavsum yangi chempion aniqlangach unga o'tadi.
+• VIP imkoniyatlari (10 000 so'm / yarim mavsum · 20 000 so'm / 1 mavsum): kelajak turlarni oldindan ko'rish (skrinshot bloklangan), o'yinni ko'chirish so'rovi (yarim mavsumda 2 marta / 1 mavsumda 4 marta), mavsumlararo liga va klubni birinchi bo'lib tanlash, profilda va jadvalda oltin 👑 VIP ramkasi.
 • Barcha ishtirokchilar reglamentga amal qilishi shart. Bahsli vaziyatlarda yakuniy qarorni admin qabul qiladi.`;
 
 const DEFAULT_DIVISIONS = [
@@ -116,6 +120,7 @@ function initSchema() {
       language TEXT NOT NULL DEFAULT 'uz',
       club_locked INTEGER NOT NULL DEFAULT 0,
       vacated_at DATETIME DEFAULT NULL,
+      ucl_direct_qualified INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'active', -- 'active', 'waitlist', 'removed', 'withdrawn', 'vacant'
       waitlist_order INTEGER DEFAULT 0,
       registered_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -322,6 +327,16 @@ function initSchema() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS reigning_titles (
+      title_key TEXT PRIMARY KEY, -- 'ucl', 'challenge', 'league_A', 'league_B', 'league_C', 'league_D'
+      telegram_id TEXT NOT NULL,
+      participant_id INTEGER DEFAULT NULL,
+      club_name TEXT DEFAULT '',
+      player_name TEXT DEFAULT '',
+      season_label TEXT DEFAULT '',
+      awarded_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Safe additive column migrations for existing databases
@@ -355,6 +370,7 @@ function initSchema() {
     addColumnIfMissing('participants', 'language', "TEXT NOT NULL DEFAULT 'uz'");
     addColumnIfMissing('participants', 'club_locked', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('participants', 'vacated_at', 'DATETIME DEFAULT NULL');
+    addColumnIfMissing('participants', 'ucl_direct_qualified', 'INTEGER NOT NULL DEFAULT 0');
 
     addColumnIfMissing('bot_users', 'language', "TEXT NOT NULL DEFAULT 'uz'");
 
@@ -450,13 +466,19 @@ function ensureFourLeagues() {
       );
     }
   }
-  // Seed global rules_text in system_settings if missing/blank, and backfill blank leagues.rules
+  // Seed global rules_text in system_settings if missing/blank or still on older unmodified default
   const existingRulesRow = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text'").get();
-  if (!existingRulesRow || !String(existingRulesRow.value || '').trim()) {
+  const existingRulesStr = String(existingRulesRow?.value || '').trim();
+  const isLegacyUnmodifiedDefault = existingRulesStr.includes("Chempionlar Ligasi g'olibiga — 1 mavsum bepul VIP, Chellenj Liga g'olibiga — Yarim mavsum bepul VIP beriladi.")
+    && !existingRulesStr.includes("Ko'chma nishon qoidasi");
+  if (!existingRulesStr || isLegacyUnmodifiedDefault) {
     db.prepare(`
       INSERT INTO system_settings (key, value) VALUES ('rules_text', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(DEFAULT_LEAGUE_RULES);
+    if (isLegacyUnmodifiedDefault) {
+      db.prepare("UPDATE leagues SET rules = ?, updated_at = CURRENT_TIMESTAMP WHERE status != 'completed'").run(DEFAULT_LEAGUE_RULES);
+    }
   }
   const activeRulesVal = getRulesText();
   db.prepare("UPDATE leagues SET rules = ? WHERE status != 'completed' AND (rules IS NULL OR TRIM(rules) = '')").run(activeRulesVal);

@@ -73,7 +73,9 @@ const AdminView = {
       orphanedSlots: [],
       unassignedPlayers: [],
       activePlayers: []
-    }
+    },
+    reigningTitles: [],
+    allActiveParticipants: []
   },
   _editMatchTechLoss: false,
 
@@ -82,7 +84,7 @@ const AdminView = {
     teams:           { title: 'Jamoalar',            icon: 'users' },
     waiting_room:    { title: 'Kutuv zali',          icon: 'clock' },
     poster:          { title: 'Kanal Posteri',       icon: 'image-plus' },
-    vip_puskas:      { title: 'VIP va Puskas',       icon: 'crown' },
+    vip_puskas:      { title: 'VIP va Taqdirlash',   icon: 'crown' },
     rules_settings:  { title: 'Qoidalar va Sozlama', icon: 'scroll-text' },
     schedule_import: { title: 'Taqvim va Import',    icon: 'calendar-range' }
   },
@@ -190,6 +192,7 @@ const AdminView = {
       'adminNextRoundModal',
       'adminImportModal',
       'adminVipModal',
+      'adminAwardTitleModal',
       'adminCupMatchModal'
     ].forEach(id => {
       const m = document.getElementById(id);
@@ -279,6 +282,8 @@ const AdminView = {
         unassignedPlayers: [],
         activePlayers: []
       };
+      this.state.reigningTitles = Array.isArray(overview.reigningTitles) ? overview.reigningTitles : [];
+      this.state.allActiveParticipants = Array.isArray(overview.allActiveParticipants) ? overview.allActiveParticipants : [];
 
       if (window.App && this.state.league) {
         if (this.state.league.code === 'A') {
@@ -480,10 +485,10 @@ const AdminView = {
           <button type="button" class="admin-bento-card" data-bento="vip_puskas" onclick="AdminView.openSubView('vip_puskas')">
             <div class="admin-bento-top">
               <span class="admin-bento-icon is-gold">${UI.icon('crown', 20)}</span>
-              ${vipPuskasCount > 0 ? `<span class="admin-bento-badge is-danger">${vipPuskasCount}</span>` : ''}
+              ${vipPuskasCount > 0 ? `<span class="admin-bento-badge is-danger">${vipPuskasCount}</span>` : `<span class="admin-bento-tag">${(this.state.reigningTitles || []).length}</span>`}
             </div>
-            <strong class="admin-bento-title">VIP va Puskas</strong>
-            <span class="admin-bento-sub">${this.escape(vipSubtitle)}</span>
+            <strong class="admin-bento-title">VIP va Taqdirlash</strong>
+            <span class="admin-bento-sub">${this.escape(vipPuskasCount > 0 ? vipSubtitle : `${(this.state.reigningTitles || []).length} ta chempion • Puskas`)}</span>
           </button>
 
           <button type="button" class="admin-bento-card" data-bento="rules_settings" onclick="AdminView.openSubView('rules_settings')">
@@ -1507,7 +1512,8 @@ const AdminView = {
                   ${this.escape(p.club_name || p.player_name)}
                   ${isVacant ? '<span class="tag-vacant" style="margin-left:4px;">BO\'SH SLOT</span>' : ''}
                   ${isWithdrawn ? '<span class="tag-withdrawn" style="margin-left:4px;">Chiqib ketgan</span>' : ''}
-                  ${!isWithdrawn && !isVacant && isVip ? '<span class="tag-vip" style="margin-left:4px;">VIP</span>' : ''}
+                  ${!isWithdrawn && !isVacant && isVip ? `<span class="tag-vip admin-vip-crown-pill" style="margin-left:4px;">${UI.icon('crown', 10)} <span>VIP</span></span>` : ''}
+                  ${!isWithdrawn && !isVacant && Number(p.ucl_direct_qualified) === 1 ? `<span class="title-badge-pill title-badge-chl-ticket" style="margin-left:4px;">${UI.icon('ticket', 10)} <span>ChL</span></span>` : ''}
                   ${!isWithdrawn && !isVacant && !hasUsername ? '<span class="tag-no-username" style="margin-left:4px;">@username yo‘q</span>' : ''}
                   ${needsSlotBind ? '<span class="tag-no-username" style="margin-left:4px;">0 ta tur</span>' : ''}
                 </strong>
@@ -2523,10 +2529,15 @@ const AdminView = {
             </div>
           </div>
           <div class="admin-list-stack">
-            ${disputes.map(d => `
-              <div class="admin-dispute-item">
+            ${disputes.map(d => {
+              const hasVip = Boolean(d.has_vip || d.home_is_vip || d.away_is_vip);
+              return `
+              <div class="admin-dispute-item ${hasVip ? 'admin-vip-priority' : ''}">
                 <div class="admin-round-top">
-                  <strong class="text-white">${d.round}-tur: ${this.escape(d.home_club || d.home_name)} vs ${this.escape(d.away_club || d.away_name)}</strong>
+                  <strong class="text-white" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    ${hasVip ? `<span class="tag-vip admin-vip-crown-pill">${UI.icon('crown', 11)} <span>VIP</span></span>` : ''}
+                    <span>${d.round}-tur: ${this.escape(d.home_club || d.home_name)} vs ${this.escape(d.away_club || d.away_name)}</span>
+                  </strong>
                   <span class="admin-badge badge-loss">${d.home_score ?? '-'} : ${d.away_score ?? '-'}</span>
                 </div>
                 <div class="admin-dispute-reason">
@@ -2540,7 +2551,8 @@ const AdminView = {
                   <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.quickResolveDispute(${d.id}, 'reset')">Qayta o'ynash</button>
                 </div>
               </div>
-            `).join('')}
+              `;
+            }).join('')}
           </div>
         </div>
       ` : ''}
@@ -2703,8 +2715,17 @@ const AdminView = {
   },
 
   // =========================================================================
-  // SUB-PAGE 4: VIP VA PUSKAS (VIP Cheklar + Ko'chirish + Puskas Videolari)
+  // SUB-PAGE 4: VIP, TAQDIRLASH VA PUSKAS (Ko'chma nishonlar + VIP Cheklar + Ko'chirish + Puskas)
   // =========================================================================
+  TITLE_SLOTS_META: [
+    { key: 'ucl', label: 'Amaldagi ChL Chempioni', badge: 'ChL', icon: 'trophy', reward: '1 mavsum VIP', accent: 'gold' },
+    { key: 'challenge', label: "Amaldagi Chellenj G'olibi", badge: 'Chellenj', icon: 'shield', reward: "Yarim mavsum VIP + ChL yo'llanmasi", accent: 'silver' },
+    { key: 'league_A', label: 'A Liga Chempioni', badge: 'A Liga', icon: 'award', reward: 'Yarim mavsum VIP', accent: 'cyan' },
+    { key: 'league_B', label: 'B Liga Chempioni', badge: 'B Liga', icon: 'award', reward: 'Yarim mavsum VIP', accent: 'cyan' },
+    { key: 'league_C', label: 'C Liga Chempioni', badge: 'C Liga', icon: 'award', reward: 'Yarim mavsum VIP', accent: 'cyan' },
+    { key: 'league_D', label: 'D Liga Chempioni', badge: 'D Liga', icon: 'award', reward: 'Yarim mavsum VIP', accent: 'cyan' }
+  ],
+
   renderVipPuskasPage(panel) {
     const pendingPayments = (this.state.payments || []).filter(p => p.status === 'pending');
     const recentPayments = (this.state.payments || []).filter(p => p.status !== 'pending').slice(0, 10);
@@ -2712,8 +2733,58 @@ const AdminView = {
     const allPuskas = this.state.puskasPending || [];
     const pendingPuskas = allPuskas.filter(g => g.status === 'pending');
     const reviewedPuskas = allPuskas.filter(g => g.status !== 'pending').slice(0, 8);
+    const reigningMap = new Map((this.state.reigningTitles || []).map(t => [t.title_key, t]));
 
     panel.innerHTML = `
+      <!-- 0. G'olibni taqdirlash (Ko'chma chempionlik nishonlari + Bepul VIP + ChL yo'llanmasi) -->
+      <div class="admin-card admin-card-gold" id="adminAwardTitlesCard">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow" style="color:#ffd166;">KO'CHMA CHEMPIONLIK NISHONLARI</span>
+            <h3 style="display:inline-flex;align-items:center;gap:6px;">
+              ${UI.icon('trophy', 17)}
+              <span>G'olibni taqdirlash</span>
+            </h3>
+          </div>
+          <button type="button" class="pill on" id="btnOpenAwardTitleModal" style="padding:7px 12px;font-size:12px;min-height:36px;" onclick="AdminView.openAwardTitleModal('ucl')">
+            ${UI.icon('award', 13)}
+            <span>Taqdirlash</span>
+          </button>
+        </div>
+
+        <p style="font-size:11.5px;color:var(--text-secondary);margin:0 0 10px;line-height:1.45;">
+          Yangi g'olib tanlanganda ko'chma nishon eski egasidan avtomatik olinib yangi chempionga o'tadi va bepul VIP faollashadi.
+        </p>
+
+        <div class="admin-titles-grid">
+          ${this.TITLE_SLOTS_META.map(slot => {
+            const holder = reigningMap.get(slot.key);
+            return `
+              <div class="admin-title-slot-card ${holder ? 'has-holder' : ''} accent-${slot.accent}">
+                <div class="admin-title-slot-top">
+                  <span class="admin-title-slot-pill accent-${slot.accent}">
+                    ${UI.icon(slot.icon, 12)}
+                    <span>${this.escape(slot.badge)}</span>
+                  </span>
+                  <button type="button" class="admin-mini-btn btn-accent" onclick="AdminView.openAwardTitleModal('${slot.key}')">
+                    ${holder ? 'Almashtirish' : 'Tanlash'}
+                  </button>
+                </div>
+                <div class="admin-title-slot-body">
+                  ${holder ? `
+                    <strong>${this.escape(holder.club_name || holder.player_name)}</strong>
+                    <small>${this.escape(holder.player_name || '')}${holder.season_label ? ` • ${this.escape(holder.season_label)}` : ''}</small>
+                  ` : `
+                    <strong style="color:var(--text-secondary);">Hali tayinlanmagan</strong>
+                    <small>${this.escape(slot.reward)}</small>
+                  `}
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
       <!-- 1. Pending VIP & Entry Payment Receipts Queue -->
       <div class="admin-card ${pendingPayments.length > 0 ? 'admin-card-alert' : ''}" id="adminPaymentsQueueCard">
         <div class="admin-card-head">
@@ -2751,11 +2822,13 @@ const AdminView = {
           <div class="admin-empty-text">Kutilayotgan o'yin ko'chirish so'rovlari yo'q.</div>
         ` : `
           <div class="admin-list-stack">
-            ${pendingPostpones.map(pr => `
-              <div class="admin-dispute-item">
+            ${pendingPostpones.map(pr => {
+              const isVipReq = pr.requester_is_vip !== false;
+              return `
+              <div class="admin-dispute-item ${isVipReq ? 'admin-vip-priority' : ''}">
                 <div class="admin-round-top">
                   <strong class="text-white">${this.escape(pr.league_code || 'A')} Liga • ${pr.round}-tur: ${this.escape(pr.home_club || pr.home_name)} vs ${this.escape(pr.away_club || pr.away_name)}</strong>
-                  <span class="admin-badge badge-warn">VIP</span>
+                  <span class="tag-vip admin-vip-crown-pill">${UI.icon('crown', 11)} <span>VIP</span></span>
                 </div>
                 <div class="admin-dispute-reason">
                   So'rovchi: <b>${this.escape(pr.requester_name || '')}</b> • Sabab: ${this.escape(pr.reason)}
@@ -2766,7 +2839,8 @@ const AdminView = {
                   <button type="button" class="admin-pay-reject-btn" onclick="AdminView.resolvePostpone(${pr.id}, 'reject')">${UI.icon('x', 13)} <span>Rad etish</span></button>
                 </div>
               </div>
-            `).join('')}
+              `;
+            }).join('')}
           </div>
         `}
       </div>
@@ -2934,6 +3008,134 @@ const AdminView = {
       await this.loadAdminData(true);
     } catch (err) {
       UI.toast(err.message || 'Xatolik yuz berdi', 'error');
+    }
+  },
+
+  getAwardCandidatesForKey(titleKey) {
+    const all = Array.isArray(this.state.allActiveParticipants) && this.state.allActiveParticipants.length > 0
+      ? this.state.allActiveParticipants
+      : (this.state.active || []).filter(p => p.status === 'active').map(p => ({ ...p, league_code: this.state.activeLeagueCode || 'A' }));
+
+    if (String(titleKey || '').startsWith('league_')) {
+      const divCode = String(titleKey).slice('league_'.length).toUpperCase();
+      const filtered = all.filter(p => String(p.league_code || 'A').toUpperCase() === divCode);
+      return filtered.length > 0 ? filtered : all;
+    }
+    return all;
+  },
+
+  buildAwardRewardPreviewHtml(titleKey) {
+    const slot = this.TITLE_SLOTS_META.find(s => s.key === titleKey) || this.TITLE_SLOTS_META[0];
+    const currentHolder = (this.state.reigningTitles || []).find(t => t.title_key === titleKey);
+    const holderNote = currentHolder
+      ? `<div style="margin-top:6px;color:#fbbf24;">Hozirgi egasi: <b>${this.escape(currentHolder.club_name || currentHolder.player_name)}</b> — nishon avtomatik yangi g'olibga o'tadi.</div>`
+      : '';
+    return `
+      <div class="admin-award-preview-box">
+        <div><strong>Mukofot:</strong> ${this.escape(slot.reward)} + <b>${this.escape(slot.label)}</b> ko'chma nishoni.</div>
+        ${titleKey === 'challenge' ? '<div style="margin-top:4px;color:var(--cyan);">Chellenj g\'olibiga keyingi mavsum ChL uchun to\'g\'ridan-to\'g\'ri yo\'llanma belgisi yoqiladi.</div>' : ''}
+        ${holderNote}
+      </div>
+    `;
+  },
+
+  onAwardTitleKeyChange(titleKey) {
+    const sel = document.getElementById('awardParticipantSelect');
+    const preview = document.getElementById('awardTitlePreviewWrap');
+    const candidates = this.getAwardCandidatesForKey(titleKey);
+    if (sel) {
+      sel.innerHTML = candidates.length === 0
+        ? '<option value="">Faol o\'yinchi topilmadi</option>'
+        : candidates.map(p => {
+            const label = `[${p.league_code || 'A'} Liga] ${p.club_name || p.player_name} — ${p.player_name}${p.username ? ' (@' + p.username + ')' : ''}`;
+            return `<option value="${p.id}">${this.escape(label)}</option>`;
+          }).join('');
+    }
+    if (preview) {
+      preview.innerHTML = this.buildAwardRewardPreviewHtml(titleKey);
+    }
+  },
+
+  openAwardTitleModal(presetKey = 'ucl') {
+    this.closeAdminModal('adminAwardTitleModal');
+    const selectedKey = this.TITLE_SLOTS_META.some(s => s.key === presetKey) ? presetKey : 'ucl';
+    const candidates = this.getAwardCandidatesForKey(selectedKey);
+    const defaultSeason = this.state.league?.season || '1-Mavsum (2026)';
+
+    const html = `
+      <div class="modal-overlay ui-dialog-overlay" id="adminAwardTitleModal" onclick="if(event.target===this) AdminView.closeAdminModal('adminAwardTitleModal')">
+        <div class="modal-dialog" style="max-width:440px;text-align:left;">
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+            <span class="tag-vip admin-vip-crown-pill">${UI.icon('trophy', 12)} <span>G'OLIBNI TAQDIRLASH</span></span>
+            <button type="button" class="pp-close-btn" onclick="AdminView.closeAdminModal('adminAwardTitleModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+          </div>
+          <h3 style="margin-bottom:4px;">Chempionlik nishonini topshirish</h3>
+          <p style="margin-bottom:12px;font-size:12.5px;color:var(--text-secondary);">Musobaqa va g'olibni tanlang — ko'chma nishon, bepul VIP va Telegram tabrik xabari darhol beriladi.</p>
+
+          <form onsubmit="AdminView.submitAwardTitle(event)">
+            <div class="form-group">
+              <label class="form-label" for="awardTitleKeySelect">Musobaqa turi</label>
+              <select id="awardTitleKeySelect" class="form-control" onchange="AdminView.onAwardTitleKeyChange(this.value)">
+                ${this.TITLE_SLOTS_META.map(s => `
+                  <option value="${s.key}" ${s.key === selectedKey ? 'selected' : ''}>${this.escape(s.label)} (${this.escape(s.reward)})</option>
+                `).join('')}
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="awardParticipantSelect">G'olib o'yinchi</label>
+              <select id="awardParticipantSelect" class="form-control" required>
+                ${candidates.length === 0
+                  ? '<option value="">Faol o\'yinchi topilmadi</option>'
+                  : candidates.map(p => {
+                      const label = `[${p.league_code || 'A'} Liga] ${p.club_name || p.player_name} — ${p.player_name}${p.username ? ' (@' + p.username + ')' : ''}`;
+                      return `<option value="${p.id}">${this.escape(label)}</option>`;
+                    }).join('')}
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="awardSeasonLabelInput">Mavsum yorlig'i</label>
+              <input type="text" id="awardSeasonLabelInput" class="form-control" value="${this.escape(defaultSeason)}" maxlength="64" placeholder="Masalan: 1-Mavsum (2026)" />
+            </div>
+
+            <div id="awardTitlePreviewWrap" style="margin-bottom:12px;">
+              ${this.buildAwardRewardPreviewHtml(selectedKey)}
+            </div>
+
+            <div class="ui-dialog-actions">
+              <button type="button" class="pill ui-dialog-btn" onclick="AdminView.closeAdminModal('adminAwardTitleModal')">Bekor</button>
+              <button type="submit" id="btnSubmitAwardTitle" class="pill on ui-dialog-btn" ${candidates.length === 0 ? 'disabled' : ''}>Taqdirlash</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+    document.body.insertAdjacentHTML('beforeend', html);
+  },
+
+  async submitAwardTitle(e) {
+    e.preventDefault();
+    const titleKey = document.getElementById('awardTitleKeySelect')?.value || '';
+    const participantId = parseInt(document.getElementById('awardParticipantSelect')?.value || '', 10);
+    const seasonLabel = (document.getElementById('awardSeasonLabelInput')?.value || '').trim();
+
+    if (!titleKey || !Number.isFinite(participantId)) {
+      UI.toast("Musobaqa va g'olib o'yinchini tanlang.", 'warning');
+      return;
+    }
+
+    const btn = document.getElementById('btnSubmitAwardTitle');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saqlanmoqda...'; }
+
+    try {
+      const res = await API.adminAwardTitle({ titleKey, participantId, seasonLabel });
+      this.closeAdminModal('adminAwardTitleModal');
+      UI.toast(res.message || "G'olib muvaffaqiyatli taqdirlandi!", 'success', 4800);
+      await this.loadAdminData(true);
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Taqdirlash'; }
+      UI.toast(err.message || "Taqdirlashda xatolik yuz berdi.", 'error', 4200);
     }
   },
 

@@ -22,6 +22,7 @@ const {
   claimVacantSlot
 } = require('../services/slotService');
 const { scheduleNeonSync } = require('../services/neonSync');
+const { getTitlesForParticipant, getVipPostponeQuota } = require('../services/titlesService');
 
 // Get all participants of selected league (Public: NEVER exposes telegram_id)
 router.get('/', (req, res) => {
@@ -211,6 +212,9 @@ router.get('/me', requireAuth, (req, res) => {
     `).get(telegramId);
 
     if (!participant || !league) {
+      const reigningTitlesUnreg = getTitlesForParticipant(telegramId, null);
+      const effectiveVipTypeUnreg = vipInfo.isVip ? vipInfo.vipType : (req.isAdmin ? 'permanent' : 'none');
+      const postponeQuotaUnreg = getVipPostponeQuota(telegramId, effectiveVipTypeUnreg, null);
       return res.json({
         success: true,
         participant: null,
@@ -219,6 +223,16 @@ router.get('/me', requireAuth, (req, res) => {
         isAdmin: req.isAdmin,
         isVip: vipInfo.isVip,
         vipType: vipInfo.vipType,
+        vipExpiresAt: vipInfo.vipExpiresAt || null,
+        postponeQuota: postponeQuotaUnreg,
+        reigning_titles: reigningTitlesUnreg,
+        ucl_direct_qualified: false,
+        vip: {
+          isVip: vipInfo.isVip,
+          vipType: vipInfo.vipType,
+          vipExpiresAt: vipInfo.vipExpiresAt || null,
+          postponeQuota: postponeQuotaUnreg
+        },
         paidEntryEnabled,
         paymentStatus: latestPayment ? latestPayment.status : 'none',
         payment: latestPayment || null,
@@ -270,18 +284,41 @@ router.get('/me', requireAuth, (req, res) => {
       });
     }
 
+    const isUserVip = vipInfo.isVip || Boolean(participant.is_vip);
+    const effectiveVipType = vipInfo.isVip
+      ? vipInfo.vipType
+      : (participant.is_vip ? (participant.vip_type || 'none') : (req.isAdmin ? 'permanent' : 'none'));
+    const effectiveVipExpiresAt = vipInfo.vipExpiresAt || participant.vip_expires_at || null;
+    const postponeQuota = getVipPostponeQuota(telegramId, effectiveVipType, league.id);
+    const reigningTitles = getTitlesForParticipant(telegramId, participant.id);
+    const uclDirectQualified = Boolean(Number(participant.ucl_direct_qualified) === 1);
+
     res.json({
       success: true,
       language: db.getUserLanguage(telegramId),
       participant: {
         ...participant,
+        is_vip: isUserVip,
+        vip_type: isUserVip ? effectiveVipType : 'none',
+        ucl_direct_qualified: uclDirectQualified,
+        reigning_titles: reigningTitles,
         penalty_points: Number(participant.penalty_points) || 0,
         league_code: (league.code || 'A').toUpperCase(),
         league_name: league.name
       },
       isAdmin: req.isAdmin,
-      isVip: vipInfo.isVip || Boolean(participant.is_vip),
-      vipType: vipInfo.vipType || participant.vip_type || 'none',
+      isVip: isUserVip,
+      vipType: isUserVip ? effectiveVipType : 'none',
+      vipExpiresAt: effectiveVipExpiresAt,
+      postponeQuota,
+      reigning_titles: reigningTitles,
+      ucl_direct_qualified: uclDirectQualified,
+      vip: {
+        isVip: isUserVip,
+        vipType: isUserVip ? effectiveVipType : (req.isAdmin ? 'permanent' : 'none'),
+        vipExpiresAt: effectiveVipExpiresAt,
+        postponeQuota
+      },
       paidEntryEnabled,
       paymentStatus: 'approved',
       payment: latestPayment || null,
@@ -329,7 +366,7 @@ router.get('/:id/profile', (req, res) => {
       SELECT
         p.id, p.league_id, p.telegram_id, p.username, p.first_name, p.player_name,
         p.club_id, p.club_name, p.club_badge_color, p.avatar_url,
-        p.vip_type, p.vip_expires_at, p.tech_losses, p.status, p.registered_at,
+        p.vip_type, p.vip_expires_at, p.tech_losses, p.ucl_direct_qualified, p.status, p.registered_at,
         l.code as league_code, l.name as league_name, l.season as league_season
       FROM participants p
       JOIN leagues l ON p.league_id = l.id
@@ -349,6 +386,8 @@ router.get('/:id/profile', (req, res) => {
     const cleanUsername = row.username ? String(row.username).trim().replace(/^@+/, '') : null;
     const hasNumericTgId = /^\d+$/.test(String(row.telegram_id || '').trim());
     const telegramLink = buildTelegramLink(cleanUsername, row.telegram_id);
+    const reigningTitles = getTitlesForParticipant(row.telegram_id, row.id);
+    const uclDirectQualified = Boolean(Number(row.ucl_direct_qualified) === 1);
 
     res.json({
       success: true,
@@ -369,6 +408,8 @@ router.get('/:id/profile', (req, res) => {
         club_badge_color: enriched.club_badge_color,
         is_vip: enriched.is_vip,
         vip_type: enriched.vip_type,
+        ucl_direct_qualified: uclDirectQualified,
+        reigning_titles: reigningTitles,
         league_code: (row.league_code || 'A').toUpperCase(),
         league_name: row.league_name,
         league_season: row.league_season,

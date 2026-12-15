@@ -35,7 +35,7 @@ const TABLES_CONFIG = [
       'club_id', 'club_name', 'club_badge_color', 'avatar_url',
       'vip_type', 'vip_expires_at', 'tech_losses',
       'base_played', 'base_won', 'base_drawn', 'base_lost', 'base_gf', 'base_ga', 'base_points',
-      'penalty_points', 'language', 'club_locked', 'vacated_at',
+      'penalty_points', 'language', 'club_locked', 'vacated_at', 'ucl_direct_qualified',
       'status', 'waitlist_order', 'registered_at'
     ]
   },
@@ -120,6 +120,11 @@ const TABLES_CONFIG = [
     name: 'waiting_room',
     pk: 'id',
     cols: ['id', 'telegram_id', 'username', 'first_name', 'favorite_club', 'status', 'assigned_league_code', 'assigned_club_id', 'created_at', 'updated_at']
+  },
+  {
+    name: 'reigning_titles',
+    pk: 'title_key',
+    cols: ['title_key', 'telegram_id', 'participant_id', 'club_name', 'player_name', 'season_label', 'awarded_at']
   }
 ];
 
@@ -182,6 +187,7 @@ const PG_SCHEMA_SQL = `
     language TEXT NOT NULL DEFAULT 'uz',
     club_locked INTEGER NOT NULL DEFAULT 0,
     vacated_at TEXT,
+    ucl_direct_qualified INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
     waitlist_order INTEGER DEFAULT 0,
     registered_at TEXT
@@ -379,11 +385,22 @@ const PG_SCHEMA_SQL = `
     updated_at TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS reigning_titles (
+    title_key TEXT PRIMARY KEY,
+    telegram_id TEXT NOT NULL,
+    participant_id INTEGER,
+    club_name TEXT DEFAULT '',
+    player_name TEXT DEFAULT '',
+    season_label TEXT DEFAULT '',
+    awarded_at TEXT
+  );
+
   ALTER TABLE leagues ADD COLUMN IF NOT EXISTS round_completed INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS penalty_points INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'uz';
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS club_locked INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS vacated_at TEXT;
+  ALTER TABLE participants ADD COLUMN IF NOT EXISTS ucl_direct_qualified INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'uz';
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS home_postpone_req INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS away_postpone_req INTEGER NOT NULL DEFAULT 0;

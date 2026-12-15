@@ -665,15 +665,22 @@ const StandingsView = {
 
       const isWithdrawn = p.status === 'withdrawn';
       const isVacant = p.status === 'vacant';
+      const isVipRow = Boolean(!isWithdrawn && !isVacant && p.is_vip);
       const displayClub = isWithdrawn ? (p.club_name || p.player_name || 'Chetlatilgan') : (p.club_name || p.player_name || "Noma'lum");
       const showSubPlayer = Boolean(!isWithdrawn && !isVacant && p.club_name && p.player_name && p.club_name !== p.player_name);
       const logoHtml = isWithdrawn
         ? UI.withdrawnBadgeHtml(22)
         : UI.clubLogoHtml(p.club_logo, displayClub, p.club_badge_color, 22);
+      const vipBadgeHtml = isVipRow
+        ? `<b class="tag-vip tag-vip-crown">${UI.icon('crown', 10)}<span>VIP</span></b>`
+        : '';
+      const titlesHtml = (!isWithdrawn && !isVacant)
+        ? UI.reigningTitleBadgesHtml(p.reigning_titles, Boolean(p.ucl_direct_qualified), { compact: true })
+        : '';
 
       return `
         <div
-          class="table-data-row table-row-clickable ${colClass} ${zoneClass} ${isFirst ? 'rank-first' : ''} ${isMe ? 'is-current-user' : ''} ${isWithdrawn ? 'is-withdrawn-row' : ''} ${isVacant ? 'is-vacant-row' : ''} ${hasChanged ? 'flash-update' : ''}"
+          class="table-data-row table-row-clickable ${colClass} ${zoneClass} ${isFirst ? 'rank-first' : ''} ${isMe ? 'is-current-user' : ''} ${isVipRow ? 'row-vip-gold' : ''} ${isWithdrawn ? 'is-withdrawn-row' : ''} ${isVacant ? 'is-vacant-row' : ''} ${hasChanged ? 'flash-update' : ''}"
           id="${rowId}"
           data-key="${rowId}"
           role="button"
@@ -689,7 +696,8 @@ const StandingsView = {
                 <em>${this.escape(displayClub)}</em>
                 ${isVacant ? '<b class="tag-vacant">BO\'SH</b>' : ''}
                 ${isWithdrawn && displayClub.toLowerCase() !== 'chetlatilgan' ? '<b class="tag-withdrawn">Chiqib ketgan</b>' : ''}
-                ${!isWithdrawn && !isVacant && !showSubPlayer && p.is_vip ? '<b class="tag-vip">VIP</b>' : ''}
+                ${!showSubPlayer ? vipBadgeHtml : ''}
+                ${!showSubPlayer ? titlesHtml : ''}
                 ${!isWithdrawn && !isVacant && !showSubPlayer && isMe ? '<b class="tag-siz">SIZ</b>' : ''}
               </span>
               ${isWithdrawn ? `
@@ -699,7 +707,8 @@ const StandingsView = {
               ` : (showSubPlayer ? `
                 <small class="table-player-sub">
                   <span>${this.escape(p.player_name)}</span>
-                  ${p.is_vip ? '<b class="tag-vip">VIP</b>' : ''}
+                  ${vipBadgeHtml}
+                  ${titlesHtml}
                   ${isMe ? '<b class="tag-siz">SIZ</b>' : ''}
                 </small>
               ` : '')}
@@ -894,11 +903,16 @@ const StandingsView = {
         </div>
 
         <div class="pp-hero">
-          <div class="pp-logo-ring">${logoBig}</div>
+          <div class="pp-logo-ring ${pr.is_vip ? 'is-vip-gold' : ''}">${logoBig}</div>
           <h3 class="pp-club-name">
             ${this.escape(pr.club_name || pr.player_name)}
-            ${pr.is_vip ? '<span class="tag-vip" style="margin-left:6px;vertical-align:middle;">VIP</span>' : ''}
+            ${pr.is_vip ? `<span class="tag-vip tag-vip-crown" style="margin-left:6px;vertical-align:middle;">${UI.icon('crown', 10)}<span>VIP</span></span>` : ''}
           </h3>
+          ${(Array.isArray(pr.reigning_titles) && pr.reigning_titles.length > 0) || pr.ucl_direct_qualified ? `
+            <div class="profile-titles-strip" style="justify-content:center;margin:6px 0 4px;">
+              ${UI.reigningTitleBadgesHtml(pr.reigning_titles, Boolean(pr.ucl_direct_qualified), { compact: false })}
+            </div>
+          ` : ''}
           <div class="pp-player-name">
             <span>${this.escape(pr.player_name)}</span>
             ${pr.username && pr.player_name !== '@' + pr.username ? `<span class="pp-username">@${this.escape(pr.username)}</span>` : ''}

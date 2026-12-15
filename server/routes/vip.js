@@ -11,6 +11,8 @@ const { getPaymentConfig } = require('../services/paymentService');
 const { sendTelegramNotification, notifyAdminsOfPaymentRequest, escapeHtml, createAppButton } = require('../services/botNotifier');
 const { archiveMediaToTelegram } = require('../services/telegramMedia');
 const { resolveLeague, findUserParticipant, getUserVipStatus } = require('../services/leagueHelper');
+const { VIP_REWARDS_TEXT, getTitlesForParticipant, getVipPostponeQuota } = require('../services/titlesService');
+const { scheduleNeonSync } = require('../services/neonSync');
 const { resolveClub } = require('../../data/clubs');
 
 const VIP_PRICES = {
@@ -111,17 +113,25 @@ router.get('/info', requireAuth, (req, res) => {
       LIMIT 15
     `).all(telegramId);
 
+    const effectiveVipType = vipInfo.isVip ? vipInfo.vipType : (req.isAdmin ? 'permanent' : 'none');
+    const postponeQuota = getVipPostponeQuota(telegramId, effectiveVipType, participant?.league_id || null);
+    const reigningTitles = getTitlesForParticipant(telegramId, participant?.id || null);
+
     res.json({
       success: true,
       isVip: vipInfo.isVip || req.isAdmin,
-      vipType: req.isAdmin ? 'permanent' : vipInfo.vipType,
+      vipType: effectiveVipType,
       vipExpiresAt: vipInfo.vipExpiresAt,
+      postponeQuota,
+      reigningTitles,
+      uclDirectQualified: Boolean(Number(participant?.ucl_direct_qualified) === 1),
       plans: {
         tournament: {
           id: 'vip_tournament',
           key: 'half',
           name: 'Yarim mavsum VIP (1 davra / 13 tur)',
           price_uzs: VIP_PRICES.tournament,
+          postpone_limit: 2,
           formatted: "10 000 so'm"
         },
         permanent: {
@@ -129,13 +139,11 @@ router.get('/info', requireAuth, (req, res) => {
           key: 'season',
           name: '1 mavsum VIP',
           price_uzs: VIP_PRICES.permanent,
+          postpone_limit: 4,
           formatted: "20 000 so'm"
         }
       },
-      rewards: {
-        ucl: '1 mavsum bepul VIP',
-        challenge: 'Yarim mavsum bepul VIP'
-      },
+      rewards: VIP_REWARDS_TEXT,
       card: {
         uzs_card_number: payCfg.uzs_card_number,
         uzs_card_owner: payCfg.uzs_card_owner,
@@ -398,19 +406,34 @@ router.post('/postpone', requireAuth, async (req, res) => {
     const participantId = isHome ? match.home_participant_id : match.away_participant_id;
     const requesterName = isHome ? match.home_name : match.away_name;
 
+    // Enforce seasonal VIP postpone quota (non-rejected requests: 2 for tournament / 4 for permanent)
+    const effectiveVipType = vipInfo.isVip ? vipInfo.vipType : (req.isAdmin ? 'permanent' : 'none');
+    const quota = getVipPostponeQuota(telegramId, effectiveVipType, match.league_id);
+    if (quota.limit > 0 && quota.used >= quota.limit) {
+      return res.status(400).json({
+        success: false,
+        code: 'POSTPONE_QUOTA_EXCEEDED',
+        postponeQuota: quota,
+        message: `Sizning joriy mavsumdagi o'yin ko'chirish limitingiz tugagan (${quota.used}/${quota.limit}).`
+      });
+    }
+
     const info = db.prepare(`
       INSERT INTO postpone_requests (league_id, match_id, participant_id, telegram_id, reason, proposed_time, status)
       VALUES (?, ?, ?, ?, ?, ?, 'pending')
     `).run(match.league_id, matchId, participantId, telegramId, reason.slice(0, 300), proposedTime);
 
+    scheduleNeonSync('vip_postpone_submitted');
+
     const created = db.prepare('SELECT * FROM postpone_requests WHERE id = ?').get(info.lastInsertRowid);
+    const updatedQuota = getVipPostponeQuota(telegramId, effectiveVipType, match.league_id);
     broadcast({ type: 'postpone_submitted', leagueId: match.league_id, postponeId: created.id });
 
     // Notify admins via Telegram Bot
     if (config.adminId && config.adminId.length > 0) {
-      const adminMsg = `⏰ <b>VIP O‘yin ko‘chirish so‘rovi (#${created.id})</b>\n\n` +
+      const adminMsg = `⏰ <b>👑 VIP O‘yin ko‘chirish so‘rovi (#${created.id})</b>\n\n` +
         `⚔️ ${match.round}-tur: <b>${escapeHtml(match.home_name)}</b> vs <b>${escapeHtml(match.away_name)}</b>\n` +
-        `👤 So‘rovchi: <b>${escapeHtml(requesterName)}</b>\n` +
+        `👤 So‘rovchi: <b>${escapeHtml(requesterName)}</b> (Kvota: ${updatedQuota.used}/${updatedQuota.limit})\n` +
         `📝 Sabab: ${escapeHtml(reason)}\n` +
         `${proposedTime ? `🕒 Taklif vaqti: ${escapeHtml(proposedTime)}\n` : ''}`;
       const markup = { inline_keyboard: [[createAppButton('⚙️ Admin panelda ko‘rish', `${config.miniAppUrl}?view=admin`)]] };
@@ -422,7 +445,8 @@ router.post('/postpone', requireAuth, async (req, res) => {
     res.json({
       success: true,
       postpone: created,
-      message: 'O‘yinni ko‘chirish so‘rovi adminga yuborildi!'
+      postponeQuota: updatedQuota,
+      message: `O‘yinni ko‘chirish so‘rovi adminga yuborildi! (Kvota: ${updatedQuota.remaining}/${updatedQuota.limit} qoldi)`
     });
   } catch (err) {
     console.error('O‘yinni ko‘chirish so‘rovida xatolik:', err);

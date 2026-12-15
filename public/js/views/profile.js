@@ -15,6 +15,7 @@
 const ProfileView = {
   selectedRound: 1,
   allRounds: [],
+  _lastProfileSnapshot: null,
 
   async render(container) {
     const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
@@ -78,8 +79,25 @@ const ProfileView = {
     try {
       const data = await API.getMyProfile();
       const p = data.participant;
-      const vip = data.vip || { isVip: false, vipType: 'none' };
-      const isVip = Boolean(vip.isVip || data.isAdmin);
+      const vip = data.vip || {
+        isVip: Boolean(data.isVip),
+        vipType: data.vipType || 'none',
+        vipExpiresAt: data.vipExpiresAt || null,
+        postponeQuota: data.postponeQuota || { used: 0, limit: 0, remaining: 0 }
+      };
+      const isVip = Boolean(vip.isVip || data.isVip || data.isAdmin);
+      const effectiveVipType = (vip.vipType && vip.vipType !== 'none')
+        ? vip.vipType
+        : ((data.vipType && data.vipType !== 'none') ? data.vipType : (data.isAdmin ? 'permanent' : 'none'));
+      const postponeQuota = data.postponeQuota || vip.postponeQuota || {
+        used: 0,
+        limit: effectiveVipType === 'permanent' ? 4 : (effectiveVipType === 'tournament' ? 2 : 0),
+        remaining: effectiveVipType === 'permanent' ? 4 : (effectiveVipType === 'tournament' ? 2 : 0)
+      };
+      const reigningTitles = Array.isArray(data.reigning_titles)
+        ? data.reigning_titles
+        : (Array.isArray(p?.reigning_titles) ? p.reigning_titles : []);
+      const uclDirectQualified = Boolean(data.ucl_direct_qualified || p?.ucl_direct_qualified);
       if (window.App) {
         window.App.currentUser = p || null;
         window.App.isAdmin = Boolean(data.isAdmin);
@@ -213,48 +231,89 @@ const ProfileView = {
       const bestSeasonText = stats.best_season || '—';
       const clubLogoHtml = UI.clubLogoHtml(p.club_logo, p.club_name || p.player_name, p.club_badge_color, 52);
       const divCode = p.league_code || 'A';
+      const titlesStripHtml = UI.reigningTitleBadgesHtml(reigningTitles, uclDirectQualified, { compact: false });
+      this._lastProfileSnapshot = {
+        participant: p,
+        stats,
+        isVip,
+        vipType: effectiveVipType,
+        postponeQuota,
+        reigningTitles,
+        uclDirectQualified,
+        leagueCode: divCode
+      };
 
       area.innerHTML = `
-        <!-- Card 1: CLUB & NIKNEYM -->
-        <div class="white-card profile-hero-card">
+        <!-- Card 1: CLUB & NIKNEYM (+ Ko'chma chempionlik nishonlari + Oltin VIP ramka) -->
+        <div class="white-card profile-hero-card ${isVip ? 'vip-hero-gold' : ''}">
           <div style="display:flex;align-items:center;gap:12px;width:100%;">
             ${clubLogoHtml}
             <div style="flex:1;min-width:0;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 <span class="admin-badge badge-cyan">${this.escape(divCode)} Liga</span>
-                ${isVip ? `<span class="tag-vip" style="display:inline-flex;align-items:center;gap:4px;">${UI.icon('crown', 11)} <span>VIP</span></span>` : ''}
+                ${isVip ? `<span class="tag-vip tag-vip-crown">${UI.icon('crown', 11)}<span>VIP</span></span>` : ''}
               </div>
               <b class="big" style="margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(p.club_name || p.player_name || "Noma'lum")}</b>
               <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">
                 ${this.escape(p.player_name || '')}${p.username && p.player_name !== '@' + p.username ? ` • @${this.escape(p.username)}` : ''}
               </div>
             </div>
+            <button
+              type="button"
+              class="profile-card-share-btn ${isVip ? 'is-vip-gold' : ''}"
+              id="btnOpenMyStatsCard"
+              title="Statistika kartasini yaratish"
+              onclick="ProfileView.openMyStatsCard()"
+            >
+              ${UI.icon('image', 15)}
+            </button>
           </div>
+          ${titlesStripHtml ? `
+            <div class="profile-titles-strip" id="profileReigningTitlesStrip">
+              ${titlesStripHtml}
+            </div>
+          ` : ''}
         </div>
 
-        <!-- VIP Card -->
-        <div class="white-card vip-profile-card">
-          <div style="flex:1;min-width:0;">
-            <small style="color:#ffd166;font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
-              ${UI.icon('crown', 13)}
-              <span>${this.escape(tr('ui.profile.vipCardTitle', 'VIP STATUS'))}</span>
-            </small>
-            <b style="font-size:14px;color:#fff;margin-top:2px;">
-              ${this.escape(isVip ? (vip.vipType === 'permanent' ? tr('ui.profile.vipActiveSeason', '1 mavsum VIP faol') : tr('ui.profile.vipActiveHalf', 'Yarim mavsum VIP faol')) : tr('ui.profile.vipInactiveTitle', "Kelajak turlar + O'yin ko'chirish"))}
-            </b>
-            <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
-              ${this.escape(isVip ? "Skrinshot himoyali jadval va ko'chirish ochiq" : tr('ui.profile.vipInactiveSub', "10 000 so'm / Yarim mavsum • 20 000 so'm / 1 mavsum"))}
+        <!-- VIP Card (Kvota + Barcha imkoniyatlar) -->
+        <div class="white-card vip-profile-card vip-profile-card-extended ${isVip ? 'is-vip-active' : ''}">
+          <div class="vip-profile-head-row">
+            <div style="flex:1;min-width:0;">
+              <small style="color:#ffd166;font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
+                ${UI.icon('crown', 13)}
+                <span>${this.escape(tr('ui.profile.vipCardTitle', 'VIP STATUS'))}</span>
+              </small>
+              <b style="font-size:14px;color:#fff;margin-top:2px;display:block;">
+                ${this.escape(isVip ? (effectiveVipType === 'permanent' ? tr('ui.profile.vipActiveSeason', '1 mavsum VIP faol') : tr('ui.profile.vipActiveHalf', 'Yarim mavsum VIP faol')) : tr('ui.profile.vipInactiveTitle', "Kelajak turlar + O'yin ko'chirish"))}
+              </b>
+              <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
+                ${this.escape(isVip ? "Barcha VIP imtiyozlaringiz faollashtirilgan" : tr('ui.profile.vipInactiveSub', "10 000 so'm / Yarim mavsum • 20 000 so'm / 1 mavsum"))}
+              </div>
             </div>
+            ${isVip ? `
+              <button type="button" class="pill on" style="padding:7px 12px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openVipFutureRoundsModal('${this.escape(divCode)}')">
+                ${this.escape(tr('ui.profile.vipFutureBtn', 'Kelajak turlar'))}
+              </button>
+            ` : `
+              <button type="button" class="pill vip-chip-btn" style="padding:7px 12px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openVipModal()">
+                ${this.escape(tr('ui.profile.vipGetBtn', 'VIP olish'))}
+              </button>
+            `}
           </div>
-          ${isVip ? `
-            <button type="button" class="pill on" style="padding:7px 12px;font-size:12px;min-height:36px;" onclick="if(window.ExtrasView) ExtrasView.openVipFutureRoundsModal('${this.escape(divCode)}')">
-              ${this.escape(tr('ui.profile.vipFutureBtn', 'Kelajak turlar'))}
-            </button>
-          ` : `
-            <button type="button" class="pill vip-chip-btn" style="padding:7px 12px;font-size:12px;min-height:36px;" onclick="if(window.ExtrasView) ExtrasView.openVipModal()">
-              ${this.escape(tr('ui.profile.vipGetBtn', 'VIP olish'))}
-            </button>
-          `}
+
+          ${isVip && postponeQuota.limit > 0 ? `
+            <div class="vip-quota-bar" id="profileVipPostponeQuota">
+              <span class="vip-quota-label">${UI.icon('clock', 12)} <span>O'yin ko'chirish kvotasi:</span></span>
+              <strong class="vip-quota-val ${postponeQuota.remaining === 0 ? 'is-empty' : ''}">O'yin ko'chirish: ${postponeQuota.remaining} / ${postponeQuota.limit} qoldi</strong>
+            </div>
+          ` : ''}
+
+          <div class="vip-profile-perks-mini">
+            <span>${UI.icon('check', 11)} Kelajak turlar (skrinshot bloklangan)</span>
+            <span>${UI.icon('check', 11)} O'yin ko'chirish (2 / 4 marta)</span>
+            <span>${UI.icon('check', 11)} Mavsumlararo liga va klubni 1-tanlash</span>
+            <span>${UI.icon('check', 11)} Oltin VIP ramka va statistika kartasi</span>
+          </div>
         </div>
 
         ${langCardHtml}
@@ -789,6 +848,18 @@ const ProfileView = {
     }
 
     requestAnimationFrame(step);
+  },
+
+  openMyStatsCard() {
+    if (!this._lastProfileSnapshot) {
+      UI.toast("Avval profil ma'lumotlari yuklansin.", 'info');
+      return;
+    }
+    if (window.CardGenerator && typeof CardGenerator.showPlayerStatsModal === 'function') {
+      CardGenerator.showPlayerStatsModal(this._lastProfileSnapshot);
+    } else {
+      UI.toast("Statistika kartasi moduli yuklanmadi.", 'warning');
+    }
   },
 
   escape(str) {

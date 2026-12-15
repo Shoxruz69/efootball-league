@@ -12,6 +12,7 @@ const { requireAuth } = require('../middleware/auth');
 const { handleSubmitMatchResult } = require('./results');
 const { pingOpponent } = require('../services/pingService');
 const { scheduleNeonSync } = require('../services/neonSync');
+const { attachTitlesToStandings } = require('../services/titlesService');
 const { formatClubWithUserHtml } = require('../services/notificationsService');
 
 const ALLOWED_TIME_SLOTS = ['now', '16:00', '17:00', '18:00', '19:00', '20:00', '21:00', '22:00'];
@@ -438,10 +439,11 @@ router.get('/table/standings', (req, res) => {
     const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn', 'vacant')").all(league.id);
     const matches = db.prepare("SELECT * FROM matches WHERE league_id = ?").all(league.id);
 
-    const standings = calculateStandings(participants, matches).map(({ telegram_id, ...safeRow }) => ({
-      ...safeRow,
-      zone: safeRow.rank <= 4 ? 'ucl' : (safeRow.rank <= 8 ? 'challenge' : 'normal')
-    }));
+    const standings = attachTitlesToStandings(calculateStandings(participants, matches))
+      .map(({ telegram_id, ...safeRow }) => ({
+        ...safeRow,
+        zone: safeRow.rank <= 4 ? 'ucl' : (safeRow.rank <= 8 ? 'challenge' : 'normal')
+      }));
 
     res.json({
       success: true,

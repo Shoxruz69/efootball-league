@@ -330,6 +330,43 @@ async function notifyAdminsOfPaymentRequest(payment, league) {
   }
 }
 
+/**
+ * Notify a champion via Telegram DM when Admin awards a rotating reigning champion title.
+ */
+async function notifyTitleAwarded(participant, meta, seasonLabel = '') {
+  const tgId = participant?.telegram_id ? String(participant.telegram_id).trim() : '';
+  if (!/^\d+$/.test(tgId)) {
+    return { sent: false, skipped: true };
+  }
+
+  const lang = getUserLang(db, tgId);
+  const titleLabel = `${meta.emoji} ${meta.label}`;
+  const seasonLine = seasonLabel
+    ? `\n📅 ${lang === 'pt' ? 'Temporada' : 'Mavsum'}: <b>${escapeHtml(seasonLabel)}</b>`
+    : '';
+  const vipReward = meta.vipTier === 'permanent'
+    ? (lang === 'pt' ? '1 temporada VIP grátis' : '1 mavsum bepul VIP')
+    : (lang === 'pt' ? 'Meia temporada VIP grátis' : 'Yarim mavsum bepul VIP');
+  const extraReward = meta.grantsUclTicket
+    ? (lang === 'pt'
+      ? '\n• 🎫 Vaga direta para a Liga dos Campeões da próxima temporada!'
+      : "\n• 🎫 Keyingi mavsum Chempionlar Ligasiga to'g'ridan-to'g'ri yo'llanma!")
+    : '';
+
+  const msg = t(lang, 'bot.titleAwarded', {
+    titleLabel: escapeHtml(titleLabel),
+    seasonLine,
+    vipReward: escapeHtml(vipReward),
+    extraReward
+  });
+
+  const markup = {
+    inline_keyboard: [[createAppButton(t(lang, 'bot.openAppBtn'), config.miniAppUrl)]]
+  };
+
+  return sendTelegramNotification(tgId, msg, markup);
+}
+
 module.exports = {
   setBotInstance,
   getBotInstance,
@@ -341,6 +378,7 @@ module.exports = {
   notifyMatchReminder,
   notifyResultConfirmed,
   notifyAdminSubmissionForConfirmation,
-  notifyAdminsOfPaymentRequest
+  notifyAdminsOfPaymentRequest,
+  notifyTitleAwarded
 };
 

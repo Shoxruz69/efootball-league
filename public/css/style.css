@@ -8596,6 +8596,298 @@ select.form-control option {
 }
 
 /* --------------------------------------------------------------------------
+   VIP Gold Frame, Rotating Champion Badges & Admin Award UI
+   -------------------------------------------------------------------------- */
+.table-data-row.row-vip-gold {
+  background: linear-gradient(90deg, rgba(245, 158, 11, 0.12) 0%, rgba(253, 224, 71, 0.04) 48%, rgba(16, 19, 30, 0.45) 100%);
+  box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.34);
+  position: relative;
+}
+
+.table-data-row.row-vip-gold.zone-row-ucl {
+  box-shadow: inset 3px 0 0 #38bdf8, inset 0 0 0 1px rgba(251, 191, 36, 0.36);
+}
+
+.table-data-row.row-vip-gold.zone-row-challenge {
+  box-shadow: inset 3px 0 0 #34d399, inset 0 0 0 1px rgba(251, 191, 36, 0.36);
+}
+
+.tag-vip-crown,
+.admin-vip-crown-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(253, 224, 71, 0.16));
+  border: 1px solid rgba(253, 224, 71, 0.55);
+  color: #fde047;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.3px;
+  flex-shrink: 0;
+}
+
+.title-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 6px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.title-badge-pill.is-compact {
+  font-size: 9px;
+  padding: 1px 5px;
+}
+
+.title-badge-pill.is-full {
+  font-size: 11px;
+  padding: 4px 9px;
+  border-radius: 8px;
+}
+
+.title-badge-ucl {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.25), rgba(253, 224, 71, 0.15));
+  border: 1px solid rgba(253, 224, 71, 0.58);
+  color: #fef08a;
+}
+
+.title-badge-league {
+  background: linear-gradient(135deg, rgba(251, 191, 36, 0.2), rgba(217, 119, 6, 0.16));
+  border: 1px solid rgba(251, 191, 36, 0.48);
+  color: #fde68a;
+}
+
+.title-badge-challenge {
+  background: linear-gradient(135deg, rgba(148, 163, 184, 0.22), rgba(203, 213, 225, 0.12));
+  border: 1px solid rgba(203, 213, 225, 0.5);
+  color: #e2e8f0;
+}
+
+.title-badge-chl-ticket {
+  background: rgba(25, 201, 255, 0.15);
+  border: 1px solid rgba(25, 201, 255, 0.48);
+  color: #7dd3fc;
+}
+
+.profile-hero-card.vip-hero-gold {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: linear-gradient(145deg, rgba(35, 26, 10, 0.94) 0%, rgba(18, 18, 24, 0.98) 65%);
+  box-shadow: 0 0 0 1px rgba(253, 224, 71, 0.16), 0 8px 24px rgba(245, 158, 11, 0.12);
+}
+
+.pp-logo-ring.is-vip-gold {
+  border-color: rgba(253, 224, 71, 0.65);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.28);
+}
+
+.profile-titles-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.profile-card-share-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--cyan);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.profile-card-share-btn.is-vip-gold {
+  border-color: rgba(253, 224, 71, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde047;
+}
+
+.vip-profile-card-extended {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.vip-profile-card-extended.is-vip-active {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: linear-gradient(145deg, rgba(30, 23, 10, 0.92), rgba(18, 18, 24, 0.96));
+}
+
+.vip-profile-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.vip-quota-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  font-size: 11.5px;
+}
+
+.vip-quota-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #fde68a;
+  font-weight: 500;
+}
+
+.vip-quota-val {
+  color: #fef08a;
+  font-weight: 700;
+}
+
+.vip-quota-val.is-empty {
+  color: var(--loss);
+}
+
+.vip-profile-perks-mini {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.vip-profile-perks-mini > span {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  line-height: 1.3;
+}
+
+.vip-profile-perks-mini .i {
+  color: #fbbf24;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+/* Admin Award Title Grid & VIP Priority Queue */
+.admin-card-gold {
+  border-color: rgba(251, 191, 36, 0.38);
+  background: linear-gradient(160deg, rgba(30, 23, 10, 0.72), rgba(20, 20, 26, 0.96));
+}
+
+.admin-titles-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.admin-title-slot-card {
+  background: rgba(10, 12, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.admin-title-slot-card.has-holder.accent-gold {
+  border-color: rgba(253, 224, 71, 0.45);
+}
+
+.admin-title-slot-card.has-holder.accent-silver {
+  border-color: rgba(203, 213, 225, 0.42);
+}
+
+.admin-title-slot-card.has-holder.accent-cyan {
+  border-color: rgba(25, 201, 255, 0.42);
+}
+
+.admin-title-slot-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.admin-title-slot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 7px;
+}
+
+.admin-title-slot-pill.accent-gold {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde047;
+}
+
+.admin-title-slot-pill.accent-silver {
+  background: rgba(148, 163, 184, 0.2);
+  color: #e2e8f0;
+}
+
+.admin-title-slot-pill.accent-cyan {
+  background: rgba(25, 201, 255, 0.16);
+  color: #7dd3fc;
+}
+
+.admin-title-slot-body strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-title-slot-body small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+.admin-award-preview-box {
+  background: rgba(245, 158, 11, 0.09);
+  border: 1px solid rgba(251, 191, 36, 0.34);
+  border-radius: 11px;
+  padding: 9px 11px;
+  font-size: 11.5px;
+  color: #e2e8f0;
+  line-height: 1.45;
+}
+
+.admin-dispute-item.admin-vip-priority {
+  border-color: rgba(251, 191, 36, 0.48);
+  background: linear-gradient(135deg, rgba(35, 26, 10, 0.65), rgba(20, 20, 28, 0.96));
+  box-shadow: inset 3px 0 0 #fbbf24;
+}
+
+/* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {

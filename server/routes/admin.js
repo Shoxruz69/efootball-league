@@ -9,7 +9,7 @@ const { broadcast, broadcastMatchEvent } = require('../services/websocket');
 const { createAdminSession, destroyAdminSession } = require('../middleware/auth');
 const { generateRoundRobinFixtures, generateSingleRoundFixtures, calculateStandings } = require('../services/fixtureGenerator');
 const { parseRoundLocks, isRoundLockedForLeague, settleWithdrawnMatchesInRound, checkAndAdvanceRound } = require('../services/roundManager');
-const { sendTelegramNotification, getBotInstance, escapeHtml, createAppButton } = require('../services/botNotifier');
+const { sendTelegramNotification, notifyTitleAwarded, getBotInstance, escapeHtml, createAppButton } = require('../services/botNotifier');
 const { getSubscriptionSettings, setSubscriptionSettings, diagnoseSubscriptionAccess } = require('../services/subscriptionService');
 const { t, getUserLang } = require('../services/i18n');
 const { getPaymentConfig, approvePaymentRequest, rejectPaymentRequest } = require('../services/paymentService');
@@ -27,6 +27,7 @@ const {
 const { getClubById, resolveClub, CLUBS, CLUB_CATEGORIES } = require('../../data/clubs');
 const { buildGroupTables, enrichCupMatch } = require('./cups');
 const { generatePlayoffBracket, advancePlayoffMatch } = require('../services/playoffService');
+const { listReigningTitles, awardReigningTitle } = require('../services/titlesService');
 const {
   getLeagueSlotDiagnostics,
   replaceLeagueSlot,
@@ -138,7 +139,7 @@ router.get('/overview', (req, res) => {
     const active = db.prepare(`
       SELECT id, telegram_id, username, first_name, player_name,
              club_id, club_name, club_badge_color, avatar_url,
-             vip_type, vip_expires_at, tech_losses, penalty_points, club_locked, vacated_at, status,
+             vip_type, vip_expires_at, tech_losses, penalty_points, club_locked, vacated_at, ucl_direct_qualified, status,
              base_played, base_won, base_drawn, base_lost, base_gf, base_ga, base_points,
              registered_at
       FROM participants
@@ -205,14 +206,23 @@ router.get('/overview', (req, res) => {
     const disputes = db.prepare(`
       SELECT 
         m.*,
-        h.player_name as home_name, h.club_name as home_club,
-        a.player_name as away_name, a.club_name as away_club
+        h.player_name as home_name, h.club_name as home_club, h.vip_type as home_vip_type, h.vip_expires_at as home_vip_expires_at,
+        a.player_name as away_name, a.club_name as away_club, a.vip_type as away_vip_type, a.vip_expires_at as away_vip_expires_at
       FROM matches m
       JOIN participants h ON m.home_participant_id = h.id
       JOIN participants a ON m.away_participant_id = a.id
       WHERE m.league_id = ? AND m.status = 'disputed'
-      ORDER BY m.updated_at DESC
-    `).all(league.id);
+      ORDER BY CASE WHEN h.vip_type != 'none' OR a.vip_type != 'none' THEN 0 ELSE 1 END, m.updated_at DESC
+    `).all(league.id).map(d => {
+      const homeVip = d.home_vip_type === 'permanent' || (d.home_vip_type === 'tournament' && (!d.home_vip_expires_at || new Date(d.home_vip_expires_at).getTime() > Date.now()));
+      const awayVip = d.away_vip_type === 'permanent' || (d.away_vip_type === 'tournament' && (!d.away_vip_expires_at || new Date(d.away_vip_expires_at).getTime() > Date.now()));
+      return {
+        ...d,
+        home_is_vip: homeVip,
+        away_is_vip: awayVip,
+        has_vip: homeVip || awayVip
+      };
+    }).sort((a, b) => Number(b.has_vip) - Number(a.has_vip));
 
     const payments = db.prepare(`
       SELECT pr.*, l.code as league_code, l.name as league_name
@@ -227,16 +237,38 @@ router.get('/overview', (req, res) => {
       SELECT pr.*, m.round, l.code as league_code,
              h.player_name as home_name, h.club_name as home_club,
              a.player_name as away_name, a.club_name as away_club,
-             reqp.player_name as requester_name
+             reqp.player_name as requester_name,
+             reqp.vip_type as requester_vip_type,
+             reqp.vip_expires_at as requester_vip_expires_at
       FROM postpone_requests pr
       JOIN matches m ON pr.match_id = m.id
       JOIN leagues l ON pr.league_id = l.id
       LEFT JOIN participants h ON m.home_participant_id = h.id
       LEFT JOIN participants a ON m.away_participant_id = a.id
       LEFT JOIN participants reqp ON pr.participant_id = reqp.id
-      ORDER BY CASE pr.status WHEN 'pending' THEN 0 ELSE 1 END, pr.id DESC
+      ORDER BY
+        CASE pr.status WHEN 'pending' THEN 0 ELSE 1 END,
+        CASE WHEN reqp.vip_type IS NOT NULL AND reqp.vip_type != 'none' THEN 0 ELSE 1 END,
+        pr.id DESC
       LIMIT 50
+    `).all().map(pr => {
+      const isVipReq = pr.requester_vip_type === 'permanent' || (pr.requester_vip_type === 'tournament' && (!pr.requester_vip_expires_at || new Date(pr.requester_vip_expires_at).getTime() > Date.now()));
+      return {
+        ...pr,
+        requester_is_vip: isVipReq
+      };
+    });
+
+    const allActiveParticipants = db.prepare(`
+      SELECT p.id, p.league_id, UPPER(COALESCE(l.code, 'A')) as league_code, l.name as league_name,
+             p.telegram_id, p.username, p.player_name, p.club_id, p.club_name,
+             p.vip_type, p.vip_expires_at, p.ucl_direct_qualified
+      FROM participants p
+      JOIN leagues l ON p.league_id = l.id
+      WHERE p.status = 'active' AND l.status != 'completed'
+      ORDER BY UPPER(COALESCE(l.code, 'A')) ASC, p.club_name ASC, p.player_name ASC
     `).all();
+    const reigningTitles = listReigningTitles({ includeTelegramId: true });
 
     const puskasPending = db.prepare(`
       SELECT * FROM puskas_goals
@@ -316,7 +348,9 @@ router.get('/overview', (req, res) => {
       },
       clubs: getClubsAvailability(league.id),
       clubCategories: CLUB_CATEGORIES,
-      slotDiagnostics: getLeagueSlotDiagnostics(league.id)
+      slotDiagnostics: getLeagueSlotDiagnostics(league.id),
+      reigningTitles,
+      allActiveParticipants
     });
   } catch (err) {
     console.error('Admin overview xatoligi:', err);
@@ -3345,5 +3379,69 @@ async function handleSendPosterToAdmin(req, res) {
 
 router.post('/poster/send-to-me', express.json({ limit: '15mb' }), handleSendPosterToAdmin);
 router.post('/send-poster', express.json({ limit: '15mb' }), handleSendPosterToAdmin);
+
+// 15. Reigning Champion Rotating Titles (GET & POST award-title)
+router.get('/reigning-titles', (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmagan.' });
+    }
+    const reigningTitles = listReigningTitles({ includeTelegramId: true });
+    res.json({
+      success: true,
+      reigningTitles
+    });
+  } catch (err) {
+    console.error('Reigning titles olishda xatolik:', err);
+    res.status(500).json({ success: false, message: 'Amaldagi chempionlarni yuklashda xatolik.' });
+  }
+});
+
+router.post('/award-title', async (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmagan.' });
+    }
+    const titleKey = req.body?.titleKey || req.body?.title_key;
+    const participantId = req.body?.participantId ?? req.body?.participant_id;
+    const seasonLabel = req.body?.seasonLabel ?? req.body?.season_label ?? '';
+
+    const result = awardReigningTitle({ titleKey, participantId, seasonLabel });
+    scheduleNeonSync('award_title');
+
+    broadcast({
+      type: 'match_event',
+      leagueId: result.participant.league_id,
+      reason: 'title_awarded',
+      titleKey: result.title.title_key,
+      participantId: result.participant.id
+    });
+    broadcast({ type: 'standings_updated', leagueId: result.participant.league_id });
+    broadcast({ type: 'participants_updated', leagueId: result.participant.league_id });
+
+    // Send congratulatory Telegram DM to champion (fire-and-forget safe)
+    notifyTitleAwarded(result.participant, result.meta, result.seasonLabel).catch(() => {});
+
+    const prevText = result.previousHolder && Number(result.previousHolder.participant_id) !== Number(result.participant.id)
+      ? ` (eski g'olib ${result.previousHolder.club_name || result.previousHolder.player_name} dan o'tkazildi)`
+      : '';
+    const extraText = result.uclDirectQualified ? " + ChL yo'llanmasi berildi" : '';
+
+    res.json({
+      success: true,
+      title: result.title,
+      previousHolder: result.previousHolder,
+      vipType: result.vipType,
+      vipExpiresAt: result.vipExpiresAt,
+      uclDirectQualified: result.uclDirectQualified,
+      reigningTitles: listReigningTitles({ includeTelegramId: true }),
+      message: `${result.meta.label} nishoni ${result.participant.club_name || result.participant.player_name} ga topshirildi! (${result.meta.vipRewardText}${extraText})${prevText}`
+    });
+  } catch (err) {
+    const status = err.status || 500;
+    if (status >= 500) console.error('G‘olibni taqdirlashda xatolik:', err);
+    res.status(status).json({ success: false, message: err.message || "G'olibni taqdirlashda xatolik." });
+  }
+});
 
 module.exports = router;

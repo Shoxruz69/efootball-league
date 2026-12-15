@@ -98,7 +98,10 @@ function listActiveDivisions() {
  */
 function isParticipantVip(participant) {
   if (!participant) return false;
-  if (participant.vip_type === 'permanent') return true;
+  if (participant.vip_type === 'permanent') {
+    if (!participant.vip_expires_at) return true;
+    return new Date(participant.vip_expires_at).getTime() > Date.now();
+  }
   if (participant.vip_type === 'tournament') {
     if (!participant.vip_expires_at) return true;
     return new Date(participant.vip_expires_at).getTime() > Date.now();

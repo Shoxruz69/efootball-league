@@ -385,7 +385,9 @@ const UI = {
     'calendar-range': '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4"/><path d="M3 10h18"/><path d="M8 2v4"/><path d="M17 14h-6"/><path d="M13 18H7"/><path d="M7 14h.01"/><path d="M17 18h.01"/>',
     download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
     bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
-    'at-sign': '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>'
+    'at-sign': '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/>',
+    ticket: '<path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/>',
+    unlock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>'
   },
 
   icon(name, size = 16, extraClass = '') {
@@ -400,6 +402,49 @@ const UI = {
   withdrawnBadgeHtml(size = 24) {
     const iconSize = Math.max(12, Math.round(size * 0.58));
     return `<span class="club-ban-badge" style="width:${size}px;height:${size}px;" aria-label="Chetlatilgan">${this.icon('ban', iconSize)}</span>`;
+  },
+
+  /**
+   * Render reigning champion rotating title badges + optional direct ChL ticket badge (zero emojis, pure Lucide SVG).
+   * @param {Array} titles
+   * @param {boolean} uclDirectQualified
+   * @param {{ compact?: boolean }} [options]
+   */
+  reigningTitleBadgesHtml(titles = [], uclDirectQualified = false, options = {}) {
+    const compact = options.compact !== false;
+    const list = Array.isArray(titles) ? titles : [];
+    const parts = [];
+
+    for (const t of list) {
+      const kind = t.kind || (t.title_key === 'ucl' ? 'ucl' : (t.title_key === 'challenge' ? 'challenge' : 'league'));
+      let cls = 'title-badge-league';
+      let iconName = 'award';
+      if (kind === 'ucl') {
+        cls = 'title-badge-ucl';
+        iconName = 'trophy';
+      } else if (kind === 'challenge') {
+        cls = 'title-badge-challenge';
+        iconName = 'shield';
+      }
+      const text = compact ? (t.short_label || t.label || kind) : (t.label || t.short_label || kind);
+      parts.push(
+        `<span class="title-badge-pill ${cls} ${compact ? 'is-compact' : 'is-full'}" title="${this.escape(t.label || text)}">` +
+        `${this.icon(iconName, compact ? 10 : 12)}` +
+        `<span>${this.escape(text)}</span>` +
+        `</span>`
+      );
+    }
+
+    if (uclDirectQualified) {
+      parts.push(
+        `<span class="title-badge-pill title-badge-chl-ticket ${compact ? 'is-compact' : 'is-full'}" title="Keyingi mavsum Chempionlar Ligasiga to'g'ridan-to'g'ri yo'llanma">` +
+        `${this.icon('ticket', compact ? 10 : 12)}` +
+        `<span>${compact ? 'ChL' : "ChL yo'llanmasi"}</span>` +
+        `</span>`
+      );
+    }
+
+    return parts.join('');
   },
 
   /**
