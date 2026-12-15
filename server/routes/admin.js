@@ -30,6 +30,7 @@ const { generatePlayoffBracket, advancePlayoffMatch } = require('../services/pla
 const {
   getLeagueSlotDiagnostics,
   replaceLeagueSlot,
+  replaceLeagueSlotByUsername,
   autoInheritOrphanedSlot
 } = require('../services/slotService');
 
@@ -345,7 +346,7 @@ router.get('/slots', (req, res) => {
   }
 });
 
-// 4a-3. Manual 1-Click Replace Orphaned Match Slot (Admin only, NO re-draw, preserves finished matches)
+// 4a-3. Manual 1-Click Replace Orphaned/Leaving Match Slot (Admin only, supports @username + optional clubName OR legacy newPlayerId)
 router.post('/replace-slot', (req, res) => {
   try {
     if (!req.isAdmin) {
@@ -359,6 +360,8 @@ router.post('/replace-slot', (req, res) => {
     const leagueInput = body.league || body.league_code || body.league_id || req.query.league || 'A';
     const oldPlayerId = body.oldPlayerId ?? body.old_player_id;
     const newPlayerId = body.newPlayerId ?? body.new_player_id;
+    const newUsername = String(body.newUsername ?? body.new_username ?? '').trim();
+    const newClubName = String(body.newClubName ?? body.new_club_name ?? '').trim();
     const includeCompleted = Boolean(body.includeCompleted ?? body.include_completed ?? false);
 
     const league = resolveLeague(leagueInput);
@@ -366,12 +369,17 @@ router.post('/replace-slot', (req, res) => {
       return res.status(404).json({ success: false, message: 'Tanlangan liga topilmadi.' });
     }
 
-    const result = replaceLeagueSlot(league.id, oldPlayerId, newPlayerId, { includeCompleted });
+    const result = newUsername
+      ? replaceLeagueSlotByUsername(league.id, oldPlayerId, newUsername, { newClubName, includeCompleted })
+      : replaceLeagueSlot(league.id, oldPlayerId, newPlayerId, { includeCompleted });
     const leagueCode = (league.code || 'A').toUpperCase();
 
     broadcast({ type: 'participants_updated', leagueId: league.id, leagueCode });
     broadcast({ type: 'standings_updated', leagueId: league.id, leagueCode });
     broadcast({ type: 'match_event', leagueId: league.id, leagueCode, reason: 'slot_replaced' });
+    if (result.createdNewParticipant) {
+      broadcast({ type: 'waitlist_updated' });
+    }
 
     const oldLabel = result.oldSlot?.club_name || result.oldSlot?.player_name || `#${result.oldPlayerId}`;
     const newLabel = result.newPlayer?.club_name
@@ -383,7 +391,7 @@ router.post('/replace-slot', (req, res) => {
       leagueCode,
       message: result.replacedMatchesCount > 0
         ? `${leagueCode} Liga: ${oldLabel} → ${newLabel} (${result.replacedMatchesCount} ta ${includeCompleted ? '' : "o'ynalmagan "}o'yin o'tkazildi)!`
-        : `${oldLabel} → ${newLabel}: o'tkazish uchun o'ynalmagan o'yin topilmadi (eski slot tozalandi).`
+        : `${oldLabel} → ${newLabel}: o'tkazish uchun o'ynalmagan o'yin topilmadi.`
     });
   } catch (err) {
     console.error('Slot almashtirishda xatolik:', err);

@@ -8185,23 +8185,27 @@ select.form-control option {
   flex-shrink: 0;
 }
 
-.admin-slot-info-note {
+.admin-quick-user-chips {
   display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  background: rgba(25, 201, 255, 0.08);
-  border: 1px solid rgba(25, 201, 255, 0.25);
-  border-radius: 10px;
-  padding: 9px 10px;
-  font-size: 11.5px;
-  color: #cbd5e1;
-  line-height: 1.4;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
 }
 
-.admin-slot-info-note svg.i {
+.admin-quick-user-chip {
+  background: #1c1c24;
+  border: 1px solid rgba(25, 201, 255, 0.3);
   color: var(--cyan);
-  flex-shrink: 0;
-  margin-top: 1px;
+  font-family: var(--font-family);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.admin-quick-user-chip:active {
+  background: rgba(25, 201, 255, 0.16);
 }
 
 /* --------------------------------------------------------------------------
