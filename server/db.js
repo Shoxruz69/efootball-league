@@ -466,11 +466,14 @@ function ensureFourLeagues() {
       );
     }
   }
-  // Seed global rules_text in system_settings if missing/blank or still on older unmodified default
+  // Seed global rules_text in system_settings if missing/blank or still on an older unmodified default
+  let rulesUpgraded = false;
   const existingRulesRow = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text'").get();
   const existingRulesStr = String(existingRulesRow?.value || '').trim();
-  const isLegacyUnmodifiedDefault = existingRulesStr.includes("Chempionlar Ligasi g'olibiga — 1 mavsum bepul VIP, Chellenj Liga g'olibiga — Yarim mavsum bepul VIP beriladi.")
-    && !existingRulesStr.includes("Ko'chma nishon qoidasi");
+  const isLegacyUnmodifiedDefault = !existingRulesStr.includes("Ko'chma nishon qoidasi") && (
+    existingRulesStr.includes("Chempionlar Ligasi g'olibiga — 1 mavsum bepul VIP, Chellenj Liga g'olibiga — Yarim mavsum bepul VIP beriladi.") ||
+    (existingRulesStr.includes("EFOOTBALL SUPERLIGA — RASMIY REGLAMENT") && existingRulesStr.includes("6. OCHKO TIZIMI VA YAKUNIY QOIDALAR"))
+  );
   if (!existingRulesStr || isLegacyUnmodifiedDefault) {
     db.prepare(`
       INSERT INTO system_settings (key, value) VALUES ('rules_text', ?)
@@ -478,10 +481,12 @@ function ensureFourLeagues() {
     `).run(DEFAULT_LEAGUE_RULES);
     if (isLegacyUnmodifiedDefault) {
       db.prepare("UPDATE leagues SET rules = ?, updated_at = CURRENT_TIMESTAMP WHERE status != 'completed'").run(DEFAULT_LEAGUE_RULES);
+      rulesUpgraded = true;
     }
   }
   const activeRulesVal = getRulesText();
   db.prepare("UPDATE leagues SET rules = ? WHERE status != 'completed' AND (rules IS NULL OR TRIM(rules) = '')").run(activeRulesVal);
+  return { rulesUpgraded };
 }
 
 function getRulesText() {

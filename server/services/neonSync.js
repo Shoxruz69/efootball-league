@@ -563,8 +563,10 @@ async function initNeonSync(sqliteDb) {
         sqliteDb.pragma('foreign_keys = ON');
       }
 
+      let rulesUpgraded = false;
       if (typeof sqliteDb.ensureFourLeagues === 'function') {
-        sqliteDb.ensureFourLeagues();
+        const resEnsure = sqliteDb.ensureFourLeagues();
+        rulesUpgraded = Boolean(resEnsure && resEnsure.rulesUpgraded);
       }
       let backfilledBotUsers = 0;
       if (typeof sqliteDb.backfillBotUsersFromParticipants === 'function') {
@@ -580,8 +582,8 @@ async function initNeonSync(sqliteDb) {
         `[NeonSync] Hydrated SQLite from Neon Lakebase Postgres: ` +
         `${loaded.leagues.length} leagues, ${loaded.participants.length} participants, ${loaded.matches.length} matches, ${loaded.puskas_goals.length} puskas, ${(loaded.bot_users || []).length} bot_users (+${backfilledBotUsers} migrated).`
       );
-      if (backfilledBotUsers > 0) {
-        scheduleNeonSync('backfill_bot_users');
+      if (backfilledBotUsers > 0 || rulesUpgraded) {
+        scheduleNeonSync(rulesUpgraded ? 'upgrade_default_rules' : 'backfill_bot_users');
       }
     } else {
       // Brand-new Neon database -> seed initial local divisions into Neon
