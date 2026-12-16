@@ -219,6 +219,7 @@ const App = {
     const content = document.getElementById('mainContent');
     if (!content) return;
 
+    const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
     content.innerHTML = `
       <section class="view-section telegram-gate-wrap">
         <div class="state-box telegram-gate-card">
@@ -228,10 +229,9 @@ const App = {
               <path d="M22 2l-7 20-4-9-9-4 20-7z"/>
             </svg>
           </div>
-          <h3>Ilovani faqat Telegram bot ichidan oching</h3>
+          <h3>${this.escape(tr('ui.common.telegramOnlyTitle', 'Ilovani faqat Telegram bot ichidan oching'))}</h3>
           <p>
-            Xavfsizlik sababli eFootball League Mini App faqat rasmiy Telegram bot orqali ishlaydi.
-            Turnir jadvali, natijalar va shaxsiy profilingizga kirish uchun Telegram ilovasidagi bot menyusidan foydalaning.
+            ${this.escape(tr('ui.common.telegramOnlyDesc', 'Xavfsizlik sababli eFootball League Mini App faqat rasmiy Telegram bot orqali ishlaydi.'))}
           </p>
         </div>
       </section>
@@ -336,12 +336,13 @@ const App = {
       }
     } catch (err) {
       console.error(`[App.navigateTo] Error rendering ${viewName}:`, err);
+      const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
       content.innerHTML = `
         <div class="state-box">
-          <h3 style="color: var(--loss);">Ekranni yuklashda xatolik</h3>
-          <p>${this.escape(err.message || "Noma'lum xatolik")}</p>
+          <h3 style="color: var(--loss);">${this.escape(tr('ui.common.screenLoadError', 'Ekranni yuklashda xatolik'))}</h3>
+          <p>${this.escape(err.message || tr('ui.common.unknownError', "Noma'lum xatolik"))}</p>
           <button class="pill on" onclick="App.navigateTo('${viewName}')" type="button">
-            Qayta urinish
+            ${this.escape(tr('ui.common.retry', 'Qayta urinish'))}
           </button>
         </div>
       `;

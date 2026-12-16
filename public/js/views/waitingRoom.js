@@ -54,7 +54,7 @@ const SubscriptionGate = {
         type: 'group',
         icon: 'users',
         title: this.t('ui.subscription.groupBtn', {}, "Guruhga qo'shilish"),
-        sub: grp.id || 'Rasmiy guruh',
+        sub: grp.id || this.t('ui.subscription.officialGroup', {}, 'Rasmiy guruh'),
         url: grp.url,
         subscribed: Boolean(grp.subscribed)
       });
@@ -118,7 +118,7 @@ const SubscriptionGate = {
       this.render(document.getElementById('mainContent'), res);
       UI.toast(this.t('ui.subscription.notSubscribedToast', {}, "Hali barcha kanal/guruhga obuna bo'lmadingiz."), 'warning', 3600);
     } catch (err) {
-      UI.toast(err.message || 'Tekshiruvda xatolik', 'error');
+      UI.toast(err.message || this.t('ui.subscription.checkError', {}, 'Tekshiruvda xatolik'), 'error');
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = `${UI.icon('refresh-cw', 15)}<span>${this.escape(this.t('ui.subscription.checkBtn', {}, 'Obunani tekshirish'))}</span>`;
@@ -158,7 +158,7 @@ const WaitingRoomView = {
     UI.modal('waitingRoomModal', `
       <div class="pp-modal-head">
         <span class="admin-badge badge-cyan">${UI.icon('users', 13)} <span>${this.escape(this.t('ui.waitlist.eyebrow', {}, 'KUTUV ZALI • NAVBAT'))}</span></span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('waitingRoomModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('waitingRoomModal')" aria-label="${this.escape(this.t('ui.common.close', {}, 'Yopish'))}">${UI.icon('x', 15)}</button>
       </div>
       <div style="padding:28px 12px;text-align:center;">
         <div class="spinner"></div>
@@ -169,7 +169,7 @@ const WaitingRoomView = {
     const st = await this.fetchStatus();
     if (!st) {
       UI.closeModal('waitingRoomModal');
-      UI.toast("Kutuv zali ma'lumotlarini yuklab bo'lmadi.", 'error');
+      UI.toast(this.t('ui.waitlist.loadError', {}, "Kutuv zali ma'lumotlarini yuklab bo'lmadi."), 'error');
       return;
     }
     this.renderModalBody(st);
@@ -185,7 +185,7 @@ const WaitingRoomView = {
     UI.modal('waitingRoomModal', `
       <div class="pp-modal-head">
         <span class="admin-badge badge-cyan">${UI.icon('users', 13)} <span>${this.escape(this.t('ui.waitlist.eyebrow', {}, 'KUTUV ZALI • NAVBAT'))}</span></span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('waitingRoomModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('waitingRoomModal')" aria-label="${this.escape(this.t('ui.common.close', {}, 'Yopish'))}">${UI.icon('x', 15)}</button>
       </div>
 
       <h3 style="text-align:left;margin:4px 0 4px;">${this.escape(this.t('ui.waitlist.title', {}, 'Kutuv zali'))}</h3>
@@ -261,7 +261,7 @@ const WaitingRoomView = {
       this.renderModalBody(res);
       if (window.StandingsView && App.currentView === 'standings') StandingsView.loadData();
     } catch (err) {
-      UI.toast(err.message || 'Navbatga yozilishda xatolik', 'error');
+      UI.toast(err.message || this.t('ui.waitlist.joinError', {}, 'Navbatga yozilishda xatolik'), 'error');
       if (btn) {
         btn.disabled = false;
         btn.innerHTML = `${UI.icon('plus', 15)}<span>${this.escape(this.t('ui.waitlist.joinBtn', {}, 'Navbatga yozilish'))}</span>`;
@@ -287,7 +287,7 @@ const WaitingRoomView = {
       this.renderModalBody(res);
       if (window.StandingsView && App.currentView === 'standings') StandingsView.loadData();
     } catch (err) {
-      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
+      UI.toast(err.message || this.t('ui.common.errorOccurred', {}, 'Xatolik yuz berdi'), 'error');
     } finally {
       this._busy = false;
     }

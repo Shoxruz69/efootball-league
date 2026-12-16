@@ -6,6 +6,7 @@
 const db = require('../db');
 const config = require('../config');
 const { sendTelegramNotification, createAppButton, escapeHtml } = require('./botNotifier');
+const { t, getUserLang } = require('./i18n');
 
 const PING_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes per sender -> target
 const pingRateLimitMap = new Map();
@@ -26,10 +27,15 @@ function cleanUsername(u) {
   return String(u).trim().replace(/^@+/, '');
 }
 
-function formatRemainingWait(ms) {
+function formatRemainingWait(ms, lang = 'uz') {
   const totalSec = Math.max(1, Math.ceil(ms / 1000));
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
+  if (lang === 'pt') {
+    if (mins > 0 && secs > 0) return `${mins} min ${secs} seg`;
+    if (mins > 0) return `${mins} min`;
+    return `${secs} seg`;
+  }
   if (mins > 0 && secs > 0) return `${mins} daqiqa ${secs} soniya`;
   if (mins > 0) return `${mins} daqiqa`;
   return `${secs} soniya`;
@@ -48,6 +54,7 @@ async function pingOpponent({ req, targetParticipantId = null, matchId = null })
   }
 
   const senderTgId = String(req.telegramUser.id).trim();
+  const senderLang = getUserLang(db, senderTgId);
   const isAdmin = Boolean(req.isAdmin);
 
   // Locate target participant (either directly by id or from match_id)
@@ -149,7 +156,7 @@ async function pingOpponent({ req, targetParticipantId = null, matchId = null })
       body: {
         success: false,
         code: 'NO_TELEGRAM_ID',
-        message: "Bu o'yinchi hali Telegram botga ulanmagan (Telegram ID yo'q)."
+        message: t(senderLang, 'bot.pingNoTgId')
       }
     };
   }
@@ -166,42 +173,40 @@ async function pingOpponent({ req, targetParticipantId = null, matchId = null })
         success: false,
         code: 'RATE_LIMITED',
         retryAfterSeconds: Math.ceil(remainingMs / 1000),
-        message: `Bu o'yinchini 5 daqiqada 1 marta chaqirish mumkin. Yana ${formatRemainingWait(remainingMs)} kuting.`
+        message: t(senderLang, 'bot.pingRateLimited', { wait: formatRemainingWait(remainingMs, senderLang) })
       }
     };
   }
 
-  // Build exact Telegram notification message
-  const leagueLabel = `${target.league_code || 'A'} Liga`;
+  // Build localized Telegram notification message for recipient
+  const targetLang = getUserLang(db, targetTgId);
+  const leagueCodeUpper = (target.league_code || 'A').toUpperCase();
+  const leagueLabel = targetLang === 'pt' ? `Liga ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`;
   const senderUsername = cleanUsername(req.telegramUser?.username || senderParticipant?.username);
-  const senderClub = senderParticipant?.club_name || (isAdmin ? 'Liga Admini' : 'Raqib');
+  const senderClub = senderParticipant?.club_name || (isAdmin ? (targetLang === 'pt' ? 'Admin da Liga' : 'Liga Admini') : (targetLang === 'pt' ? 'Adversário' : 'Raqib'));
   const senderDisplay = senderUsername
     ? `${senderClub} — @${senderUsername}`
-    : `${senderClub} — ${senderParticipant?.player_name || req.telegramUser?.first_name || "O'yinchi"}`;
+    : `${senderClub} — ${senderParticipant?.player_name || req.telegramUser?.first_name || (targetLang === 'pt' ? 'Jogador' : "O'yinchi")}`;
 
   const targetHasUsername = Boolean(cleanUsername(target.username));
-  const messageText = targetHasUsername
-    ? `⚽ <b>O'yinga chaqiruv (${escapeHtml(leagueLabel)})</b>\n\n` +
-      `Sizni <b>${escapeHtml(leagueLabel)}</b> bo'yicha raqibingiz (<b>${escapeHtml(senderDisplay)}</b>) o'yinga chaqiryapti! ` +
-      `Iltimos, uchrashuv vaqtini kelishib oling.`
-    : `⚽ <b>O'yinga chaqiruv (${escapeHtml(leagueLabel)})</b>\n\n` +
-      `Sizni <b>${escapeHtml(leagueLabel)}</b> bo'yicha raqibingiz (<b>${escapeHtml(senderDisplay)}</b>) o'yinga chaqiryapti! ` +
-      `Sizda Telegram @username yo'qligi sababli sizga yoza olishmadi. ` +
-      `Iltimos, raqibingizga o'zingiz yozing va Telegram Sozlamalaridan @username qo'yib oling.`;
+  const messageText = t(targetLang, targetHasUsername ? 'bot.pingWithUsername' : 'bot.pingNoUsername', {
+    league: escapeHtml(leagueLabel),
+    sender: escapeHtml(senderDisplay)
+  });
 
   const inlineKeyboard = [];
   if (senderUsername) {
     inlineKeyboard.push([
-      { text: '💬 Raqibga yozish', url: `https://t.me/${senderUsername}` }
+      { text: t(targetLang, 'bot.dmOpponentBtn'), url: `https://t.me/${senderUsername}` }
     ]);
   } else if (/^\d+$/.test(senderTgId)) {
     inlineKeyboard.push([
-      { text: '💬 Raqibga yozish', url: `tg://user?id=${senderTgId}` }
+      { text: t(targetLang, 'bot.dmOpponentBtn'), url: `tg://user?id=${senderTgId}` }
     ]);
   }
   if (config.miniAppUrl && config.miniAppUrl.startsWith('https://')) {
     inlineKeyboard.push([
-      createAppButton('🏆 Turnirni ochish', config.miniAppUrl)
+      createAppButton(t(targetLang, 'bot.openAppBtn'), config.miniAppUrl)
     ]);
   }
 
@@ -214,7 +219,7 @@ async function pingOpponent({ req, targetParticipantId = null, matchId = null })
       body: {
         success: false,
         code: 'BOT_UNREACHABLE',
-        message: "O'yinchiga bot orqali xabar yuborib bo'lmadi — u hali botga /start bosmagan yoki botni bloklagan bo'lishi mumkin."
+        message: t(senderLang, 'bot.pingUnreachable')
       }
     };
   }
@@ -228,7 +233,7 @@ async function pingOpponent({ req, targetParticipantId = null, matchId = null })
       simulated: Boolean(result.simulated),
       cooldownSeconds: Math.round(PING_COOLDOWN_MS / 1000),
       targetClub: target.club_name || target.player_name,
-      message: `${target.club_name || target.player_name} o'yinchisiga Telegram bot orqali chaqiruv yuborildi!`
+      message: t(senderLang, 'bot.pingSentSuccess', { club: target.club_name || target.player_name })
     }
   };
 }

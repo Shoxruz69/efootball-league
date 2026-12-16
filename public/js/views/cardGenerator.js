@@ -6,6 +6,10 @@
  * - Safe dark-mode in-app modal preview (no dead WebView navigation on iPhone)
  */
 const CardGenerator = {
+  tr(key, fallback = '', vars = {}) {
+    return window.I18n ? I18n.t(key, vars, fallback) : (fallback || key);
+  },
+
   _loadImageSafe(url) {
     return new Promise((resolve) => {
       if (!url) return resolve(null);
@@ -159,7 +163,10 @@ const CardGenerator = {
     const textCol = isSilver ? '#e2e8f0' : '#fef08a';
     const iconCol = isSilver ? '#e2e8f0' : '#fde047';
 
-    const labelText = String(primaryTitle.label || primaryTitle.short_label || 'CHEMPION').toUpperCase();
+    const localizedTitle = window.I18n?.localizeTitle
+      ? I18n.localizeTitle(primaryTitle, false)
+      : (primaryTitle.label || primaryTitle.short_label || this.tr('ui.playoff.championBadge', 'CHEMPION'));
+    const labelText = String(localizedTitle).toUpperCase();
     ctx.save();
     ctx.font = '700 17px "Rubik", system-ui, sans-serif';
     const textW = ctx.measureText(labelText).width;
@@ -254,7 +261,7 @@ const CardGenerator = {
 
     ctx.fillStyle = '#9cb1ce';
     ctx.font = '600 24px "Rubik", system-ui, sans-serif';
-    ctx.fillText(`${match.round || 1}-TUR • RASMIY NATIJA`, 540, 206);
+    ctx.fillText(this.tr('ui.card.officialResult', `${match.round || 1}-TUR • RASMIY NATIJA`, { round: match.round || 1 }), 540, 206);
 
     // 4. Glow pill under title
     ctx.strokeStyle = isVip ? '#f59e0b' : '#19c9ff';
@@ -266,7 +273,7 @@ const CardGenerator = {
 
     ctx.fillStyle = isVip ? '#fef08a' : '#7dd3fc';
     ctx.font = '700 17px "Rubik", system-ui, sans-serif';
-    ctx.fillText('RASMIY TASDIQLANGAN', 540, 251);
+    ctx.fillText(this.tr('ui.card.verifiedPill', 'RASMIY TASDIQLANGAN'), 540, 251);
 
     // 5. Teams & Players
     const homeX = 270;
@@ -349,7 +356,7 @@ const CardGenerator = {
 
       ctx.fillStyle = isVip ? '#fde047' : '#94a3b8';
       ctx.font = '700 22px "Rubik", system-ui, sans-serif';
-      ctx.fillText('UCHRASHUV STATISTIKASI', 540, boxY + 42);
+      ctx.fillText(this.tr('ui.card.matchStats', 'UCHRASHUV STATISTIKASI'), 540, boxY + 42);
 
       let rowY = boxY + 95;
       if (match.stats.possession) {
@@ -357,7 +364,7 @@ const CardGenerator = {
         ctx.font = '700 26px "Rubik", system-ui, sans-serif';
         ctx.fillText(`${match.stats.possession[0]}%`, 260, rowY);
         ctx.fillStyle = '#94a3b8';
-        ctx.fillText('To‘p nazorati', 540, rowY);
+        ctx.fillText(this.tr('ui.card.possession', "To'p nazorati"), 540, rowY);
         ctx.fillStyle = '#ffffff';
         ctx.fillText(`${match.stats.possession[1]}%`, 820, rowY);
         rowY += 48;
@@ -368,7 +375,7 @@ const CardGenerator = {
         ctx.font = '700 26px "Rubik", system-ui, sans-serif';
         ctx.fillText(`${match.stats.shots[0]}`, 260, rowY);
         ctx.fillStyle = '#94a3b8';
-        ctx.fillText('Jami zarbalar', 540, rowY);
+        ctx.fillText(this.tr('ui.card.totalShots', 'Jami zarbalar'), 540, rowY);
         ctx.fillStyle = '#ffffff';
         ctx.fillText(`${match.stats.shots[1]}`, 820, rowY);
       }
@@ -444,11 +451,12 @@ const CardGenerator = {
     }
 
     // 4. League Eyebrow
+    const leagueLblUpper = (window.I18n?.formatLeague ? I18n.formatLeague(leagueCode) : `${leagueCode} Liga`).toUpperCase();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = isVip ? '#fde047' : '#19c9ff';
     ctx.font = '700 26px "Rubik", system-ui, sans-serif';
-    ctx.fillText(`EFOOTBALL SUPERLIGA • ${String(leagueCode).toUpperCase()} LIGA`, 540, 165);
+    ctx.fillText(`EFOOTBALL SUPERLIGA • ${leagueLblUpper}`, 540, 165);
 
     // 5. Club Crest / Logo Ring
     const logoImg = await this._loadImageSafe(p.club_logo);
@@ -506,19 +514,19 @@ const CardGenerator = {
       ctx.stroke();
       ctx.fillStyle = '#7dd3fc';
       ctx.font = '700 18px "Rubik", system-ui, sans-serif';
-      ctx.fillText("ChL YO'LLANMASI (TO'G'RIDAN-TO'G'RI)", 540, ty + 26);
+      ctx.fillText(this.tr('ui.card.chlTicket', "ChL YO'LLANMASI (TO'G'RIDAN-TO'G'RI)"), 540, ty + 26);
     }
 
     // 7. 2x3 Stats Grid
     const gd = Number(stats.goal_diff ?? ((stats.goals_for || 0) - (stats.goals_against || 0)));
     const gdStr = gd > 0 ? `+${gd}` : String(gd);
     const statCards = [
-      { label: "O'RIN", value: `#${stats.current_rank ?? stats.rank ?? '—'}`, accent: isVip ? '#fde047' : '#ffffff' },
-      { label: 'OCHKO', value: `${stats.current_points ?? stats.points ?? 0}`, accent: isVip ? '#fbbf24' : '#19c9ff' },
-      { label: "O'YINLAR", value: `${stats.played ?? ((stats.won || 0) + (stats.drawn || 0) + (stats.lost || 0))}`, accent: '#ffffff' },
-      { label: "G' - D - M", value: `${stats.won || 0} - ${stats.drawn || 0} - ${stats.lost || 0}`, accent: '#2de08a' },
-      { label: "URGAN / O'TKAZGAN", value: `${stats.goals_for || 0} : ${stats.goals_against || 0}`, accent: '#ffffff' },
-      { label: "TO'P FARQI", value: gdStr, accent: gd > 0 ? '#2de08a' : (gd < 0 ? '#ff4d6d' : '#94a3b8') }
+      { label: this.tr('ui.card.rank', "O'RIN"), value: `#${stats.current_rank ?? stats.rank ?? '—'}`, accent: isVip ? '#fde047' : '#ffffff' },
+      { label: this.tr('ui.card.points', 'OCHKO'), value: `${stats.current_points ?? stats.points ?? 0}`, accent: isVip ? '#fbbf24' : '#19c9ff' },
+      { label: this.tr('ui.card.played', "O'YINLAR"), value: `${stats.played ?? ((stats.won || 0) + (stats.drawn || 0) + (stats.lost || 0))}`, accent: '#ffffff' },
+      { label: this.tr('ui.card.wdl', "G' - D - M"), value: `${stats.won || 0} - ${stats.drawn || 0} - ${stats.lost || 0}`, accent: '#2de08a' },
+      { label: this.tr('ui.card.gfGa', "URGAN / O'TKAZGAN"), value: `${stats.goals_for || 0} : ${stats.goals_against || 0}`, accent: '#ffffff' },
+      { label: this.tr('ui.card.gd', "TO'P FARQI"), value: gdStr, accent: gd > 0 ? '#2de08a' : (gd < 0 ? '#ff4d6d' : '#94a3b8') }
     ];
 
     const startX = 90;
@@ -563,18 +571,20 @@ const CardGenerator = {
   async showPlayerStatsModal(profileData = {}) {
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
     const isVip = Boolean(profileData.isVip || profileData.participant?.is_vip);
+    const badgeLbl = UI.escape(isVip ? this.tr('ui.card.vipBadge', 'VIP STATISTIKA KARTASI') : this.tr('ui.card.stdBadge', 'STATISTIKA KARTASI'));
+    const closeLbl = UI.escape(this.tr('ui.common.close', 'Yopish'));
 
     UI.modal('cardModal', `
       <div class="pp-modal-head">
         <span class="${isVip ? 'tag-vip tag-vip-crown' : 'admin-badge badge-cyan'}">
           ${UI.icon(isVip ? 'crown' : 'image', 13)}
-          <span>${isVip ? 'VIP STATISTIKA KARTASI' : 'STATISTIKA KARTASI'}</span>
+          <span>${badgeLbl}</span>
         </span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="${closeLbl}">${UI.icon('x', 15)}</button>
       </div>
       <div style="padding:28px 12px;text-align:center;">
         <div class="spinner"></div>
-        <div style="color:var(--text-secondary);font-size:12.5px;margin-top:8px;">Karta tayyorlanmoqda...</div>
+        <div style="color:var(--text-secondary);font-size:12.5px;margin-top:8px;">${UI.escape(this.tr('ui.card.preparing', 'Karta tayyorlanmoqda...'))}</div>
       </div>
     `, { maxWidth: '460px' });
 
@@ -587,26 +597,26 @@ const CardGenerator = {
         <div class="pp-modal-head">
           <span class="${isVip ? 'tag-vip tag-vip-crown' : 'admin-badge badge-cyan'}">
             ${UI.icon(isVip ? 'crown' : 'image', 13)}
-            <span>${isVip ? 'VIP STATISTIKA KARTASI' : 'STATISTIKA KARTASI'}</span>
+            <span>${badgeLbl}</span>
           </span>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="${closeLbl}">${UI.icon('x', 15)}</button>
         </div>
         <div class="card-preview-wrap" style="margin:8px 0 12px;">
-          <img src="${dataUrl}" alt="Statistika kartasi" class="generated-card-img" style="width:100%;border-radius:14px;display:block;" />
+          <img src="${dataUrl}" alt="${badgeLbl}" class="generated-card-img" style="width:100%;border-radius:14px;display:block;" />
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="pill on" style="flex:1;min-height:40px;" onclick="CardGenerator.shareLastCard()">
             ${UI.icon('send', 14)}
-            <span>Ulashish</span>
+            <span>${UI.escape(this.tr('ui.card.shareBtn', 'Ulashish'))}</span>
           </button>
           <button type="button" class="pill" style="flex:1;min-height:40px;" onclick="UI.closeModal('cardModal')">
-            Yopish
+            ${closeLbl}
           </button>
         </div>
       `, { maxWidth: '460px' });
     } catch (err) {
       UI.closeModal('cardModal');
-      UI.toast("Statistika kartasini yaratishda xatolik.", 'error');
+      UI.toast(this.tr('ui.card.error', 'Statistika kartasini yaratishda xatolik.'), 'error');
     }
   },
 
@@ -615,25 +625,27 @@ const CardGenerator = {
     const dataUrl = canvas.toDataURL('image/png');
     this._lastCardDataUrl = dataUrl;
     const isVip = Boolean(options.isVip || match.is_vip || match.home_is_vip || match.away_is_vip);
+    const badgeLbl = UI.escape(isVip ? this.tr('ui.card.vipMatchBadge', 'VIP NATIJA KARTASI') : this.tr('ui.card.stdMatchBadge', 'NATIJA KARTASI'));
+    const closeLbl = UI.escape(this.tr('ui.common.close', 'Yopish'));
 
     UI.modal('cardModal', `
       <div class="pp-modal-head">
         <span class="${isVip ? 'tag-vip tag-vip-crown' : 'admin-badge badge-cyan'}">
           ${UI.icon(isVip ? 'crown' : 'image', 13)}
-          <span>${isVip ? 'VIP NATIJA KARTASI' : 'NATIJA KARTASI'}</span>
+          <span>${badgeLbl}</span>
         </span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="${closeLbl}">${UI.icon('x', 15)}</button>
       </div>
       <div class="card-preview-wrap" style="margin:8px 0 12px;">
-        <img src="${dataUrl}" alt="Natija kartasi" class="generated-card-img" style="width:100%;border-radius:14px;display:block;" />
+        <img src="${dataUrl}" alt="${badgeLbl}" class="generated-card-img" style="width:100%;border-radius:14px;display:block;" />
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
         <button type="button" class="pill on" style="flex:1;min-height:40px;" onclick="CardGenerator.shareCard(CardGenerator._lastCardDataUrl, ${match.id || 0})">
           ${UI.icon('send', 14)}
-          <span>Ulashish</span>
+          <span>${UI.escape(this.tr('ui.card.shareBtn', 'Ulashish'))}</span>
         </button>
         <button type="button" class="pill" style="flex:1;min-height:40px;" onclick="UI.closeModal('cardModal')">
-          Yopish
+          ${closeLbl}
         </button>
       </div>
     `, { maxWidth: '460px' });
@@ -653,13 +665,13 @@ const CardGenerator = {
           const file = new File([blob], `efootball_${matchId}.png`, { type: 'image/png' });
           return navigator.share({
             title: 'EFOOTBALL SUPERLIGA',
-            text: 'EFOOTBALL SUPERLIGA rasmiy statistika kartasi!',
+            text: this.tr('ui.card.shareText', 'EFOOTBALL SUPERLIGA rasmiy statistika kartasi!'),
             files: [file]
           });
         })
         .catch(() => {});
     } else {
-      UI.toast("Karta tayyor! Rasmni bosib saqlab olishingiz mumkin.", 'info');
+      UI.toast(this.tr('ui.card.saveHint', 'Karta tayyor! Rasmni bosib saqlab olishingiz mumkin.'), 'info');
     }
   }
 };

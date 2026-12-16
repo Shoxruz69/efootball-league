@@ -243,19 +243,30 @@ async function approvePaymentRequest(requestId) {
 
   // Notify player via Telegram Bot
   if (/^\d+$/.test(telegramId)) {
+    const lang = getUserLang(db, telegramId);
     const safeName = escapeHtml(participant.player_name);
-    const userMsg = assignedStatus === 'waitlist'
-      ? `✅ <b>To‘lovingiz tasdiqlandi!</b>\n\n` +
-        `Asosiy joylar to‘lganligi sababli siz kutish ro‘yxatiga <b>#${waitlistOrder}</b>-o‘ringa qo‘shildingiz.\n` +
-        `Nickname: <b>${safeName}</b>\nSumma: <b>${amountText}</b>`
-      : `🎉 <b>To‘lovingiz tasdiqlandi, turnirga qo‘shildingiz!</b>\n\n` +
-        `Nickname: <b>${safeName}</b>\n` +
-        `Summa: <b>${amountText}</b>` +
-        (inherited.count > 0 ? `\nSizga <b>${inherited.count} ta</b> o‘ynalmagan tur avtomatik biriktirildi!` : '') +
-        `\n\nTurnir jadvali va o‘yinlarni ko‘rish uchun quyidagi tugmani bosing:`;
+    const userMsg = lang === 'pt'
+      ? (assignedStatus === 'waitlist'
+        ? `✅ <b>Seu pagamento foi aprovado!</b>\n\n` +
+          `Como as vagas principais estão completas, você entrou na fila de espera na posição <b>#${waitlistOrder}</b>.\n` +
+          `Apelido: <b>${safeName}</b>\nValor: <b>${amountText}</b>`
+        : `🎉 <b>Seu pagamento foi aprovado! Você entrou no torneio!</b>\n\n` +
+          `Apelido: <b>${safeName}</b>\n` +
+          `Valor: <b>${amountText}</b>` +
+          (inherited.count > 0 ? `\n<b>${inherited.count}</b> rodadas não jogadas foram vinculadas automaticamente a você!` : '') +
+          `\n\nToque no botão abaixo para ver a classificação e os jogos:`)
+      : (assignedStatus === 'waitlist'
+        ? `✅ <b>To‘lovingiz tasdiqlandi!</b>\n\n` +
+          `Asosiy joylar to‘lganligi sababli siz kutish ro‘yxatiga <b>#${waitlistOrder}</b>-o‘ringa qo‘shildingiz.\n` +
+          `Nickname: <b>${safeName}</b>\nSumma: <b>${amountText}</b>`
+        : `🎉 <b>To‘lovingiz tasdiqlandi, turnirga qo‘shildingiz!</b>\n\n` +
+          `Nickname: <b>${safeName}</b>\n` +
+          `Summa: <b>${amountText}</b>` +
+          (inherited.count > 0 ? `\nSizga <b>${inherited.count} ta</b> o‘ynalmagan tur avtomatik biriktirildi!` : '') +
+          `\n\nTurnir jadvali va o‘yinlarni ko‘rish uchun quyidagi tugmani bosing:`);
 
     await sendTelegramNotification(telegramId, userMsg, {
-      inline_keyboard: [[createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]]
+      inline_keyboard: [[createAppButton(t(lang, 'bot.openAppBtn'), config.miniAppUrl)]]
     }).catch(() => {});
   }
 
@@ -308,13 +319,19 @@ async function rejectPaymentRequest(requestId, reason = '') {
   broadcast({ type: 'payment_updated', leagueId: payment.league_id, paymentId: id, status: 'rejected' });
 
   if (/^\d+$/.test(telegramId)) {
-    const userMsg = `❌ <b>To‘lovingiz rad etildi.</b>\n\n` +
-      `Nickname: <b>${escapeHtml(payment.nickname)}</b>\n` +
-      `Sabab: <b>${escapeHtml(cleanReason)}</b>\n\n` +
-      `Iltimos, chekni tekshirib ilova orqali qayta yuboring:`;
+    const lang = getUserLang(db, telegramId);
+    const userMsg = lang === 'pt'
+      ? `❌ <b>Seu comprovante foi recusado.</b>\n\n` +
+        `Apelido: <b>${escapeHtml(payment.nickname)}</b>\n` +
+        `Motivo: <b>${escapeHtml(cleanReason)}</b>\n\n` +
+        `Por favor, verifique o comprovante e envie novamente pelo aplicativo:`
+      : `❌ <b>To‘lovingiz rad etildi.</b>\n\n` +
+        `Nickname: <b>${escapeHtml(payment.nickname)}</b>\n` +
+        `Sabab: <b>${escapeHtml(cleanReason)}</b>\n\n` +
+        `Iltimos, chekni tekshirib ilova orqali qayta yuboring:`;
 
     await sendTelegramNotification(telegramId, userMsg, {
-      inline_keyboard: [[createAppButton('🔄 Chekni qayta yuborish', config.miniAppUrl)]]
+      inline_keyboard: [[createAppButton(lang === 'pt' ? '🔄 Reenviar comprovante' : '🔄 Chekni qayta yuborish', config.miniAppUrl)]]
     }).catch(() => {});
   }
 

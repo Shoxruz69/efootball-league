@@ -1042,7 +1042,9 @@ router.post('/waiting-room/:id/assign', async (req, res) => {
         club: escapeHtml(club.name)
       });
       const msg = inherited.count > 0
-        ? `${baseMsg}\n\n📅 Sizga <b>${inherited.count} ta</b> o‘ynalmagan tur avtomatik biriktirildi!`
+        ? (userLang === 'pt'
+          ? `${baseMsg}\n\n📅 <b>${inherited.count}</b> rodadas não jogadas foram vinculadas automaticamente a você!`
+          : `${baseMsg}\n\n📅 Sizga <b>${inherited.count} ta</b> o‘ynalmagan tur avtomatik biriktirildi!`)
         : baseMsg;
       await sendTelegramNotification(telegramId, msg, {
         inline_keyboard: [[createAppButton(t(userLang, 'bot.openAppBtn'), config.miniAppUrl)]]
@@ -1452,11 +1454,16 @@ router.post('/participants/kick', (req, res) => {
 
     // Notify promoted player via Telegram bot if real numeric telegram_id
     if (promoted && /^\d+$/.test(String(promoted.telegram_id))) {
+      const pLang = getUserLang(db, promoted.telegram_id);
+      const promoMsg = pLang === 'pt'
+        ? `🎉 <b>Boas notícias!</b>\n\nAbriu uma vaga na liga e você foi promovido da fila de espera para o elenco principal!\n` +
+          `Jogador: <b>${escapeHtml(promoted.player_name)}</b>${reassignedCount > 0 ? `\n<b>${reassignedCount}</b> partidas pendentes foram atribuídas a você.` : ''}`
+        : `🎉 <b>Xushxabar!</b>\n\neFootball ligasida joy bo‘shadi va siz kutish ro‘yxatidan asosiy tarkibga qabul qilindingiz!\n` +
+          `O‘yinchi: <b>${escapeHtml(promoted.player_name)}</b>${reassignedCount > 0 ? `\nSizga ${reassignedCount} ta o‘ynalmagan uchrashuv biriktirildi.` : ''}`;
       sendTelegramNotification(
         promoted.telegram_id,
-        `🎉 <b>Xushxabar!</b>\n\neFootball ligasida joy bo‘shadi va siz kutish ro‘yxatidan asosiy tarkibga qabul qilindingiz!\n` +
-        `O‘yinchi: <b>${promoted.player_name}</b>${reassignedCount > 0 ? `\nSizga ${reassignedCount} ta o‘ynalmagan uchrashuv biriktirildi.` : ''}`,
-        { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
+        promoMsg,
+        { inline_keyboard: [[createAppButton(t(pLang, 'bot.openAppBtn'), config.miniAppUrl)]] }
       ).catch(() => { });
     }
 
@@ -1902,10 +1909,17 @@ router.patch('/participants/:id/vip', async (req, res) => {
     db.prepare('UPDATE participants SET vip_type = ?, vip_expires_at = ? WHERE id = ?').run(vipType, expiresAt, participantId);
 
     if (vipType !== 'none' && /^\d+$/.test(String(participant.telegram_id))) {
-      const label = vipType === 'permanent' ? 'Doimiy VIP' : '1 turnirlik VIP';
+      const pLang = getUserLang(db, participant.telegram_id);
+      const label = vipType === 'permanent'
+        ? t(pLang, 'bot.vipPlanSeason')
+        : t(pLang, 'bot.vipPlanHalf');
+      const vipDm = pLang === 'pt'
+        ? `👑 <b>O Admin concedeu a você o status ${escapeHtml(label)}!</b>\n\nAgora você pode ver rodadas futuras com proteção e solicitar adiamento de partidas.`
+        : `👑 <b>Admin sizga ${escapeHtml(label)} maqomini berdi!</b>\n\nEndi kelajak turlarni himoyalangan tarzda ko‘rishingiz va o‘yin ko‘chirish so‘rovini yuborishingiz mumkin.`;
       sendTelegramNotification(
         participant.telegram_id,
-        `👑 <b>Admin sizga ${label} maqomini berdi!</b>\n\nEndi kelajak turlarni himoyalangan tarzda ko‘rishingiz va o‘yin ko‘chirish so‘rovini yuborishingiz mumkin.`
+        vipDm,
+        { inline_keyboard: [[createAppButton(t(pLang, 'bot.openAppBtn'), config.miniAppUrl)]] }
       ).catch(() => { });
     }
 
@@ -1950,11 +1964,16 @@ router.post('/waitlist/:id/promote', (req, res) => {
     }
 
     if (/^\d+$/.test(String(player.telegram_id))) {
+      const pLang = getUserLang(db, player.telegram_id);
+      const promoteDm = pLang === 'pt'
+        ? `🎉 <b>Parabéns!</b>\n\nO Admin promoveu você da fila de espera para o elenco principal: <b>${escapeHtml(player.player_name)}</b>` +
+          (inherited.count > 0 ? `\n<b>${inherited.count}</b> partidas não jogadas foram vinculadas automaticamente a você!` : '')
+        : `🎉 <b>Tabriklaymiz!</b>\n\nAdmin sizni kutish ro‘yxatidan asosiy tarkibga qabul qildi: <b>${escapeHtml(player.player_name)}</b>` +
+          (inherited.count > 0 ? `\nSizga <b>${inherited.count} ta</b> o‘ynalmagan uchrashuv avtomatik biriktirildi!` : '');
       sendTelegramNotification(
         player.telegram_id,
-        `🎉 <b>Tabriklaymiz!</b>\n\nAdmin sizni kutish ro‘yxatidan asosiy tarkibga qabul qildi: <b>${player.player_name}</b>` +
-        (inherited.count > 0 ? `\nSizga <b>${inherited.count} ta</b> o‘ynalmagan uchrashuv avtomatik biriktirildi!` : ''),
-        { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
+        promoteDm,
+        { inline_keyboard: [[createAppButton(t(pLang, 'bot.openAppBtn'), config.miniAppUrl)]] }
       ).catch(() => { });
     }
 
@@ -2444,12 +2463,16 @@ router.post('/postpones/:id/resolve', async (req, res) => {
       db.prepare('UPDATE matches SET scheduled_date = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?').run(pr.proposed_time, pr.match_id);
     }
 
-    const statusMsg = action === 'approved'
-      ? `✅ <b>O‘yinni ko‘chirish so‘rovi tasdiqlandi!</b>\n\n⚔️ ${pr.round}-tur: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${pr.proposed_time ? `\n🕒 Yangi vaqt: <b>${escapeHtml(pr.proposed_time)}</b>` : ''}${note ? `\n💬 Admin: ${escapeHtml(note)}` : ''}`
-      : `❌ <b>O‘yinni ko‘chirish so‘rovi rad etildi.</b>\n\n⚔️ ${pr.round}-tur: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${note ? `\n📝 Sabab: ${escapeHtml(note)}` : ''}`;
-
     for (const tg of [pr.home_tg, pr.away_tg]) {
       if (tg && /^\d+$/.test(String(tg))) {
+        const pLang = getUserLang(db, tg);
+        const statusMsg = pLang === 'pt'
+          ? (action === 'approved'
+            ? `✅ <b>Solicitação de adiamento aprovada!</b>\n\n⚔️ Rodada ${pr.round}: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${pr.proposed_time ? `\n🕒 Novo horário: <b>${escapeHtml(pr.proposed_time)}</b>` : ''}${note ? `\n💬 Admin: ${escapeHtml(note)}` : ''}`
+            : `❌ <b>Solicitação de adiamento recusada.</b>\n\n⚔️ Rodada ${pr.round}: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${note ? `\n📝 Motivo: ${escapeHtml(note)}` : ''}`)
+          : (action === 'approved'
+            ? `✅ <b>O‘yinni ko‘chirish so‘rovi tasdiqlandi!</b>\n\n⚔️ ${pr.round}-tur: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${pr.proposed_time ? `\n🕒 Yangi vaqt: <b>${escapeHtml(pr.proposed_time)}</b>` : ''}${note ? `\n💬 Admin: ${escapeHtml(note)}` : ''}`
+            : `❌ <b>O‘yinni ko‘chirish so‘rovi rad etildi.</b>\n\n⚔️ ${pr.round}-tur: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${note ? `\n📝 Sabab: ${escapeHtml(note)}` : ''}`);
         sendTelegramNotification(tg, statusMsg).catch(() => { });
       }
     }
@@ -2476,9 +2499,14 @@ router.post('/puskas/:id/resolve', async (req, res) => {
     db.prepare('UPDATE puskas_goals SET status = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?').run(action, id);
 
     if (/^\d+$/.test(String(goal.telegram_id))) {
-      const msg = action === 'approved'
-        ? `🎬 <b>Tabriklaymiz! Puskas golingiz tasdiqlandi!</b>\n\n⚽ "${escapeHtml(goal.title)}" endi barcha ishtirokchilarga ko‘rinmoqda.`
-        : `❌ <b>Puskas golingiz rad etildi:</b> "${escapeHtml(goal.title)}".`;
+      const pLang = getUserLang(db, goal.telegram_id);
+      const msg = pLang === 'pt'
+        ? (action === 'approved'
+          ? `🎬 <b>Parabéns! Seu gol Puskás foi aprovado!</b>\n\n⚽ "${escapeHtml(goal.title)}" já está visível para todos os participantes.`
+          : `❌ <b>Seu gol Puskás foi recusado:</b> "${escapeHtml(goal.title)}".`)
+        : (action === 'approved'
+          ? `🎬 <b>Tabriklaymiz! Puskas golingiz tasdiqlandi!</b>\n\n⚽ "${escapeHtml(goal.title)}" endi barcha ishtirokchilarga ko‘rinmoqda.`
+          : `❌ <b>Puskas golingiz rad etildi:</b> "${escapeHtml(goal.title)}".`);
       sendTelegramNotification(goal.telegram_id, msg).catch(() => { });
     }
 

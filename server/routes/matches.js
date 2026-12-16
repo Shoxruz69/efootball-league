@@ -14,11 +14,12 @@ const { pingOpponent } = require('../services/pingService');
 const { scheduleNeonSync } = require('../services/neonSync');
 const { attachTitlesToStandings } = require('../services/titlesService');
 const { formatClubWithUserHtml } = require('../services/notificationsService');
+const { t, getUserLang } = require('../services/i18n');
 
 const ALLOWED_TIME_SLOTS = ['now', '16:00', '17:00', '18:00', '19:00', '20:00', '21:00', '22:00'];
 
-function formatTimeSlotLabel(slot) {
-  return slot === 'now' ? 'Hozir' : String(slot || '');
+function formatTimeSlotLabel(slot, lang = 'uz') {
+  return slot === 'now' ? (lang === 'pt' ? 'Agora' : 'Hozir') : String(slot || '');
 }
 
 // Ping opponent via Telegram bot (for opponents without @username or direct call-out)
@@ -562,20 +563,23 @@ router.post('/:id/postpone-vote', requireAuth, async (req, res) => {
         });
       }
 
-      // Notify BOTH players & ALL admins
-      const playerMsg =
-        `⏸ <b>O'yin qoldirildi (${escapeHtml(leagueLabel)} • ${match.round}-tur)</b>\n\n` +
-        `⚔️ <b>${escapeHtml(homeLabel)}</b> vs <b>${escapeHtml(awayLabel)}</b>\n\n` +
-        `Har ikki o'yinchi roziligi bilan ushbu uchrashuv <b>Qoldirilgan o'yinlar</b> ro'yxatiga o'tkazildi.`;
-      const appBtn = config.miniAppUrl && config.miniAppUrl.startsWith('https://')
-        ? { inline_keyboard: [[createAppButton('📱 O‘yinlarni ochish', config.miniAppUrl)]] }
-        : null;
-
-      if (/^\d+$/.test(String(match.home_tg || ''))) {
-        sendTelegramNotification(String(match.home_tg), playerMsg, appBtn).catch(() => {});
-      }
-      if (/^\d+$/.test(String(match.away_tg || ''))) {
-        sendTelegramNotification(String(match.away_tg), playerMsg, appBtn).catch(() => {});
+      // Notify BOTH players (in their preferred language) & ALL admins
+      const leagueCodeUpper = (match.league_code || 'A').toUpperCase();
+      for (const tgId of [match.home_tg, match.away_tg]) {
+        const tgStr = String(tgId || '').trim();
+        if (!/^\d+$/.test(tgStr)) continue;
+        const pLang = getUserLang(db, tgStr);
+        const pLeague = pLang === 'pt' ? `Liga ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`;
+        const playerMsg = t(pLang, 'bot.postponeAgreedPlayer', {
+          league: escapeHtml(pLeague),
+          round: match.round,
+          home: escapeHtml(homeLabel),
+          away: escapeHtml(awayLabel)
+        });
+        const appBtn = config.miniAppUrl && config.miniAppUrl.startsWith('https://')
+          ? { inline_keyboard: [[createAppButton(t(pLang, 'bot.openMatchesBtn'), config.miniAppUrl)]] }
+          : null;
+        sendTelegramNotification(tgStr, playerMsg, appBtn).catch(() => {});
       }
 
       const adminMsg =
@@ -621,12 +625,16 @@ router.post('/:id/postpone-vote', requireAuth, async (req, res) => {
     }
 
     if (!cancelVote && /^\d+$/.test(oppTg)) {
-      const oppMsg =
-        `⏸ <b>O'yinni qoldirish so'rovi (${escapeHtml(leagueLabel)} • ${match.round}-tur)</b>\n\n` +
-        `Raqibingiz (<b>${escapeHtml(myLabel)}</b>) uchrashuvni qoldirishni so'radi.\n\n` +
-        `Agar siz ham rozi bo'lsangiz, Mini App'da <b>"O'yinni qoldirish"</b> tugmasini bosing — ikkalangiz ham tasdiqlasangiz o'yin avtomatik qoldiriladi.`;
+      const oppLang = getUserLang(db, oppTg);
+      const leagueCodeUpper = (match.league_code || 'A').toUpperCase();
+      const oppLeague = oppLang === 'pt' ? `Liga ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`;
+      const oppMsg = t(oppLang, 'bot.postponeRequestedOpp', {
+        league: escapeHtml(oppLeague),
+        round: match.round,
+        requester: escapeHtml(myLabel)
+      });
       const oppBtn = config.miniAppUrl && config.miniAppUrl.startsWith('https://')
-        ? { inline_keyboard: [[createAppButton('📱 O‘yinni ochish', `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]] }
+        ? { inline_keyboard: [[createAppButton(t(oppLang, 'bot.openMatchBtn'), `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]] }
         : null;
       sendTelegramNotification(oppTg, oppMsg, oppBtn).catch(() => {});
     }
@@ -727,14 +735,18 @@ router.post('/:id/propose-time', requireAuth, async (req, res) => {
       });
     }
 
-    // Notify opponent immediately via Telegram Bot with 1-click accept callback
+    // Notify opponent immediately via Telegram Bot with 1-click accept callback (in opponent's language)
     if (/^\d+$/.test(oppTg)) {
-      const oppMsg =
-        `⏰ ${proposerTag} siz bilan <b>${match.round}-tur</b> o'yinini <b>${escapeHtml(timeLabel)}</b> da o'ynashni taklif qildi.\n\n` +
-        `Tasdiqlash uchun quyidagi tugmani bosing yoki boshqa vaqt tanlang:`;
+      const oppLang = getUserLang(db, oppTg);
+      const oppTimeLabel = formatTimeSlotLabel(rawSlot, oppLang);
+      const oppMsg = t(oppLang, 'bot.timeProposed', {
+        proposer: proposerTag,
+        round: match.round,
+        time: escapeHtml(oppTimeLabel)
+      });
       const inlineKeyboard = [
-        [{ text: `✅ Tasdiqlash (${timeLabel})`, callback_data: `match_time_accept:${matchId}` }],
-        [createAppButton('🔄 Boshqa vaqt tanlash', `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]
+        [{ text: t(oppLang, 'bot.timeAcceptBtn', { time: oppTimeLabel }), callback_data: `match_time_accept:${matchId}` }],
+        [createAppButton(t(oppLang, 'bot.timeOtherBtn'), `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]
       ];
       sendTelegramNotification(oppTg, oppMsg, { inline_keyboard: inlineKeyboard }).catch(() => {});
     }
@@ -838,19 +850,24 @@ router.post('/:id/confirm-time', requireAuth, async (req, res) => {
       });
     }
 
-    const agreedMsg =
-      `✅ <b>O'yin vaqti kelishildi: ${escapeHtml(timeLabel)}</b>\n\n` +
-      `Liga: <b>${escapeHtml(leagueLabel)}</b> | <b>${match.round}-tur</b>\n` +
-      `Juftlik: ${homeTag} vs ${awayTag}`;
-    const appMarkup = {
-      inline_keyboard: [[createAppButton('🏆 O‘yinni ochish', `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]]
-    };
-
-    if (/^\d+$/.test(String(match.home_tg || ''))) {
-      sendTelegramNotification(String(match.home_tg), agreedMsg, appMarkup).catch(() => {});
-    }
-    if (/^\d+$/.test(String(match.away_tg || ''))) {
-      sendTelegramNotification(String(match.away_tg), agreedMsg, appMarkup).catch(() => {});
+    const leagueCodeUpper = (match.league_code || 'A').toUpperCase();
+    for (const tgId of [match.home_tg, match.away_tg]) {
+      const tgStr = String(tgId || '').trim();
+      if (!/^\d+$/.test(tgStr)) continue;
+      const pLang = getUserLang(db, tgStr);
+      const pTime = formatTimeSlotLabel(match.proposed_time, pLang);
+      const pLeague = pLang === 'pt' ? `Liga ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`;
+      const agreedMsg = t(pLang, 'bot.timeAgreed', {
+        time: escapeHtml(pTime),
+        league: escapeHtml(pLeague),
+        round: match.round,
+        home: homeTag,
+        away: awayTag
+      });
+      const appMarkup = {
+        inline_keyboard: [[createAppButton(t(pLang, 'bot.openMatchBtn'), `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]]
+      };
+      sendTelegramNotification(tgStr, agreedMsg, appMarkup).catch(() => {});
     }
 
     return res.json({

@@ -1,24 +1,29 @@
 /**
  * Profil (Profile View)
- * eFootball 2026 Mobile UI
- * Features:
- * - NIKNEYM & HOZIRGI HOLAT (#X o'rin • Y ochko)
- * - 2x2 grid (O'ynagan mavsumlar, Eng yaxshi mavsum, W-D-L, GF/GA) with count-up animations
- * - "Tur natijalari" (Round Results) bo'limi:
- *   - Round selector chips
- *   - Matches, real scores, and attached screenshots with lightbox preview
- * - "Mavsumlar tarixi" (Season History) bo'limi:
- *   - Past archived seasons list
- *   - Final standings table & user's historical performance
- * - Admin panel shortcut for authorized admins
+ * eFootball 2026 Mobile UI — Full i18n (UZ / PT-BR), VIP Price-Free
  */
 const ProfileView = {
   selectedRound: 1,
   allRounds: [],
   _lastProfileSnapshot: null,
 
+  tr(key, fallback = '', vars = {}) {
+    return window.I18n ? I18n.t(key, vars, fallback) : (fallback || key);
+  },
+
+  fmtLeague(code) {
+    return window.I18n?.formatLeague ? I18n.formatLeague(code) : `${code} Liga`;
+  },
+
+  fmtRound(round) {
+    return window.I18n?.formatRound ? I18n.formatRound(round) : `${round}-tur`;
+  },
+
+  dateLocale() {
+    return window.I18n?.getLang?.() === 'pt' ? 'pt-BR' : 'uz-UZ';
+  },
+
   async render(container) {
-    const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
     container.innerHTML = `
       <section class="view-section">
         <div class="view-header">
@@ -27,16 +32,16 @@ const ProfileView = {
               <circle cx="12" cy="8" r="4"/>
               <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
             </svg>
-            <h1>${this.escape(tr('ui.profile.title', 'Profil'))}</h1>
+            <h1>${this.escape(this.tr('ui.profile.title', 'Profil'))}</h1>
           </div>
-          <p class="view-subtitle">${this.escape(tr('ui.profile.subtitle', 'Turnirdagi ishtirokingiz va natijalar tarixi'))}</p>
+          <p class="view-subtitle">${this.escape(this.tr('ui.profile.subtitle', 'Turnirdagi ishtirokingiz va natijalar tarixi'))}</p>
         </div>
 
         <div id="profileCardsArea">
           <div style="padding: 32px 16px; text-align: center;">
             <div class="spinner"></div>
             <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
-              Profil yuklanmoqda...
+              ${this.escape(this.tr('ui.profile.loadingProfile', 'Profil yuklanmoqda...'))}
             </div>
           </div>
         </div>
@@ -52,6 +57,7 @@ const ProfileView = {
 
     const hasAuthCreds = Boolean(
       window.TelegramService?.getInitData() ||
+      window.TelegramService?.isLocalDev?.() ||
       localStorage.getItem('efootball_admin_token')
     );
 
@@ -62,14 +68,14 @@ const ProfileView = {
             <circle cx="12" cy="8" r="4"/>
             <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
           </svg>
-          <h3>Telegram orqali kiring</h3>
-          <p>Shaxsiy profil va statistikani ko'rish uchun ilovani Telegram bot ichidan oching yoki ro'yxatdan o'ting.</p>
+          <h3>${this.escape(this.tr('ui.profile.loginTitle', 'Telegram orqali kiring'))}</h3>
+          <p>${this.escape(this.tr('ui.profile.loginDesc', "Shaxsiy profil va statistikani ko'rish uchun ilovani Telegram bot ichidan oching yoki ro'yxatdan o'ting."))}</p>
           <button class="pill on" onclick="App.showRegisterModal()" type="button">
-            Ro'yxatdan o'tish
+            ${this.escape(this.tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}
           </button>
           <button class="pill" style="margin-top: 8px;" onclick="UI.openRulesModal()" type="button">
             ${UI.icon('file-text', 14)}
-            <span>Qoidalar bilan tanishish</span>
+            <span>${this.escape(this.tr('ui.standings.rulesBtnTitle', 'Qoidalar bilan tanishish'))}</span>
           </button>
         </div>
       `;
@@ -122,17 +128,16 @@ const ProfileView = {
         current_rank: '—'
       };
 
-      const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
-      const curLang = window.I18n ? I18n.lang : 'uz';
+      const curLang = window.I18n ? I18n.getLang() : 'uz';
       const langCardHtml = `
         <div class="white-card profile-lang-card" id="profileLangCard">
           <div style="flex:1;min-width:0;">
             <small style="color:var(--cyan);font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
               ${UI.icon('settings', 13)}
-              <span>${this.escape(tr('ui.profile.languageTitle', 'ILOVA TILI'))}</span>
+              <span>${this.escape(this.tr('ui.profile.languageTitle', 'ILOVA TILI'))}</span>
             </small>
             <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
-              ${this.escape(tr('ui.profile.languageSub', 'Interfeys va Telegram bot xabarlari tili'))}
+              ${this.escape(this.tr('ui.profile.languageSub', 'Interfeys va Telegram bot xabarlari tili'))}
             </div>
           </div>
           <div class="lang-switch-group">
@@ -148,13 +153,13 @@ const ProfileView = {
           <div>
             <small style="color: var(--cyan); font-weight: 700; letter-spacing: 0.8px; display:inline-flex; align-items:center; gap:5px;">
               ${UI.icon('shield-check', 13)}
-              <span>ADMIN BOSHQARUVI</span>
+              <span>${this.escape(this.tr('ui.profile.adminMgmtEyebrow', 'ADMIN BOSHQARUVI'))}</span>
             </small>
-            <b style="font-size: 15px; color: var(--text); display: block; margin-top: 2px;">Liga boshqaruv paneli</b>
+            <b style="font-size: 15px; color: var(--text); display: block; margin-top: 2px;">${this.escape(this.tr('ui.profile.adminMgmtTitle', 'Liga boshqaruv paneli'))}</b>
           </div>
           <button class="pill on" id="openAdminPanelBtn" style="padding: 8px 14px; font-size: 13px; min-height: 38px;" onclick="App.navigateTo('admin')" type="button">
             ${UI.icon('settings', 14)}
-            <span>Admin Panel</span>
+            <span>${this.escape(this.tr('ui.profile.adminPanel', 'Admin Panel'))}</span>
           </button>
         </div>
       ` : '';
@@ -164,16 +169,16 @@ const ProfileView = {
           <div style="flex:1;min-width:0;">
             <small style="color:var(--cyan);font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
               ${UI.icon('video', 13)}
-              <span>PUSKAS SOVRINI</span>
+              <span>${this.escape(this.tr('ui.profile.puskasEyebrow', 'PUSKAS SOVRINI'))}</span>
             </small>
-            <b style="font-size:14px;color:#fff;margin-top:2px;display:block;">Eng chiroyli gol (Replay)</b>
+            <b style="font-size:14px;color:#fff;margin-top:2px;display:block;">${this.escape(this.tr('ui.profile.puskasTitle', 'Eng chiroyli gol (Replay)'))}</b>
             <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
-              Takroriy efirdan maksimal 20 soniyalik gol videosini yuklang
+              ${this.escape(this.tr('ui.profile.puskasSub', 'Takroriy efirdan maksimal 20 soniyalik gol videosini yuklang'))}
             </div>
           </div>
           <button type="button" class="pill on" id="btnProfilePuskas" style="padding:7px 12px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openPuskasModal()">
             ${UI.icon('upload', 13)}
-            <span>Yuklash</span>
+            <span>${this.escape(this.tr('ui.profile.puskasUploadBtn', 'Yuklash'))}</span>
           </button>
         </div>
       `;
@@ -182,22 +187,22 @@ const ProfileView = {
         <div class="quick-tools-row" style="margin: 12px 0;">
           <button type="button" class="quick-tool-chip" onclick="if(window.StandingsView) StandingsView.openContactsModal('${this.escape(p?.league_code || App.activeLeagueCode || 'A')}')">
             ${UI.icon('message-circle', 15)}
-            <span>Lichkalar</span>
+            <span>${this.escape(this.tr('ui.profile.shortcutContacts', 'Lichkalar'))}</span>
           </button>
           <button type="button" class="quick-tool-chip" onclick="if(window.PlayoffBracketView) PlayoffBracketView.openFullScreenOverlay('UCL')">
             ${UI.icon('trophy', 15)}
-            <span>ChL Setka</span>
+            <span>${this.escape(this.tr('ui.profile.shortcutUcl', 'ChL Setka'))}</span>
           </button>
           <button type="button" class="quick-tool-chip" onclick="if(window.ExtrasView) ExtrasView.openPuskasModal()">
             ${UI.icon('video', 15)}
-            <span>Puskas</span>
+            <span>${this.escape(this.tr('ui.profile.shortcutPuskas', 'Puskas'))}</span>
           </button>
         </div>
         <button type="button" class="rules-cta-card" id="btnReadRulesProfile" onclick="UI.openRulesModal()">
           <span class="rules-cta-icon">${UI.icon('file-text', 16)}</span>
           <span class="rules-cta-text">
-            <strong>Qoidalar bilan tanishish</strong>
-            <small>Rasmiy reglament, o'yin sozlamalari va deadline shartlari</small>
+            <strong>${this.escape(this.tr('ui.standings.rulesBtnTitle', 'Qoidalar bilan tanishish'))}</strong>
+            <small>${this.escape(this.tr('ui.profile.rulesCtaSub', "Rasmiy reglament, o'yin sozlamalari va deadline shartlari"))}</small>
           </span>
           <span class="rules-cta-arrow">${UI.icon('arrow-right', 15)}</span>
         </button>
@@ -210,10 +215,10 @@ const ProfileView = {
               <circle cx="12" cy="8" r="4"/>
               <path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>
             </svg>
-            <h3>${this.escape(tr('ui.profile.notRegistered', "Siz hali ro'yxatdan o'tmadingiz"))}</h3>
-            <p>${this.escape(tr('ui.profile.notRegisteredSub', 'Turnirda qatnashish uchun liga va klub tanlang.'))}</p>
+            <h3>${this.escape(this.tr('ui.profile.notRegistered', "Siz hali ro'yxatdan o'tmadingiz"))}</h3>
+            <p>${this.escape(this.tr('ui.profile.notRegisteredSub', 'Turnirda qatnashish uchun liga va klub tanlang.'))}</p>
             <button class="pill on" onclick="App.showRegisterModal()" type="button">
-              ${this.escape(tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}
+              ${this.escape(this.tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}
             </button>
           </div>
           ${langCardHtml}
@@ -224,11 +229,13 @@ const ProfileView = {
         return;
       }
 
-      // Check W, D, L opacity classes
       const wClass = stats.won === 0 ? 'wdl-w dimmed-zero' : 'wdl-w';
       const dClass = stats.drawn === 0 ? 'wdl-d dimmed-zero' : 'wdl-d';
       const lClass = stats.lost === 0 ? 'wdl-l dimmed-zero' : 'wdl-l';
-      const bestSeasonText = stats.best_season || '—';
+      let bestSeasonText = stats.best_season || '—';
+      if (bestSeasonText === 'Hali yakunlanmagan' || bestSeasonText === 'Ainda não concluída') {
+        bestSeasonText = this.tr('ui.profile.notCompletedYet', 'Hali yakunlanmagan');
+      }
       const clubLogoHtml = UI.clubLogoHtml(p.club_logo, p.club_name || p.player_name, p.club_badge_color, 52);
       const divCode = p.league_code || 'A';
       const titlesStripHtml = UI.reigningTitleBadgesHtml(reigningTitles, uclDirectQualified, { compact: false });
@@ -243,6 +250,8 @@ const ProfileView = {
         leagueCode: divCode
       };
 
+      const seasonsUnit = this.tr('ui.profile.seasonsUnit', 'ta');
+
       area.innerHTML = `
         <!-- Card 1: CLUB & NIKNEYM (+ Ko'chma chempionlik nishonlari + Oltin VIP ramka) -->
         <div class="white-card profile-hero-card ${isVip ? 'vip-hero-gold' : ''}">
@@ -250,10 +259,10 @@ const ProfileView = {
             ${clubLogoHtml}
             <div style="flex:1;min-width:0;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span class="admin-badge badge-cyan">${this.escape(divCode)} Liga</span>
+                <span class="admin-badge badge-cyan">${this.escape(this.fmtLeague(divCode))}</span>
                 ${isVip ? `<span class="tag-vip tag-vip-crown">${UI.icon('crown', 11)}<span>VIP</span></span>` : ''}
               </div>
-              <b class="big" style="margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(p.club_name || p.player_name || "Noma'lum")}</b>
+              <b class="big" style="margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(p.club_name || p.player_name || this.tr('ui.common.unknown', "Noma'lum"))}</b>
               <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">
                 ${this.escape(p.player_name || '')}${p.username && p.player_name !== '@' + p.username ? ` • @${this.escape(p.username)}` : ''}
               </div>
@@ -262,7 +271,7 @@ const ProfileView = {
               type="button"
               class="profile-card-share-btn ${isVip ? 'is-vip-gold' : ''}"
               id="btnOpenMyStatsCard"
-              title="Statistika kartasini yaratish"
+              title="${this.escape(this.tr('ui.profile.statsCardBtnTitle', 'Statistika kartasini yaratish'))}"
               onclick="ProfileView.openMyStatsCard()"
             >
               ${UI.icon('image', 15)}
@@ -275,44 +284,44 @@ const ProfileView = {
           ` : ''}
         </div>
 
-        <!-- VIP Card (Kvota + Barcha imkoniyatlar) -->
+        <!-- VIP Card (Price-Free: Perks & Quota) -->
         <div class="white-card vip-profile-card vip-profile-card-extended ${isVip ? 'is-vip-active' : ''}">
           <div class="vip-profile-head-row">
             <div style="flex:1;min-width:0;">
               <small style="color:#ffd166;font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
                 ${UI.icon('crown', 13)}
-                <span>${this.escape(tr('ui.profile.vipCardTitle', 'VIP STATUS'))}</span>
+                <span>${this.escape(this.tr('ui.profile.vipCardTitle', 'VIP STATUS'))}</span>
               </small>
               <b style="font-size:14px;color:#fff;margin-top:2px;display:block;">
-                ${this.escape(isVip ? (effectiveVipType === 'permanent' ? tr('ui.profile.vipActiveSeason', '1 mavsum VIP faol') : tr('ui.profile.vipActiveHalf', 'Yarim mavsum VIP faol')) : tr('ui.profile.vipInactiveTitle', "Kelajak turlar + O'yin ko'chirish"))}
+                ${this.escape(isVip ? (effectiveVipType === 'permanent' ? this.tr('ui.profile.vipActiveSeason', '1 mavsum VIP faol') : this.tr('ui.profile.vipActiveHalf', 'Yarim mavsum VIP faol')) : this.tr('ui.profile.vipInactiveTitle', 'VIP imkoniyatlari va mukofotlar'))}
               </b>
               <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
-                ${this.escape(isVip ? "Barcha VIP imtiyozlaringiz faollashtirilgan" : tr('ui.profile.vipInactiveSub', "10 000 so'm / Yarim mavsum • 20 000 so'm / 1 mavsum"))}
+                ${this.escape(isVip ? this.tr('ui.profile.vipActiveSub', 'Barcha VIP imtiyozlaringiz faollashtirilgan') : this.tr('ui.profile.vipInactiveSub', "Kelajak turlar, o'yin ko'chirish va oltin VIP belgi"))}
               </div>
             </div>
             ${isVip ? `
               <button type="button" class="pill on" style="padding:7px 12px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openVipFutureRoundsModal('${this.escape(divCode)}')">
-                ${this.escape(tr('ui.profile.vipFutureBtn', 'Kelajak turlar'))}
+                ${this.escape(this.tr('ui.profile.vipFutureBtn', 'Kelajak turlar'))}
               </button>
             ` : `
               <button type="button" class="pill vip-chip-btn" style="padding:7px 12px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openVipModal()">
-                ${this.escape(tr('ui.profile.vipGetBtn', 'VIP olish'))}
+                ${this.escape(this.tr('ui.profile.vipGetBtn', 'Batafsil'))}
               </button>
             `}
           </div>
 
           ${isVip && postponeQuota.limit > 0 ? `
             <div class="vip-quota-bar" id="profileVipPostponeQuota">
-              <span class="vip-quota-label">${UI.icon('clock', 12)} <span>O'yin ko'chirish kvotasi:</span></span>
-              <strong class="vip-quota-val ${postponeQuota.remaining === 0 ? 'is-empty' : ''}">O'yin ko'chirish: ${postponeQuota.remaining} / ${postponeQuota.limit} qoldi</strong>
+              <span class="vip-quota-label">${UI.icon('clock', 12)} <span>${this.escape(this.tr('ui.profile.vipQuotaLabel', "O'yin ko'chirish kvotasi:"))}</span></span>
+              <strong class="vip-quota-val ${postponeQuota.remaining === 0 ? 'is-empty' : ''}">${this.escape(this.tr('ui.profile.vipQuotaLeft', `O'yin ko'chirish: ${postponeQuota.remaining} / ${postponeQuota.limit} qoldi`, { remaining: postponeQuota.remaining, limit: postponeQuota.limit }))}</strong>
             </div>
           ` : ''}
 
           <div class="vip-profile-perks-mini">
-            <span>${UI.icon('check', 11)} Kelajak turlar (skrinshot bloklangan)</span>
-            <span>${UI.icon('check', 11)} O'yin ko'chirish (2 / 4 marta)</span>
-            <span>${UI.icon('check', 11)} Mavsumlararo liga va klubni 1-tanlash</span>
-            <span>${UI.icon('check', 11)} Oltin VIP ramka va statistika kartasi</span>
+            <span>${UI.icon('check', 11)} ${this.escape(this.tr('ui.profile.vipPerkFuture', 'Kelajak turlar (skrinshot bloklangan)'))}</span>
+            <span>${UI.icon('check', 11)} ${this.escape(this.tr('ui.profile.vipPerkPostpone', "O'yin ko'chirish (2 / 4 marta)"))}</span>
+            <span>${UI.icon('check', 11)} ${this.escape(this.tr('ui.profile.vipPerkPriority', 'Mavsumlararo liga va klubni 1-tanlash'))}</span>
+            <span>${UI.icon('check', 11)} ${this.escape(this.tr('ui.profile.vipPerkGold', 'Oltin VIP ramka va statistika kartasi'))}</span>
           </div>
         </div>
 
@@ -323,13 +332,13 @@ const ProfileView = {
         <!-- Card 2: HOZIRGI HOLAT -->
         <div class="white-card">
           <div>
-            <small>${this.escape(tr('ui.profile.currentStatus', 'HOZIRGI HOLAT'))}</small>
+            <small>${this.escape(this.tr('ui.profile.currentStatus', 'HOZIRGI HOLAT'))}</small>
             <b class="sub-big">
-              #<span id="cntRank">${stats.current_rank}</span> ${this.escape(tr('ui.profile.rankWord', "o'rin"))} • <span id="cntPts">${stats.current_points}</span> ${this.escape(tr('ui.common.points', 'ochko'))}
+              #<span id="cntRank">${stats.current_rank}</span> ${this.escape(this.tr('ui.profile.rankWord', "o'rin"))} • <span id="cntPts">${stats.current_points}</span> ${this.escape(this.tr('ui.common.points', 'ochko'))}
             </b>
             ${Number(stats.penalty_points) > 0 ? `
               <div style="margin-top:4px;font-size:11.5px;font-weight:700;color:var(--loss);">
-                ${this.escape(tr('ui.profile.penaltyTag', `Jarima: -${stats.penalty_points} ochko`, { pts: stats.penalty_points }))}
+                ${this.escape(this.tr('ui.profile.penaltyTag', `Jarima: -${stats.penalty_points} ochko`, { pts: stats.penalty_points }))}
               </div>
             ` : ''}
           </div>
@@ -339,19 +348,19 @@ const ProfileView = {
         <div class="grid-2col">
           <!-- Card 3: O'YNAGAN MAVSUMLAR -->
           <div class="white-card">
-            <small>O'YNAGAN MAVSUMLAR</small>
-            <b><span id="cntSeasons">${stats.total_seasons || 1}</span> ta</b>
+            <small>${this.escape(this.tr('ui.profile.seasonsPlayed', "O'YNAGAN MAVSUMLAR"))}</small>
+            <b><span id="cntSeasons">${stats.total_seasons || 1}</span>${seasonsUnit ? ' ' + this.escape(seasonsUnit) : ''}</b>
           </div>
 
           <!-- Card 4: ENG YAXSHI MAVSUM -->
           <div class="white-card">
-            <small>ENG YAXSHI MAVSUM</small>
+            <small>${this.escape(this.tr('ui.profile.bestSeason', 'ENG YAXSHI MAVSUM'))}</small>
             <b>${this.escape(bestSeasonText)}</b>
           </div>
 
           <!-- Card 5: G'ALABA • DURANG • MAG'LUBIYAT -->
           <div class="white-card">
-            <small>G'ALABA • DURANG • MAG'LUBIYAT</small>
+            <small>${this.escape(this.tr('ui.profile.wdlTitle', "G'ALABA • DURANG • MAG'LUBIYAT"))}</small>
             <b class="wdl-stat-row">
               <span class="${wClass}" id="cntWon">${stats.won || 0}</span>
               <span style="color: var(--muted); font-weight: 400;">•</span>
@@ -363,7 +372,7 @@ const ProfileView = {
 
           <!-- Card 6: URGAN / O'TKAZGAN -->
           <div class="white-card">
-            <small>URGAN / O'TKAZGAN</small>
+            <small>${this.escape(this.tr('ui.profile.gfGaTitle', "URGAN / O'TKAZGAN"))}</small>
             <b>
               <span id="cntGf">${stats.goals_for || 0}</span>
               <span style="color: var(--muted); font-weight: 400;"> / </span>
@@ -380,14 +389,14 @@ const ProfileView = {
                 <rect x="4" y="3" width="16" height="18" rx="2"/>
                 <path d="M8 8h8M8 12h8M8 16h5"/>
               </svg>
-              Tur natijalari
+              ${this.escape(this.tr('ui.profile.roundResultsTitle', 'Tur natijalari'))}
             </h4>
-            <span style="font-size: 11.5px; color: var(--muted);" id="currentRoundIndicator">Yuklanmoqda...</span>
+            <span style="font-size: 11.5px; color: var(--muted);" id="currentRoundIndicator">${this.escape(this.tr('ui.common.loading', 'Yuklanmoqda...'))}</span>
           </div>
 
           <!-- Round Chips Scroll -->
           <div class="round-chips-scroll" id="profileRoundChips">
-            <div style="font-size: 12px; color: var(--muted); padding: 4px;">Turlar yuklanmoqda...</div>
+            <div style="font-size: 12px; color: var(--muted); padding: 4px;">${this.escape(this.tr('ui.profile.loadingRounds', 'Turlar yuklanmoqda...'))}</div>
           </div>
 
           <!-- Matches for Selected Round -->
@@ -406,9 +415,9 @@ const ProfileView = {
                 <circle cx="12" cy="8" r="7"/>
                 <polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/>
               </svg>
-              Mavsumlar tarixi
+              ${this.escape(this.tr('ui.profile.seasonHistoryTitle', 'Mavsumlar tarixi'))}
             </h4>
-            <span style="font-size: 11.5px; color: var(--muted);">Arxiv natijalar</span>
+            <span style="font-size: 11.5px; color: var(--muted);">${this.escape(this.tr('ui.profile.archiveSubtitle', 'Arxiv natijalar'))}</span>
           </div>
 
           <div id="profileSeasonHistoryList">
@@ -429,7 +438,6 @@ const ProfileView = {
       this.animateCountUp('cntGf', 0, stats.goals_for || 0, 500);
       this.animateCountUp('cntGa', 0, stats.goals_against || 0, 500);
 
-      // Load Round Results & Season History asynchronously
       await Promise.all([
         this.initRoundResults(),
         this.loadSeasonHistory()
@@ -440,10 +448,10 @@ const ProfileView = {
       if (area) {
         area.innerHTML = `
           <div class="state-box">
-            <h3 style="color: var(--loss);">Profilni yuklab bo'lmadi</h3>
-            <p>${this.escape(err.message || 'Serverga ulanish xatosi')}</p>
+            <h3 style="color: var(--loss);">${this.escape(this.tr('ui.profile.profileLoadError', "Profilni yuklab bo'lmadi"))}</h3>
+            <p>${this.escape(err.message || this.tr('ui.common.serverError', 'Serverga ulanish xatosi'))}</p>
             <button class="pill" onclick="ProfileView.loadProfile()" type="button">
-              Qayta urinish
+              ${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}
             </button>
           </div>
         `;
@@ -466,7 +474,7 @@ const ProfileView = {
       this._restrictedMatches = Boolean(matchData.restrictedView);
 
       if (indicator) {
-        indicator.textContent = `${matchData.leagueCode || divCode} Liga • ${currentRound}-tur`;
+        indicator.textContent = `${this.fmtLeague(matchData.leagueCode || divCode)} • ${this.fmtRound(currentRound)}`;
       }
 
       if (rounds.length === 0) {
@@ -475,7 +483,7 @@ const ProfileView = {
         if (list) {
           list.innerHTML = `
             <div style="padding: 16px; text-align: center; color: var(--muted); font-size: 13px;">
-              Ushbu mavsum uchun hali o'yinlar taqvimi tuzilmagan.
+              ${this.escape(this.tr('ui.profile.noScheduleSeason', "Ushbu mavsum uchun hali o'yinlar taqvimi tuzilmagan."))}
             </div>
           `;
         }
@@ -486,10 +494,11 @@ const ProfileView = {
         chipsContainer.innerHTML = rounds.map(r => `
           <button 
             class="round-chip-btn ${parseInt(r, 10) === parseInt(this.selectedRound, 10) ? 'active' : ''}" 
+            data-round="${r}"
             onclick="ProfileView.selectRound(${r})" 
             type="button"
           >
-            ${r}-tur
+            ${this.escape(this.fmtRound(r))}
           </button>
         `).join('');
       }
@@ -499,7 +508,7 @@ const ProfileView = {
       console.error('Init round results error:', err);
       const list = document.getElementById('profileRoundMatchesList');
       if (list) {
-        list.innerHTML = `<div style="color: var(--loss); font-size: 12px; padding: 10px;">Tur natijalarini yuklab bo'lmadi: ${this.escape(err.message)}</div>`;
+        list.innerHTML = `<div style="color: var(--loss); font-size: 12px; padding: 10px;">${this.escape(this.tr('ui.profile.roundResultsLoadError', "Tur natijalarini yuklab bo'lmadi"))}: ${this.escape(err.message)}</div>`;
       }
     }
   },
@@ -510,7 +519,7 @@ const ProfileView = {
 
     const chips = document.querySelectorAll('#profileRoundChips .round-chip-btn');
     chips.forEach(btn => {
-      btn.classList.toggle('active', btn.textContent.trim() === `${roundNum}-tur`);
+      btn.classList.toggle('active', parseInt(btn.getAttribute('data-round'), 10) === this.selectedRound);
     });
 
     this.renderRoundMatchesList(this.selectedRound);
@@ -525,7 +534,7 @@ const ProfileView = {
     if (matches.length === 0) {
       list.innerHTML = `
         <div style="padding: 16px; text-align: center; color: var(--muted); font-size: 13px;">
-          ${roundNum}-turda o'yin topilmadi.
+          ${this.escape(this.tr('ui.profile.noMatchInRound', `${roundNum}-turda o'yin topilmadi.`, { round: roundNum }))}
         </div>
       `;
       return;
@@ -535,27 +544,33 @@ const ProfileView = {
       const isConfirmed = m.status === 'finished';
       const isSubmitted = m.status === 'submitted';
       const isDisputed = m.status === 'disputed';
+      const isPostponed = m.status === 'postponed';
+      const isCancelled = m.status === 'cancelled';
 
-      let statusBadge = '<span style="color: var(--cyan); background: rgba(25, 201, 255, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Kutilmoqda</span>';
+      let statusBadge = `<span style="color: var(--cyan); background: rgba(25, 201, 255, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">${this.escape(this.tr('ui.matches.statusPending', 'Kutilmoqda'))}</span>`;
       if (isConfirmed) {
-        statusBadge = '<span style="color: var(--win); background: rgba(45, 224, 138, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Tasdiqlangan</span>';
+        statusBadge = `<span style="color: var(--win); background: rgba(45, 224, 138, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">${this.escape(this.tr('ui.matches.statusConfirmed', 'Tasdiqlangan'))}</span>`;
       } else if (isSubmitted) {
-        statusBadge = '<span style="color: #ffbb00; background: rgba(255, 187, 0, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">Kiritildi</span>';
+        statusBadge = `<span style="color: #ffbb00; background: rgba(255, 187, 0, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">${this.escape(this.tr('ui.matches.statusSubmitted', 'Kiritildi'))}</span>`;
       } else if (isDisputed) {
-        statusBadge = '<span style="color: var(--loss); background: rgba(255, 77, 109, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">E\'tirozli</span>';
+        statusBadge = `<span style="color: var(--loss); background: rgba(255, 77, 109, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">${this.escape(this.tr('ui.matches.statusDisputed', "E'tirozli"))}</span>`;
+      } else if (isPostponed) {
+        statusBadge = `<span style="color: #f59e0b; background: rgba(245, 158, 11, 0.14); padding: 2px 8px; border-radius: 4px; font-weight: 600;">${this.escape(this.tr('ui.matches.statusPostponed', 'Qoldirilgan'))}</span>`;
+      } else if (isCancelled) {
+        statusBadge = `<span style="color: var(--loss); background: rgba(255, 77, 109, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">${this.escape(this.tr('ui.matches.statusCancelled', 'Bekor qilingan'))}</span>`;
       }
 
       const scoreText = (isConfirmed || isSubmitted) && m.home_score !== null && m.away_score !== null
         ? `${m.home_score} : ${m.away_score}`
         : '- : -';
       const hasScreenshot = Boolean(m.screenshot_url);
-      const homeLabel = m.home_club_name || m.home_player_name || 'Mezbon';
-      const awayLabel = m.away_club_name || m.away_player_name || 'Mehmon';
+      const homeLabel = m.home_club_name || m.home_player_name || this.tr('ui.common.home', 'Mezbon');
+      const awayLabel = m.away_club_name || m.away_player_name || this.tr('ui.common.away', 'Mehmon');
 
       return `
         <div class="round-match-row" style="cursor: pointer;" onclick="if(window.MatchesView) MatchesView.openMatchModal(${m.id})">
           <div class="round-match-header">
-            <span style="color: var(--muted); font-weight: 500;">${m.round}-tur uchrashuvi</span>
+            <span style="color: var(--muted); font-weight: 500;">${this.escape(this.tr('ui.profile.roundMatchLabel', `${m.round}-tur uchrashuvi`, { round: m.round }))}</span>
             ${statusBadge}
           </div>
 
@@ -585,9 +600,9 @@ const ProfileView = {
                   <circle cx="8.5" cy="8.5" r="1.5"/>
                   <polyline points="21 15 16 10 5 21"/>
                 </svg>
-                Skrinshotni ko'rish
+                ${this.escape(this.tr('ui.profile.viewScreenshot', "Skrinshotni ko'rish"))}
               </button>
-              <span style="font-size: 11px; color: var(--muted);">Tasdiqlangan rasm</span>
+              <span style="font-size: 11px; color: var(--muted);">${this.escape(this.tr('ui.profile.verifiedPhoto', 'Tasdiqlangan rasm'))}</span>
             </div>
           ` : ''}
         </div>
@@ -606,15 +621,16 @@ const ProfileView = {
       if (archives.length === 0) {
         list.innerHTML = `
           <div style="padding: 14px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5;">
-            Hozircha yakunlangan avvalgi mavsumlar mavjud emas.<br>
-            <span style="font-size: 12px; color: var(--cyan);">Joriy mavsum davom etmoqda.</span>
+            ${this.escape(this.tr('ui.profile.noArchives', 'Hozircha yakunlangan avvalgi mavsumlar mavjud emas.'))}<br>
+            <span style="font-size: 12px; color: var(--cyan);">${this.escape(this.tr('ui.profile.currentSeasonOngoing', 'Joriy mavsum davom etmoqda.'))}</span>
           </div>
         `;
         return;
       }
 
+      const loc = this.dateLocale();
       list.innerHTML = archives.map(a => {
-        const completedDate = a.completed_at ? new Date(a.completed_at).toLocaleDateString('uz-UZ') : '';
+        const completedDate = a.completed_at ? new Date(a.completed_at).toLocaleDateString(loc) : '';
         return `
           <div class="season-archive-card" onclick="ProfileView.openArchiveModal(${a.id})">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
@@ -624,9 +640,9 @@ const ProfileView = {
             <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12px;">
               <span style="color: #ffbb00; display: inline-flex; align-items: center; gap: 5px;">
                 ${UI.icon('trophy', 13)}
-                <span>Chempion: <b>${this.escape(a.winner_name || 'Noma\'lum')}</b></span>
+                <span>${this.escape(this.tr('ui.profile.championLabel', 'Chempion:'))} <b>${this.escape(a.winner_name || this.tr('ui.common.unknown', "Noma'lum"))}</b></span>
               </span>
-              <span style="color: var(--cyan); font-weight: 600;">Jadval</span>
+              <span style="color: var(--cyan); font-weight: 600;">${this.escape(this.tr('ui.profile.tableLink', 'Jadval'))}</span>
             </div>
           </div>
         `;
@@ -636,7 +652,7 @@ const ProfileView = {
       console.error('Load season history error:', err);
       list.innerHTML = `
         <div style="padding: 12px; text-align: center; color: var(--loss); font-size: 12px;">
-          Mavsumlar tarixini yuklab bo'lmadi: ${this.escape(err.message)}
+          ${this.escape(this.tr('ui.profile.seasonHistoryLoadError', "Mavsumlar tarixini yuklab bo'lmadi"))}: ${this.escape(err.message)}
         </div>
       `;
     }
@@ -651,14 +667,12 @@ const ProfileView = {
       if (!archive) return;
 
       const rawStandings = Array.isArray(archive.standings) ? archive.standings : [];
-      // Only keep real, non-empty archived participants
       const standings = rawStandings.filter(s => s && s.player_name && String(s.player_name).trim().length > 0);
 
       const currentUser = window.App?.currentUser;
       const myParticipantId = currentUser?.id;
       const myName = currentUser?.player_name;
 
-      // Find current user's performance in this archived season (without exposing telegram_id)
       const isMeStanding = (s) => Boolean(
         (myParticipantId && (s.participant_id === myParticipantId || s.id === myParticipantId)) ||
         (myName && s.player_name && s.player_name.toLowerCase() === myName.toLowerCase())
@@ -686,69 +700,71 @@ const ProfileView = {
         `;
       }).join('');
 
+      const loc = this.dateLocale();
+      const colW = this.escape(this.tr('ui.standings.colWon', "G'"));
+      const colD = this.escape(this.tr('ui.standings.colDrawn', 'D'));
+      const colL = this.escape(this.tr('ui.standings.colLost', 'M'));
+
       const modalHtml = `
         <div class="modal-overlay" id="seasonArchiveModal" onclick="if(event.target===this) ProfileView.closeModal('seasonArchiveModal')">
           <div class="modal-dialog" style="max-width: 440px; width: 92%; padding: 20px 16px;">
             <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px;">
               <div>
-                <span style="font-size: 11px; color: var(--cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Arxiv Mavsum</span>
+                <span style="font-size: 11px; color: var(--cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">${this.escape(this.tr('ui.profile.archiveModalEyebrow', 'Arxiv Mavsum'))}</span>
                 <h3 style="font-size: 18px; color: #ffffff; margin: 2px 0 0;">${this.escape(archive.league_name)}</h3>
-                <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">Tugallangan: ${archive.completed_at ? new Date(archive.completed_at).toLocaleDateString('uz-UZ') : ''}</div>
+                <div style="font-size: 12px; color: var(--muted); margin-top: 2px;">${this.escape(this.tr('ui.profile.archiveCompleted', 'Tugallangan:'))} ${archive.completed_at ? new Date(archive.completed_at).toLocaleDateString(loc) : ''}</div>
               </div>
               <button 
                 onclick="ProfileView.closeModal('seasonArchiveModal')" 
                 style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: var(--muted); width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;"
                 type="button"
-                aria-label="Yopish"
+                aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}"
               >
                 ${UI.icon('x', 15)}
               </button>
             </div>
 
-            <!-- Winner Highlight (Only player nickname, no club) -->
             <div style="background: rgba(255, 187, 0, 0.08); border: 1px solid rgba(255, 187, 0, 0.25); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; display: flex; align-items: center; gap: 12px; text-align: left;">
               <span style="color:#ffbb00;display:inline-flex;">${UI.icon('trophy', 26)}</span>
               <div>
-                <div style="font-size: 11px; color: #ffbb00; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Mavsum Chempioni</div>
-                <div style="font-size: 16px; font-weight: 700; color: #ffffff; margin-top: 2px;">${this.escape(archive.winner_name || 'Noma\'lum')}</div>
+                <div style="font-size: 11px; color: #ffbb00; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">${this.escape(this.tr('ui.profile.archiveChampion', 'Mavsum Chempioni'))}</div>
+                <div style="font-size: 16px; font-weight: 700; color: #ffffff; margin-top: 2px;">${this.escape(archive.winner_name || this.tr('ui.common.unknown', "Noma'lum"))}</div>
               </div>
             </div>
 
             ${myArchivedStat ? `
-              <!-- User Performance in this season -->
               <div style="background: rgba(25, 201, 255, 0.08); border: 1px solid rgba(25, 201, 255, 0.25); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; text-align: left;">
-                <div style="font-size: 11px; color: var(--cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Sizning ushbu mavsumdagi natijangiz:</div>
+                <div style="font-size: 11px; color: var(--cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">${this.escape(this.tr('ui.profile.archiveYourResult', 'Sizning ushbu mavsumdagi natijangiz:'))}</div>
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 13.5px; font-weight: 600; color: #ffffff;">
-                  <span>O'rin: <b style="color: var(--cyan);">#${standings.indexOf(myArchivedStat) + 1}</b></span>
-                  <span>Ochko: <b>${myArchivedStat.points || 0}</b></span>
-                  <span>G': <b style="color:var(--win);">${myArchivedStat.won || 0}</b> D: <b style="color:var(--draw);">${myArchivedStat.drawn || 0}</b> M: <b style="color:var(--loss);">${myArchivedStat.lost || 0}</b></span>
+                  <span>${this.escape(this.tr('ui.profile.archiveRank', "O'rin:"))} <b style="color: var(--cyan);">#${standings.indexOf(myArchivedStat) + 1}</b></span>
+                  <span>${this.escape(this.tr('ui.profile.archivePoints', 'Ochko:'))} <b>${myArchivedStat.points || 0}</b></span>
+                  <span>${colW}: <b style="color:var(--win);">${myArchivedStat.won || 0}</b> ${colD}: <b style="color:var(--draw);">${myArchivedStat.drawn || 0}</b> ${colL}: <b style="color:var(--loss);">${myArchivedStat.lost || 0}</b></span>
                 </div>
               </div>
             ` : ''}
 
-            <!-- Standings Table -->
             <div style="overflow-x: auto; margin-bottom: 16px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08); background: rgba(0,0,0,0.25);">
               <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
                 <thead>
                   <tr style="background: rgba(255,255,255,0.06); color: var(--muted); text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.3px;">
-                    <th style="padding: 8px 4px; text-align: center;">#</th>
-                    <th style="padding: 8px 6px; text-align: left;">O'yinchi</th>
-                    <th style="padding: 8px 4px; text-align: center;">O'</th>
-                    <th style="padding: 8px 4px; text-align: center;">G'</th>
-                    <th style="padding: 8px 4px; text-align: center;">D</th>
-                    <th style="padding: 8px 4px; text-align: center;">M</th>
-                    <th style="padding: 8px 4px; text-align: center;">Gol</th>
-                    <th style="padding: 8px 6px; text-align: center;">Ochko</th>
+                    <th style="padding: 8px 4px; text-align: center;">${this.escape(this.tr('ui.standings.colRank', '#'))}</th>
+                    <th style="padding: 8px 6px; text-align: left;">${this.escape(this.tr('ui.common.player', "O'yinchi"))}</th>
+                    <th style="padding: 8px 4px; text-align: center;">${this.escape(this.tr('ui.standings.colPlayed', "O'"))}</th>
+                    <th style="padding: 8px 4px; text-align: center;">${colW}</th>
+                    <th style="padding: 8px 4px; text-align: center;">${colD}</th>
+                    <th style="padding: 8px 4px; text-align: center;">${colL}</th>
+                    <th style="padding: 8px 4px; text-align: center;">${this.escape(this.tr('ui.standings.colGoals', 'Gol'))}</th>
+                    <th style="padding: 8px 6px; text-align: center;">${this.escape(this.tr('ui.standings.colPts', 'O'))}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  ${tableRows || '<tr><td colspan="8" style="padding: 16px; text-align: center; color: var(--muted);">Jadval ma\'lumoti mavjud emas</td></tr>'}
+                  ${tableRows || `<tr><td colspan="8" style="padding: 16px; text-align: center; color: var(--muted);">${this.escape(this.tr('ui.profile.archiveEmptyTable', "Jadval ma'lumoti mavjud emas"))}</td></tr>`}
                 </tbody>
               </table>
             </div>
 
             <button class="pill on" onclick="ProfileView.closeModal('seasonArchiveModal')" type="button" style="width: 100%; min-height: 44px; font-size: 14px; font-weight: 600;">
-              Yopish
+              ${this.escape(this.tr('ui.common.close', 'Yopish'))}
             </button>
           </div>
         </div>
@@ -758,33 +774,35 @@ const ProfileView = {
       document.body.insertAdjacentHTML('beforeend', modalHtml);
 
     } catch (err) {
-      UI.toast("Mavsum arxivini yuklab bo'lmadi: " + (err.message || 'Xatolik'), 'error');
+      UI.toast(`${this.tr('ui.profile.archiveLoadError', "Mavsum arxivini yuklab bo'lmadi")}: ` + (err.message || ''), 'error');
     }
   },
 
   openScreenshotFromBtn(btn) {
     if (!btn) return;
     const url = btn.getAttribute('data-url') || '';
-    const title = btn.getAttribute('data-title') || "O'yin skrinshoti";
+    const title = btn.getAttribute('data-title') || this.tr('ui.profile.screenshotTitle', "O'yin skrinshoti");
     this.openScreenshotModal(url, title);
   },
 
-  openScreenshotModal(imageUrl, title = 'O\'yin skrinshoti') {
+  openScreenshotModal(imageUrl, title = '') {
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    const safeTitle = title || this.tr('ui.profile.screenshotTitle', "O'yin skrinshoti");
+    const shotLabel = this.tr('ui.profile.screenshotTitle', "O'yin skrinshoti");
 
     const modalHtml = `
       <div class="modal-overlay" id="screenshotPreviewModal" onclick="if(event.target===this) ProfileView.closeModal('screenshotPreviewModal')">
         <div class="modal-dialog" style="max-width: 440px; width: 92%; padding: 18px 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; text-align: left;">
             <div>
-              <span style="font-size: 11px; color: var(--cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">O'yin skrinshoti</span>
-              <h3 style="font-size: 15px; font-weight: 700; color: #ffffff; margin: 2px 0 0;">${this.escape(title)}</h3>
+              <span style="font-size: 11px; color: var(--cyan); font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">${this.escape(shotLabel)}</span>
+              <h3 style="font-size: 15px; font-weight: 700; color: #ffffff; margin: 2px 0 0;">${this.escape(safeTitle)}</h3>
             </div>
             <button 
               onclick="ProfileView.closeModal('screenshotPreviewModal')" 
               style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.12); color: var(--muted); width: 32px; height: 32px; border-radius: 50%; cursor: pointer; display: flex; align-items: center; justify-content: center;"
               type="button"
-              aria-label="Yopish"
+              aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}"
             >
               ${UI.icon('x', 15)}
             </button>
@@ -794,7 +812,7 @@ const ProfileView = {
             <img 
               src="${this.escape(imageUrl)}" 
               style="width: 100%; height: auto; max-height: 65vh; object-fit: contain; display: block; border-radius: 10px;" 
-              alt="O'yin skrinshoti" 
+              alt="${this.escape(shotLabel)}" 
               onload="this.style.display='block'; var err = document.getElementById('screenshotErrorBox'); if(err) err.style.display='none';"
               onerror="this.style.display='none'; var err = document.getElementById('screenshotErrorBox'); if(err) err.style.display='flex';"
             />
@@ -804,13 +822,13 @@ const ProfileView = {
                 <line x1="12" y1="8" x2="12" y2="12"/>
                 <line x1="12" y1="16" x2="12.01" y2="16"/>
               </svg>
-              <div style="font-size: 14px; font-weight: 700; color: #ffffff;">Skrinshot yuklanmadi</div>
-              <div style="font-size: 12px; color: var(--muted); line-height: 1.4; max-width: 260px;">Ushbu o'yin skrinshoti serverda topilmadi yoki yuklashda xatolik yuz berdi.</div>
+              <div style="font-size: 14px; font-weight: 700; color: #ffffff;">${this.escape(this.tr('ui.profile.screenshotErrorTitle', 'Skrinshot yuklanmadi'))}</div>
+              <div style="font-size: 12px; color: var(--muted); line-height: 1.4; max-width: 260px;">${this.escape(this.tr('ui.profile.screenshotErrorDesc', "Ushbu o'yin skrinshoti serverda topilmadi yoki yuklashda xatolik yuz berdi."))}</div>
             </div>
           </div>
 
           <button class="pill on" onclick="ProfileView.closeModal('screenshotPreviewModal')" type="button" style="width: 100%; min-height: 44px; font-size: 14px; font-weight: 600;">
-            Yopish
+            ${this.escape(this.tr('ui.common.close', 'Yopish'))}
           </button>
         </div>
       </div>
@@ -852,13 +870,13 @@ const ProfileView = {
 
   openMyStatsCard() {
     if (!this._lastProfileSnapshot) {
-      UI.toast("Avval profil ma'lumotlari yuklansin.", 'info');
+      UI.toast(this.tr('ui.profile.statsCardNotReady', "Avval profil ma'lumotlari yuklansin."), 'info');
       return;
     }
     if (window.CardGenerator && typeof CardGenerator.showPlayerStatsModal === 'function') {
       CardGenerator.showPlayerStatsModal(this._lastProfileSnapshot);
     } else {
-      UI.toast("Statistika kartasi moduli yuklanmadi.", 'warning');
+      UI.toast(this.tr('ui.profile.statsCardModuleMissing', 'Statistika kartasi moduli yuklanmadi.'), 'warning');
     }
   },
 

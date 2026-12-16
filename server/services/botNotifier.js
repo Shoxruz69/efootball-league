@@ -177,19 +177,21 @@ async function notifyBothPlayersOfResult(match, uploaderTg, scoreText, screensho
  */
 async function notifyMatchReminder(homeTelegramId, awayTelegramId, homeName, awayName, round) {
   const miniAppUrl = config.miniAppUrl;
-  const msg = `🏆 <b>eFootball: ${round}-Tur uchrashuvi!</b>\n\n` +
-    `Bugun sizning navbatdagi o‘yiningiz bor:\n` +
-    `⚔️ <b>${homeName}</b> vs <b>${awayName}</b>\n\n` +
-    `O‘yindan so‘ng yakuniy hisob ko‘ringan skrinshotni Mini App orqali yuborishni unutmang!`;
-
-  const markup = {
-    inline_keyboard: [
-      [createAppButton('📱 Turnirni ochish', `${miniAppUrl}?view=matches`)]
-    ]
-  };
-
-  await sendTelegramNotification(homeTelegramId, msg, markup);
-  await sendTelegramNotification(awayTelegramId, msg, markup);
+  for (const tgId of [homeTelegramId, awayTelegramId]) {
+    if (!tgId || !/^\d+$/.test(String(tgId))) continue;
+    const lang = getUserLang(db, tgId);
+    const msg = t(lang, 'bot.matchReminder', {
+      round,
+      home: escapeHtml(homeName),
+      away: escapeHtml(awayName)
+    });
+    const markup = {
+      inline_keyboard: [
+        [createAppButton(t(lang, 'bot.openAppBtn'), `${miniAppUrl}?view=matches`)]
+      ]
+    };
+    await sendTelegramNotification(tgId, msg, markup);
+  }
 }
 
 /**
@@ -228,24 +230,6 @@ async function notifyAdminSubmissionForConfirmation(match, scoreText, screenshot
   const homeTag = formatClubUserHtml(match.home_club || match.home_club_name || match.home_name, match.home_username, match.home_first_name, match.home_name, match.home_tg);
   const awayTag = formatClubUserHtml(match.away_club || match.away_club_name || match.away_name, match.away_username, match.away_first_name, match.away_name, match.away_tg);
   const cleanScore = String(scoreText || '').replace('-', ':');
-
-  const caption =
-    `📩 <b>${escapeHtml(leagueName)} | ${match.round || 1}-tur — Hisob kiritildi!</b>\n\n` +
-    `Juftlik: ${homeTag} vs ${awayTag}\n` +
-    `Kiritilgan hisob: <b>${escapeHtml(cleanScore)}</b>\n\n` +
-    `Iltimos, Mini App'ga kirib tasdiqlang yoki rad eting.`;
-
-  const markup = {
-    inline_keyboard: [
-      [
-        { text: '✅ Hisobni tasdiqlash', callback_data: `confirm_match_${match.id}` },
-        { text: '❌ Rad etish', callback_data: `dispute_match_${match.id}` }
-      ],
-      [
-        createAppButton('🏆 Turnirni ochish', `${miniAppUrl}?match_id=${match.id}&view=matches`)
-      ]
-    ]
-  };
 
   // STRICT RULE: Exclude the submitter's Telegram ID from receiving the notification!
   const submitterStr = submitterTg ? String(submitterTg) : null;

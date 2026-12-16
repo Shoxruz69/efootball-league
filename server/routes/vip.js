@@ -11,7 +11,8 @@ const { getPaymentConfig } = require('../services/paymentService');
 const { sendTelegramNotification, notifyAdminsOfPaymentRequest, escapeHtml, createAppButton } = require('../services/botNotifier');
 const { archiveMediaToTelegram } = require('../services/telegramMedia');
 const { resolveLeague, findUserParticipant, getUserVipStatus } = require('../services/leagueHelper');
-const { VIP_REWARDS_TEXT, getTitlesForParticipant, getVipPostponeQuota } = require('../services/titlesService');
+const { VIP_REWARDS_TEXT, VIP_REWARDS_TEXT_PT, getTitlesForParticipant, getVipPostponeQuota } = require('../services/titlesService');
+const { normalizeLang, getUserLang } = require('../services/i18n');
 const { scheduleNeonSync } = require('../services/neonSync');
 const { resolveClub } = require('../../data/clubs');
 
@@ -93,7 +94,7 @@ router.get('/info', requireAuth, (req, res) => {
     const participant = findUserParticipant(telegramId);
 
     const latestVipReq = db.prepare(`
-      SELECT id, request_type, amount, currency, receipt_url, status, reject_reason, created_at
+      SELECT id, request_type, receipt_url, status, reject_reason, created_at
       FROM payment_requests
       WHERE telegram_id = ? AND request_type IN ('vip_tournament', 'vip_permanent')
       ORDER BY id DESC
@@ -116,9 +117,12 @@ router.get('/info', requireAuth, (req, res) => {
     const effectiveVipType = vipInfo.isVip ? vipInfo.vipType : (req.isAdmin ? 'permanent' : 'none');
     const postponeQuota = getVipPostponeQuota(telegramId, effectiveVipType, participant?.league_id || null);
     const reigningTitles = getTitlesForParticipant(telegramId, participant?.id || null);
+    const reqLang = req.query?.lang ? normalizeLang(req.query.lang) : getUserLang(db, telegramId);
+    const isPt = reqLang === 'pt';
 
     res.json({
       success: true,
+      hidePrices: true,
       isVip: vipInfo.isVip || req.isAdmin,
       vipType: effectiveVipType,
       vipExpiresAt: vipInfo.vipExpiresAt,
@@ -129,27 +133,22 @@ router.get('/info', requireAuth, (req, res) => {
         tournament: {
           id: 'vip_tournament',
           key: 'half',
-          name: 'Yarim mavsum VIP (1 davra / 13 tur)',
-          price_uzs: VIP_PRICES.tournament,
+          name: isPt ? 'VIP Meia Temporada (1 turno / 13 rodadas)' : 'Yarim mavsum VIP (1 davra / 13 tur)',
+          price_uzs: null,
           postpone_limit: 2,
-          formatted: "10 000 so'm"
+          formatted: null
         },
         permanent: {
           id: 'vip_permanent',
           key: 'season',
-          name: '1 mavsum VIP',
-          price_uzs: VIP_PRICES.permanent,
+          name: isPt ? 'VIP 1 Temporada' : '1 mavsum VIP',
+          price_uzs: null,
           postpone_limit: 4,
-          formatted: "20 000 so'm"
+          formatted: null
         }
       },
-      rewards: VIP_REWARDS_TEXT,
-      card: {
-        uzs_card_number: payCfg.uzs_card_number,
-        uzs_card_owner: payCfg.uzs_card_owner,
-        kgs_card_number: payCfg.kgs_card_number,
-        kgs_card_owner: payCfg.kgs_card_owner
-      },
+      rewards: isPt ? VIP_REWARDS_TEXT_PT : VIP_REWARDS_TEXT,
+      card: null,
       latestRequest: latestVipReq || null,
       postpones: myPostpones,
       participantId: participant?.id || null
@@ -322,20 +321,28 @@ router.post('/future-rounds', requireAuth, async (req, res) => {
       };
     });
 
-    const divLabel = `${(league.code || 'A').toUpperCase()} Liga`;
     const watermarkTag = telegramUser.username
       ? `@${String(telegramUser.username).replace(/^@+/, '')}`
       : (participant?.player_name || telegramUser.first_name || 'VIP');
 
     // Build protected Telegram Bot message with protect_content: true
-    let botText = `👑 <b>VIP Kelajak turlar (${escapeHtml(divLabel)})</b>\n` +
-      `🔒 <i>Skrinshot va ulashish (forward) bloklangan</i>\n\n`;
+    const userLang = getUserLang(db, telegramId);
+    const isPt = userLang === 'pt';
+    const divLabel = isPt
+      ? `Liga ${(league.code || 'A').toUpperCase()}`
+      : `${(league.code || 'A').toUpperCase()} Liga`;
+    let botText = isPt
+      ? `👑 <b>VIP Próximas Rodadas (${escapeHtml(divLabel)})</b>\n🔒 <i>Captura de tela e encaminhamento bloqueados</i>\n\n`
+      : `👑 <b>VIP Kelajak turlar (${escapeHtml(divLabel)})</b>\n🔒 <i>Skrinshot va ulashish (forward) bloklangan</i>\n\n`;
 
     if (futureMatches.length === 0) {
-      botText += `Hozircha ${curRound}-turdan keyingi kelajak turlar mavjud emas.`;
+      botText += isPt
+        ? `Ainda não há rodadas futuras após a ${curRound}ª rodada.`
+        : `Hozircha ${curRound}-turdan keyingi kelajak turlar mavjud emas.`;
     } else {
       for (const fm of futureMatches.slice(0, 20)) {
-        botText += `• <b>${fm.round}-tur:</b> ${escapeHtml(fm.home_club_name)} (${escapeHtml(fm.home_player_name)}) vs ${escapeHtml(fm.away_club_name)} (${escapeHtml(fm.away_player_name)})\n`;
+        const rLbl = isPt ? `${fm.round}ª rodada` : `${fm.round}-tur`;
+        botText += `• <b>${rLbl}:</b> ${escapeHtml(fm.home_club_name)} (${escapeHtml(fm.home_player_name)}) vs ${escapeHtml(fm.away_club_name)} (${escapeHtml(fm.away_player_name)})\n`;
       }
     }
 
@@ -353,7 +360,9 @@ router.post('/future-rounds', requireAuth, async (req, res) => {
       leagueCode: (league.code || 'A').toUpperCase(),
       currentRound: curRound,
       futureMatches,
-      message: 'Kelajak turlar ro‘yxati Telegram botga himoyalangan (skrinshot bloklangan) tarzda yuborildi!'
+      message: isPt
+        ? 'As próximas rodadas foram enviadas no bot com proteção contra print!'
+        : 'Kelajak turlar ro‘yxati Telegram botga himoyalangan (skrinshot bloklangan) tarzda yuborildi!'
     });
   } catch (err) {
     console.error('VIP kelajak turlarni olishda xatolik:', err);
@@ -407,6 +416,8 @@ router.post('/postpone', requireAuth, async (req, res) => {
     const requesterName = isHome ? match.home_name : match.away_name;
 
     // Enforce seasonal VIP postpone quota (non-rejected requests: 2 for tournament / 4 for permanent)
+    const userLang = getUserLang(db, telegramId);
+    const isPt = userLang === 'pt';
     const effectiveVipType = vipInfo.isVip ? vipInfo.vipType : (req.isAdmin ? 'permanent' : 'none');
     const quota = getVipPostponeQuota(telegramId, effectiveVipType, match.league_id);
     if (quota.limit > 0 && quota.used >= quota.limit) {
@@ -414,7 +425,9 @@ router.post('/postpone', requireAuth, async (req, res) => {
         success: false,
         code: 'POSTPONE_QUOTA_EXCEEDED',
         postponeQuota: quota,
-        message: `Sizning joriy mavsumdagi o'yin ko'chirish limitingiz tugagan (${quota.used}/${quota.limit}).`
+        message: isPt
+          ? `Seu limite de adiamentos desta temporada acabou (${quota.used}/${quota.limit}).`
+          : `Sizning joriy mavsumdagi o'yin ko'chirish limitingiz tugagan (${quota.used}/${quota.limit}).`
       });
     }
 
@@ -446,7 +459,9 @@ router.post('/postpone', requireAuth, async (req, res) => {
       success: true,
       postpone: created,
       postponeQuota: updatedQuota,
-      message: `O‘yinni ko‘chirish so‘rovi adminga yuborildi! (Kvota: ${updatedQuota.remaining}/${updatedQuota.limit} qoldi)`
+      message: isPt
+        ? `Pedido de adiamento enviado ao admin! (Restam ${updatedQuota.remaining}/${updatedQuota.limit})`
+        : `O‘yinni ko‘chirish so‘rovi adminga yuborildi! (Kvota: ${updatedQuota.remaining}/${updatedQuota.limit} qoldi)`
     });
   } catch (err) {
     console.error('O‘yinni ko‘chirish so‘rovida xatolik:', err);

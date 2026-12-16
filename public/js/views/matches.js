@@ -22,6 +22,18 @@ const MatchesView = {
   uploadState: 'idle', // 'idle' | 'uploading' | 'success' | 'error'
   lastConfirmedMatchId: null,
 
+  tr(key, fallback = '', vars = {}) {
+    return window.I18n ? I18n.t(key, vars, fallback) : (fallback || key);
+  },
+
+  fmtLeague(code) {
+    return window.I18n?.formatLeague ? I18n.formatLeague(code) : `${code} Liga`;
+  },
+
+  fmtRound(round) {
+    return window.I18n?.formatRound ? I18n.formatRound(round) : `${round}-tur`;
+  },
+
   revokeObjectUrls(which = 'all') {
     if ((which === 'all' || which === 'player') && this.selectedFileUrl) {
       try { URL.revokeObjectURL(this.selectedFileUrl); } catch (e) {}
@@ -46,8 +58,8 @@ const MatchesView = {
     const url = this.safeUrl(this.currentMatch?.screenshot_url);
     if (!url) return;
     const title = this.currentMatch
-      ? `${this.currentMatch.home_player_name || 'Mezbon'} vs ${this.currentMatch.away_player_name || 'Mehmon'}`
-      : "O'yin skrinshoti";
+      ? `${this.currentMatch.home_player_name || this.tr('ui.common.home', 'Mezbon')} vs ${this.currentMatch.away_player_name || this.tr('ui.common.away', 'Mehmon')}`
+      : this.tr('ui.matches.matchScreenshotTitle', "O'yin skrinshoti");
     if (window.ProfileView && typeof ProfileView.openScreenshotModal === 'function') {
       ProfileView.openScreenshotModal(url, title);
     } else {
@@ -59,17 +71,17 @@ const MatchesView = {
     if (!isoStr) return '';
     const diffMs = new Date(isoStr).getTime() - Date.now();
     if (!Number.isFinite(diffMs)) return '';
-    if (diffMs <= 0) return 'Dedlayn tugagan';
+    if (diffMs <= 0) return this.tr('ui.matches.deadlineEnded', 'Dedlayn tugagan');
     const totalMin = Math.floor(diffMs / 60000);
     const hrs = Math.floor(totalMin / 60);
     const mins = totalMin % 60;
-    if (hrs > 0) return `Dedlayngacha: ${hrs}s ${mins}daq`;
-    return `Dedlayngacha: ${mins} daq`;
+    if (hrs > 0) return this.tr('ui.matches.deadlineHours', `Dedlayngacha: ${hrs}s ${mins}daq`, { hrs, mins });
+    return this.tr('ui.matches.deadlineMins', `Dedlayngacha: ${mins} daq`, { mins });
   },
 
   formatTimeSlotLabel(slot) {
     if (!slot) return '';
-    return String(slot).toLowerCase() === 'now' ? 'Hozir' : String(slot);
+    return String(slot).toLowerCase() === 'now' ? this.tr('ui.matches.timeNow', 'Hozir') : String(slot);
   },
 
   toggleTimePicker(matchId) {
@@ -82,13 +94,13 @@ const MatchesView = {
   async submitProposeTime(matchId, timeSlot, btnEl = null) {
     if (btnEl) btnEl.disabled = true;
     try {
-      const res = await API.proposeMatchTime(matchId, timeSlot);
+      await API.proposeMatchTime(matchId, timeSlot);
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      UI.toast(res.message || `Vaqt taklif qilindi: ${this.formatTimeSlotLabel(timeSlot)}`, 'success', 3800);
+      UI.toast(this.tr('ui.matches.timeProposedToast', `Vaqt taklif qilindi: ${this.formatTimeSlotLabel(timeSlot)}`, { time: this.formatTimeSlotLabel(timeSlot) }), 'success', 3800);
       await this.loadMatches();
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
-      UI.toast(err.message || 'Vaqt taklif qilishda xatolik yuz berdi.', 'error', 3800);
+      UI.toast(err.message || this.tr('ui.matches.timeProposeError', 'Vaqt taklif qilishda xatolik yuz berdi.'), 'error', 3800);
       if (btnEl) btnEl.disabled = false;
     }
   },
@@ -96,19 +108,19 @@ const MatchesView = {
   async confirmProposedTime(matchId, btnEl = null) {
     if (btnEl) {
       btnEl.disabled = true;
-      btnEl.textContent = 'Tasdiqlanmoqda...';
+      btnEl.textContent = this.tr('ui.matches.timeConfirming', 'Tasdiqlanmoqda...');
     }
     try {
-      const res = await API.confirmMatchTime(matchId);
+      await API.confirmMatchTime(matchId);
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      UI.toast(res.message || "O'yin vaqti kelishildi!", 'success', 3800);
+      UI.toast(this.tr('ui.matches.timeConfirmedToast', "O'yin vaqti kelishildi!"), 'success', 3800);
       await this.loadMatches();
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
-      UI.toast(err.message || 'Vaqtni tasdiqlashda xatolik yuz berdi.', 'error', 3800);
+      UI.toast(err.message || this.tr('ui.matches.timeConfirmError', 'Vaqtni tasdiqlashda xatolik yuz berdi.'), 'error', 3800);
       if (btnEl) {
         btnEl.disabled = false;
-        btnEl.textContent = 'Tasdiqlash';
+        btnEl.textContent = this.tr('ui.common.confirm', 'Tasdiqlash');
       }
     }
   },
@@ -128,7 +140,7 @@ const MatchesView = {
     );
 
     const chips = [
-      { val: 'now', label: 'Hozir', fast: true },
+      { val: 'now', label: this.tr('ui.matches.timeNow', 'Hozir'), fast: true },
       { val: '17:00', label: '17:00' },
       { val: '18:00', label: '18:00' },
       { val: '19:00', label: '19:00' },
@@ -143,10 +155,10 @@ const MatchesView = {
         <div class="match-time-row is-agreed">
           <span class="match-time-badge is-agreed">
             ${UI.icon('check-circle', 13)}
-            <span>Kelishildi: ${this.escape(agreed)}</span>
+            <span>${this.escape(this.tr('ui.matches.timeAgreed', `Kelishildi: ${agreed}`, { time: agreed }))}</span>
           </span>
           <button type="button" class="match-time-toggle-btn" onclick="MatchesView.toggleTimePicker(${m.id})">
-            O'zgartirish
+            ${this.escape(this.tr('ui.common.change', "O'zgartirish"))}
           </button>
         </div>
       `;
@@ -155,15 +167,15 @@ const MatchesView = {
         <div class="match-time-row is-incoming">
           <span class="match-time-badge is-pending">
             ${UI.icon('clock', 13)}
-            <span>Raqib taklifi: ${this.escape(proposed)}</span>
+            <span>${this.escape(this.tr('ui.matches.timeOppProposal', `Raqib taklifi: ${proposed}`, { time: proposed }))}</span>
           </span>
           <div class="match-time-inline-btns">
             <button type="button" class="match-time-accept-btn" onclick="MatchesView.confirmProposedTime(${m.id}, this)">
               ${UI.icon('check', 12)}
-              <span>Tasdiqlash</span>
+              <span>${this.escape(this.tr('ui.common.confirm', 'Tasdiqlash'))}</span>
             </button>
             <button type="button" class="match-time-toggle-btn" onclick="MatchesView.toggleTimePicker(${m.id})">
-              Boshqa vaqt
+              ${this.escape(this.tr('ui.matches.timeOther', 'Boshqa vaqt'))}
             </button>
           </div>
         </div>
@@ -173,10 +185,10 @@ const MatchesView = {
         <div class="match-time-row is-outgoing">
           <span class="match-time-badge is-waiting">
             ${UI.icon('clock', 13)}
-            <span>Taklif yuborildi: ${this.escape(proposed)} (javob kutilmoqda)</span>
+            <span>${this.escape(this.tr('ui.matches.timeSentWaiting', `Taklif yuborildi: ${proposed} (javob kutilmoqda)`, { time: proposed }))}</span>
           </span>
           <button type="button" class="match-time-toggle-btn" onclick="MatchesView.toggleTimePicker(${m.id})">
-            O'zgartirish
+            ${this.escape(this.tr('ui.common.change', "O'zgartirish"))}
           </button>
         </div>
       `;
@@ -184,7 +196,7 @@ const MatchesView = {
       statusRowHtml = `
         <button type="button" class="pill match-time-trigger-btn" onclick="MatchesView.toggleTimePicker(${m.id})">
           ${UI.icon('clock', 14)}
-          <span>Vaqt kelishish</span>
+          <span>${this.escape(this.tr('ui.matches.timeAgreeBtn', 'Vaqt kelishish'))}</span>
         </button>
       `;
     }
@@ -193,7 +205,7 @@ const MatchesView = {
       <div class="match-time-box" id="matchTimeBox_${m.id}">
         ${statusRowHtml}
         <div class="match-time-chips" id="matchTimePicker_${m.id}">
-          <span class="match-time-chips-label">O'yin vaqtini tanlang (raqibga botdan xabar boradi):</span>
+          <span class="match-time-chips-label">${this.escape(this.tr('ui.matches.timePickLabel', "O'yin vaqtini tanlang (raqibga botdan xabar boradi):"))}</span>
           <div class="match-time-chips-grid">
             ${chips.map(ch => `
               <button
@@ -202,7 +214,7 @@ const MatchesView = {
                 onclick="MatchesView.submitProposeTime(${m.id}, '${ch.val}', this)"
               >
                 ${ch.fast ? UI.icon('flame', 12) : ''}
-                <span>${ch.label}</span>
+                <span>${this.escape(ch.label)}</span>
               </button>
             `).join('')}
           </div>
@@ -214,28 +226,27 @@ const MatchesView = {
   async render(container) {
     const code = (window.App && App.activeLeagueCode) ? App.activeLeagueCode : 'A';
     const isAdmin = Boolean(window.App?.isAdmin);
-    const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
     container.innerHTML = `
       <section class="view-section">
         <div class="view-header">
           <div class="view-title-row">
             ${UI.icon('swords', 20)}
-            <h1>${this.escape(tr('ui.matches.title', "O'yinlar"))}</h1>
+            <h1>${this.escape(this.tr('ui.matches.title', "O'yinlar"))}</h1>
           </div>
-          <p class="view-subtitle" id="matchesSubtitle">${code} ${this.escape(tr('ui.common.league', 'Liga'))} • ${this.escape(tr('ui.matches.subtitle', 'Joriy tur uchrashuvi va natija kiritish'))}</p>
+          <p class="view-subtitle" id="matchesSubtitle">${this.escape(this.fmtLeague(code))} • ${this.escape(this.tr('ui.matches.subtitle', 'Joriy tur uchrashuvi va natija kiritish'))}</p>
         </div>
 
         ${isAdmin ? `
           <div class="league-switcher-bar" id="matchesLeagueSwitcher">
             ${['A', 'B', 'C', 'D'].map(c => `
-              <button type="button" class="league-tab-btn ${c === code ? 'active' : ''}" data-league-code="${c}" onclick="MatchesView.switchLeague('${c}')">${c} Liga</button>
+              <button type="button" class="league-tab-btn ${c === code ? 'active' : ''}" data-league-code="${c}" onclick="MatchesView.switchLeague('${c}')">${this.escape(this.fmtLeague(c))}</button>
             `).join('')}
           </div>
         ` : ''}
 
         <!-- Round Selector Chips (shown for Admins or multi-round view) -->
         <div class="chips-scroll-bar" id="roundChipsBar">
-          <div style="color: var(--muted); font-size: 13px; padding: 6px;">Turlar yuklanmoqda...</div>
+          <div style="color: var(--muted); font-size: 13px; padding: 6px;">${this.escape(this.tr('ui.matches.loadingRounds', 'Turlar yuklanmoqda...'))}</div>
         </div>
 
         <!-- Matches List -->
@@ -243,7 +254,7 @@ const MatchesView = {
           <div style="padding: 32px 16px; text-align: center;">
             <div class="spinner"></div>
             <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
-              O'yinlar yuklanmoqda...
+              ${this.escape(this.tr('ui.matches.loadingMatches', "O'yinlar yuklanmoqda..."))}
             </div>
           </div>
         </div>
@@ -286,8 +297,9 @@ const MatchesView = {
       this.allRounds = rounds;
       const currentUser = window.App?.currentUser;
 
+      const activeLgLbl = this.fmtLeague(data.leagueCode || activeCode);
       if (subEl) {
-        subEl.textContent = `${data.leagueCode || activeCode} Liga • ${data.currentRound || 1}-tur${deadlineText ? ' • ' + deadlineText : ''}`;
+        subEl.textContent = `${activeLgLbl} • ${this.fmtRound(data.currentRound || 1)}${deadlineText ? ' • ' + deadlineText : ''}`;
       }
 
       if (rounds.length === 0) {
@@ -302,10 +314,10 @@ const MatchesView = {
                   <line x1="8" y1="2" x2="8" y2="6"/>
                   <line x1="3" y1="10" x2="21" y2="10"/>
                 </svg>
-                <h3>Hali taqvim tuzilmagan</h3>
-                <p>Siz ${this.escape(data.leagueCode || activeCode)} Ligaga muvaffaqiyatli qabul qilingansiz. Admin tomonidan taqvim/qur'a tuzilishi kutilmoqda.</p>
+                <h3>${this.escape(this.tr('ui.matches.noScheduleTitle', 'Hali taqvim tuzilmagan'))}</h3>
+                <p>${this.escape(this.tr('ui.matches.noSchedulePlayerDesc', `Siz ${activeLgLbl}ga muvaffaqiyatli qabul qilingansiz. Admin tomonidan taqvim/qur'a tuzilishi kutilmoqda.`, { league: activeLgLbl }))}</p>
                 <button class="pill on" onclick="MatchesView.loadMatches()" type="button">
-                  Qayta tekshirish
+                  ${this.escape(this.tr('ui.matches.recheckBtn', 'Qayta tekshirish'))}
                 </button>
               </div>
             `;
@@ -318,10 +330,10 @@ const MatchesView = {
                   <line x1="8" y1="2" x2="8" y2="6"/>
                   <line x1="3" y1="10" x2="21" y2="10"/>
                 </svg>
-                <h3>Hali taqvim tuzilmagan</h3>
-                <p>Turnirda qatnashish va o‘yinlaringizni ko‘rish uchun klub tanlab ro‘yxatdan o‘ting.</p>
+                <h3>${this.escape(this.tr('ui.matches.noScheduleTitle', 'Hali taqvim tuzilmagan'))}</h3>
+                <p>${this.escape(this.tr('ui.matches.noScheduleGuestDesc', "Turnirda qatnashish va o'yinlaringizni ko'rish uchun klub tanlab ro'yxatdan o'ting."))}</p>
                 <button class="pill on" onclick="App.showRegisterModal('${this.escape(activeCode)}')" type="button">
-                  Ro'yxatdan o'tish
+                  ${this.escape(this.tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}
                 </button>
               </div>
             `;
@@ -355,10 +367,10 @@ const MatchesView = {
       if (chipsBar) {
         if (restrictedView) {
           chipsBar.innerHTML = `
-            <span class="pill on" style="cursor:default;pointer-events:none;">${activeRound}-tur (Joriy)</span>
+            <span class="pill on" style="cursor:default;pointer-events:none;">${this.escape(this.tr('ui.matches.currentRoundPill', `${activeRound}-tur (Joriy)`, { round: activeRound }))}</span>
             <button type="button" class="pill vip-chip-btn" id="btnVipFutureRounds" onclick="if(window.ExtrasView) ${isVip ? `ExtrasView.openVipFutureRoundsModal('${this.escape(data.leagueCode || activeCode)}')` : 'ExtrasView.openVipModal()'}">
               ${UI.icon('crown', 14)}
-              <span>Kelajak turlar (VIP)</span>
+              <span>${this.escape(this.tr('ui.matches.futureRoundsVip', 'Kelajak turlar (VIP)'))}</span>
             </button>
           `;
         } else {
@@ -373,7 +385,7 @@ const MatchesView = {
                 type="button"
                 style="${isLocked && !isSelected ? 'opacity: 0.75;' : ''}"
               >
-                <span>${r}-tur</span>
+                <span>${this.escape(this.fmtRound(r))}</span>
                 ${isLocked ? UI.icon('lock', 12) : ''}
               </button>
             `;
@@ -385,11 +397,11 @@ const MatchesView = {
         <div class="matches-channel-lock-card" id="matchesChannelLockCard">
           <span class="matches-channel-lock-icon">${UI.icon('lock', 16)}</span>
           <div class="matches-channel-lock-body">
-            <strong>Boshqa o'yinlar yopiq — natijalarni @efootballleagueuz kanalida kuzating</strong>
-            <p>Oddiy ishtirokchi faqat joriy faol turdagi o'zining o'yinini ko'radi.</p>
+            <strong>${this.escape(this.tr('ui.matches.otherMatchesClosed', "Boshqa o'yinlar yopiq — natijalarni @efootballleagueuz kanalida kuzating"))}</strong>
+            <p>${this.escape(this.tr('ui.matches.channelLockDesc', "Oddiy ishtirokchi faqat joriy faol turdagi o'zining o'yinini ko'radi."))}</p>
             <button type="button" class="matches-channel-link-btn" onclick="StandingsView.openTelegramDm('https://t.me/efootballleagueuz')">
               ${UI.icon('send', 13)}
-              <span>@efootballleagueuz kanalini ochish</span>
+              <span>${this.escape(this.tr('ui.matches.channelOpenBtn', '@efootballleagueuz kanalini ochish'))}</span>
             </button>
           </div>
         </div>
@@ -402,17 +414,17 @@ const MatchesView = {
           <div class="postponed-matches-section" id="postponedMatchesSection">
             <div class="postponed-section-head">
               <span class="postponed-section-icon">${UI.icon('clock', 14)}</span>
-              <strong>Qoldirilgan o'yinlar (${extra.length})</strong>
+              <strong>${this.escape(this.tr('ui.matches.postponedSectionTitle', `Qoldirilgan o'yinlar (${extra.length})`, { count: extra.length }))}</strong>
             </div>
             <div class="postponed-section-list">
               ${extra.map(pm => {
-                const phTitle = pm.home_club_name || pm.home_player_name || 'Mezbon';
-                const paTitle = pm.away_club_name || pm.away_player_name || 'Mehmon';
+                const phTitle = pm.home_club_name || pm.home_player_name || this.tr('ui.common.home', 'Mezbon');
+                const paTitle = pm.away_club_name || pm.away_player_name || this.tr('ui.common.away', 'Mehmon');
                 return `
                   <button type="button" class="match-card is-postponed-card" onclick="MatchesView.openMatchModal(${pm.id})">
                     <div class="match-header">
-                      <span class="match-round-text">${pm.round}-tur • ${this.escape(data.leagueCode || activeCode)} Liga</span>
-                      <span class="status-pill status-postponed">Qoldirilgan</span>
+                      <span class="match-round-text">${this.escape(this.fmtRound(pm.round))} • ${this.escape(activeLgLbl)}</span>
+                      <span class="status-pill status-postponed">${this.escape(this.tr('ui.matches.postponedBadge', 'Qoldirilgan'))}</span>
                     </div>
                     <div class="match-body">
                       <div class="match-team match-team-with-logo" style="text-align:left;">
@@ -422,7 +434,7 @@ const MatchesView = {
                           <small>${this.escape(pm.home_player_name || '')}</small>
                         </div>
                       </div>
-                      <div class="match-score-badge">QOLD.</div>
+                      <div class="match-score-badge">${this.escape(this.tr('ui.matches.postponedShort', 'QOLD.'))}</div>
                       <div class="match-team match-team-with-logo right" style="text-align:right;">
                         <div style="min-width:0;">
                           <p>${this.escape(paTitle)}</p>
@@ -444,14 +456,15 @@ const MatchesView = {
 
       if (roundMatches.length === 0) {
         if (listContainer) {
+          const isPt = window.I18n?.getLang?.() === 'pt';
           listContainer.innerHTML = `
             <div class="state-box">
-              <h3>${data.isByeRound ? `${activeRound}-turda dam olasiz (BYE)` : "Bu turda sizning o'yiningiz yo'q"}</h3>
-              <p>${this.escape(data.notice || "Boshqa o'yinlar yopiq — natijalarni @efootballleagueuz kanalida kuzating.")}</p>
+              <h3>${this.escape(data.isByeRound ? this.tr('ui.matches.byeTitle', `${activeRound}-turda dam olasiz (BYE)`, { round: activeRound }) : this.tr('ui.matches.noMatchThisRound', "Bu turda sizning o'yiningiz yo'q"))}</h3>
+              <p>${this.escape((!isPt && data.notice) ? data.notice : this.tr('ui.matches.otherMatchesClosed', "Boshqa o'yinlar yopiq — natijalarni @efootballleagueuz kanalida kuzating."))}</p>
               ${!currentUser ? `
-                <button class="pill on" onclick="App.showRegisterModal('${this.escape(activeCode)}')" type="button">Ro'yxatdan o'tish</button>
+                <button class="pill on" onclick="App.showRegisterModal('${this.escape(activeCode)}')" type="button">${this.escape(this.tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}</button>
               ` : `
-                <button class="pill on" onclick="MatchesView.loadMatches()" type="button">Yangilash</button>
+                <button class="pill on" onclick="MatchesView.loadMatches()" type="button">${this.escape(this.tr('ui.common.refresh', 'Yangilash'))}</button>
               `}
             </div>
             ${renderPostponedSection(new Set())}
@@ -468,17 +481,18 @@ const MatchesView = {
       const myParticipantId = currentUser?.id;
 
       if (listContainer) {
+        const isPt = window.I18n?.getLang?.() === 'pt';
         const restrictedBannerHtml = restrictedView ? `
           <div class="matches-restricted-notice" id="matchesRestrictedNotice">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
               <strong style="color:var(--cyan);font-size:12.5px;display:inline-flex;align-items:center;gap:6px;">
                 ${UI.icon('swords', 14)}
-                <span>${activeRound}-turdagi sizning o'yiningiz</span>
+                <span>${this.escape(this.tr('ui.matches.yourMatchThisRound', `${activeRound}-turdagi sizning o'yiningiz`, { round: activeRound }))}</span>
               </strong>
               ${deadlineText ? `<span class="admin-badge badge-warn">${UI.icon('clock', 11)} <span>${this.escape(deadlineText)}</span></span>` : ''}
             </div>
             <div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;line-height:1.4;">
-              ${this.escape(data.notice || "Raqib bilan bog'lanib o'yinni yakunlang va hisob hamda skrinshotni yuklang.")}
+              ${this.escape((!isPt && data.notice) ? data.notice : this.tr('ui.matches.defaultNotice', "Raqib bilan bog'lanib o'yinni yakunlang va hisob hamda skrinshotni yuklang."))}
             </div>
           </div>
         ` : '';
@@ -487,10 +501,10 @@ const MatchesView = {
           <div style="background: rgba(255, 187, 0, 0.08); border: 1px solid rgba(255, 187, 0, 0.25); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px;">
             <div style="display: flex; align-items: center; gap: 6px; font-weight: 700; color: #ffbb00; font-size: 13px;">
               ${UI.icon('lock', 14)}
-              <span>${this.currentRound}-tur qulflangan</span>
+              <span>${this.escape(this.tr('ui.matches.roundLockedTitle', `${this.currentRound}-tur qulflangan`, { round: this.currentRound }))}</span>
             </div>
             <div style="font-size: 12px; color: var(--muted); margin-top: 4px; line-height: 1.4;">
-              Hozirgi <b>${activeRound}-tur</b>da hali <b>${pendingInActiveRound.length} ta</b> uchrashuv to'liq yakunlanmagan. Barcha o'yinlar tasdiqlangach, tizim keyingi turni avtomatik ochadi.
+              ${this.escape(this.tr('ui.matches.roundLockedDesc', `Hozirgi ${activeRound}-turda hali ${pendingInActiveRound.length} ta uchrashuv yakunlanmagan.`, { activeRound, pending: pendingInActiveRound.length }))}
             </div>
           </div>
         ` : '';
@@ -510,32 +524,32 @@ const MatchesView = {
           const myPostponeReq = isHome ? Number(m.home_postpone_req) === 1 : (isAway ? Number(m.away_postpone_req) === 1 : false);
           const oppPostponeReq = isHome ? Number(m.away_postpone_req) === 1 : (isAway ? Number(m.home_postpone_req) === 1 : false);
 
-          let statusText = 'Kutilmoqda';
+          let statusText = this.tr('ui.matches.statusPending', 'Kutilmoqda');
           let statusClass = '';
           if (isConfirmed) {
-            statusText = 'Tasdiqlangan';
+            statusText = this.tr('ui.matches.statusConfirmed', 'Tasdiqlangan');
             statusClass = 'status-confirmed';
           } else if (isPostponed) {
-            statusText = 'Qoldirilgan';
+            statusText = this.tr('ui.matches.statusPostponed', 'Qoldirilgan');
             statusClass = 'status-postponed';
           } else if (isCancelled) {
-            statusText = 'Bekor qilingan';
+            statusText = this.tr('ui.matches.statusCancelled', 'Bekor qilingan');
             statusClass = 'status-cancelled';
           } else if (isSubmitted) {
-            statusText = 'Kiritildi';
+            statusText = this.tr('ui.matches.statusSubmitted', 'Kiritildi');
             statusClass = 'status-submitted';
           } else if (isDisputed) {
-            statusText = "E'tirozli";
+            statusText = this.tr('ui.matches.statusDisputed', "E'tirozli");
             statusClass = 'status-disputed';
           } else if (isVsWithdrawn) {
-            statusText = 'Texnik 3:0';
+            statusText = this.tr('ui.matches.statusTech30', 'Texnik 3:0');
             statusClass = 'status-confirmed';
           }
 
           let scoreText = '-  :  -';
           let scoreClass = '';
           if (isPostponed) {
-            scoreText = 'QOLD.';
+            scoreText = this.tr('ui.matches.postponedShort', 'QOLD.');
           } else if (isCancelled) {
             scoreText = '— : —';
           } else if (hasScore && m.home_score !== null && m.away_score !== null) {
@@ -543,24 +557,24 @@ const MatchesView = {
             scoreClass = 'score-final';
           }
 
-          let actionHint = 'Tafsilot';
+          let actionHint = this.tr('ui.common.details', 'Tafsilot');
           if (isConfirmed) {
-            actionHint = "Ko'rish";
+            actionHint = this.tr('ui.common.view', "Ko'rish");
           } else if (isPostponed) {
-            actionHint = 'Qoldirilgan';
+            actionHint = this.tr('ui.matches.statusPostponed', 'Qoldirilgan');
           } else if (isCancelled) {
-            actionHint = 'Bekor qilingan';
+            actionHint = this.tr('ui.matches.statusCancelled', 'Bekor qilingan');
           } else if (isVsWithdrawn) {
-            actionHint = 'Texnik 3:0 kutilmoqda';
+            actionHint = this.tr('ui.matches.hintTech30', 'Texnik 3:0 kutilmoqda');
           } else if (isCurrentRoundLocked) {
-            actionHint = 'Qulflangan';
+            actionHint = this.tr('ui.matches.hintLocked', 'Qulflangan');
           } else if (isMyMatch) {
             if (isSubmitted) {
               const uploaderIsHome = m.home_confirmed === 1;
               const iUploaded = (isHome && uploaderIsHome) || (isAway && !uploaderIsHome);
-              actionHint = iUploaded ? 'Kutilmoqda' : 'Tasdiqlang';
+              actionHint = iUploaded ? this.tr('ui.matches.hintWaiting', 'Kutilmoqda') : this.tr('ui.matches.hintConfirm', 'Tasdiqlang');
             } else {
-              actionHint = 'Natija yuklash';
+              actionHint = this.tr('ui.matches.hintUpload', 'Natija yuklash');
             }
           }
 
@@ -568,8 +582,8 @@ const MatchesView = {
           const isJustConfirmed = this.lastConfirmedMatchId === m.id;
           const animDelay = idx * 60;
 
-          const homeTitle = m.home_club_name || m.home_player_name || 'Mezbon';
-          const awayTitle = m.away_club_name || m.away_player_name || 'Mehmon';
+          const homeTitle = m.home_club_name || m.home_player_name || this.tr('ui.common.home', 'Mezbon');
+          const awayTitle = m.away_club_name || m.away_player_name || this.tr('ui.common.away', 'Mehmon');
           const homeLogo = m.home_status === 'withdrawn'
             ? UI.withdrawnBadgeHtml(26)
             : UI.clubLogoHtml(m.home_club_logo, homeTitle, m.home_badge_color, 26);
@@ -590,7 +604,7 @@ const MatchesView = {
             ? `
                 <button type="button" class="pill" style="flex:1;min-height:38px;font-size:12px;" data-tg-link="${this.escape(oppTgLink)}" onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))">
                   ${UI.icon('message-circle', 14)}
-                  <span>Raqib lichkasi</span>
+                  <span>${this.escape(this.tr('ui.matches.oppDmBtn', 'Raqib lichkasi'))}</span>
                 </button>
               `
             : '';
@@ -600,7 +614,7 @@ const MatchesView = {
               <div class="match-no-username-box">
                 <div class="match-no-username-label">
                   ${UI.icon('alert-triangle', 13)}
-                  <span>Raqibda @username qo'yilmagan</span>
+                  <span>${this.escape(this.tr('ui.matches.oppNoUsername', "Raqibda @username qo'yilmagan"))}</span>
                 </div>
                 <div class="match-extra-actions">
                   ${oppTgLink ? `
@@ -611,7 +625,7 @@ const MatchesView = {
                       onclick="StandingsView.openTelegramDm(this.getAttribute('href')); return false;"
                     >
                       ${UI.icon('message-circle', 13)}
-                      <span>Lichkani ochish</span>
+                      <span>${this.escape(this.tr('ui.standings.openDmBtn', 'Lichkani ochish'))}</span>
                     </a>
                   ` : ''}
                   ${oppCanPing && oppParticipantId ? `
@@ -622,7 +636,7 @@ const MatchesView = {
                       onclick="StandingsView.pingPlayer(${oppParticipantId}, this, ${m.id})"
                     >
                       ${UI.icon('bell', 13)}
-                      <span>Chaqirish</span>
+                      <span>${this.escape(this.tr('ui.standings.pingBtn', 'Chaqirish'))}</span>
                     </button>
                   ` : ''}
                 </div>
@@ -634,17 +648,17 @@ const MatchesView = {
             oppPostponeReq && !myPostponeReq ? `
               <button type="button" class="pill match-postpone-btn is-urgent" style="width:100%;min-height:38px;font-size:12px;" onclick="MatchesView.togglePostponeVote(${m.id}, false)">
                 ${UI.icon('clock', 14)}
-                <span>Raqib qoldirishni so'radi — O'yinni qoldirish (2/2)</span>
+                <span>${this.escape(this.tr('ui.matches.postponeOppAsked', "Raqib qoldirishni so'radi — O'yinni qoldirish (2/2)"))}</span>
               </button>
             ` : myPostponeReq ? `
               <button type="button" class="pill match-postpone-btn is-waiting" style="width:100%;min-height:38px;font-size:12px;" onclick="MatchesView.togglePostponeVote(${m.id}, true)">
                 ${UI.icon('clock', 14)}
-                <span>Qoldirish so'rovi yuborildi (1/2) — Bekor qilish</span>
+                <span>${this.escape(this.tr('ui.matches.postponeWaiting', "Qoldirish so'rovi yuborildi (1/2) — Bekor qilish"))}</span>
               </button>
             ` : `
               <button type="button" class="pill match-postpone-btn" style="width:100%;min-height:36px;font-size:12px;" onclick="MatchesView.togglePostponeVote(${m.id}, false)">
                 ${UI.icon('clock', 14)}
-                <span>O'yinni qoldirish (ikkala o'yinchi roziligi bilan)</span>
+                <span>${this.escape(this.tr('ui.matches.postponeMutualBtn', "O'yinni qoldirish (ikkala o'yinchi roziligi bilan)"))}</span>
               </button>
             `
           ) : '';
@@ -657,19 +671,19 @@ const MatchesView = {
             isPostponed ? `
               <div class="match-postponed-note">
                 ${UI.icon('clock', 14)}
-                <span>Ushbu o'yin har ikki o'yinchi roziligi bilan qoldirilgan.</span>
+                <span>${this.escape(this.tr('ui.matches.postponeNote', "Ushbu o'yin har ikki o'yinchi roziligi bilan qoldirilgan."))}</span>
               </div>
             ` : isVsWithdrawn ? `
               <div class="match-withdrawn-note">
                 ${UI.icon('check-circle', 14)}
-                <span>Raqib turnirdan chiqib ketgan — sizga 3:0 texnik g'alaba avtomatik yoziladi.</span>
+                <span>${this.escape(this.tr('ui.matches.withdrawnNote', "Raqib turnirdan chiqib ketgan — sizga 3:0 texnik g'alaba avtomatik yoziladi."))}</span>
               </div>
             ` : `
               ${timeAgreeHtml}
               <div class="match-extra-actions">
                 <button type="button" class="pill on" style="flex:1;min-height:38px;font-size:12px;" onclick="MatchesView.openMatchModal(${m.id})">
                   ${UI.icon('camera', 14)}
-                  <span>Natija yuklash</span>
+                  <span>${this.escape(this.tr('ui.matches.hintUpload', 'Natija yuklash'))}</span>
                 </button>
                 ${oppContactHtml}
               </div>
@@ -677,6 +691,8 @@ const MatchesView = {
               ${mutualPostponeBtnHtml}
             `
           ) : (timeAgreeHtml);
+
+          const youSuffix = ` ${this.tr('ui.common.youParen', '(Siz)')}`;
 
           return `
             <div style="display:flex;flex-direction:column;gap:8px;animation: viewFadeIn 280ms ease-out ${animDelay}ms both;">
@@ -686,8 +702,8 @@ const MatchesView = {
                 type="button"
               >
                 <div class="match-header">
-                  <span class="match-round-text">${m.round}-tur • ${this.escape(data.leagueCode || activeCode)} Liga</span>
-                  <span class="status-pill ${statusClass}">${statusText}</span>
+                  <span class="match-round-text">${this.escape(this.fmtRound(m.round))} • ${this.escape(activeLgLbl)}</span>
+                  <span class="status-pill ${statusClass}">${this.escape(statusText)}</span>
                 </div>
 
                 <div class="match-body">
@@ -695,26 +711,26 @@ const MatchesView = {
                     ${homeLogo}
                     <div style="min-width:0;">
                       <p>${this.escape(homeTitle)}</p>
-                      <small>${this.escape(m.home_player_name || 'Mezbon')}${isHome ? ' (Siz)' : ''}</small>
+                      <small>${this.escape(m.home_player_name || this.tr('ui.common.home', 'Mezbon'))}${isHome ? this.escape(youSuffix) : ''}</small>
                     </div>
                   </div>
 
                   <div class="match-score-badge ${scoreClass}">
-                    ${scoreText}
+                    ${this.escape(scoreText)}
                   </div>
 
                   <div class="match-team match-team-with-logo right" style="text-align: right;">
                     <div style="min-width:0;">
                       <p>${this.escape(awayTitle)}</p>
-                      <small>${this.escape(m.away_player_name || 'Mehmon')}${isAway ? ' (Siz)' : ''}</small>
+                      <small>${this.escape(m.away_player_name || this.tr('ui.common.away', 'Mehmon'))}${isAway ? this.escape(youSuffix) : ''}</small>
                     </div>
                     ${awayLogo}
                   </div>
                 </div>
 
                 <div class="match-footer">
-                  <span>Skrinshot ${hasScreenshot ? 'yuklangan' : 'kutilmoqda'}</span>
-                  <i class="match-footer-action">${actionHint}</i>
+                  <span>${this.escape(hasScreenshot ? this.tr('ui.matches.screenshotUploaded', 'Skrinshot yuklangan') : this.tr('ui.matches.screenshotPending', 'Skrinshot kutilmoqda'))}</span>
+                  <i class="match-footer-action">${this.escape(actionHint)}</i>
                 </div>
               </button>
               ${extrasRowHtml}
@@ -734,10 +750,10 @@ const MatchesView = {
       if (listContainer) {
         listContainer.innerHTML = `
           <div class="state-box">
-            <h3 style="color: var(--loss);">O'yinlarni yuklab bo'lmadi</h3>
-            <p>${this.escape(err.message || 'Serverga ulanish xatosi')}</p>
+            <h3 style="color: var(--loss);">${this.escape(this.tr('ui.matches.loadError', "O'yinlarni yuklab bo'lmadi"))}</h3>
+            <p>${this.escape(err.message || this.tr('ui.common.serverError', 'Serverga ulanish xatosi'))}</p>
             <button class="pill" onclick="MatchesView.loadMatches()" type="button">
-              Qayta urinish
+              ${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}
             </button>
           </div>
         `;
@@ -806,15 +822,15 @@ const MatchesView = {
           </div>
           <div style="display: flex; align-items: center; justify-content: center; gap: 6px; margin-bottom: 4px;">
             <span style="font-size: 11px; font-weight: 700; color: var(--cyan); background: rgba(0, 229, 255, 0.15); padding: 2px 8px; border-radius: 6px; text-transform: uppercase;">
-              Admin Huquqi
+              ${this.escape(this.tr('ui.matches.adminBadge', 'Admin Huquqi'))}
             </span>
             <span style="font-size: 11px; color: var(--muted);">
-              ${match.round}-tur uchrashuvi
+              ${this.escape(this.tr('ui.profile.roundMatchLabel', `${match.round}-tur uchrashuvi`, { round: match.round }))}
             </span>
           </div>
-          <h3 style="color: #ffffff; margin-bottom: 4px;">Uchrashuv tafsilotlari</h3>
+          <h3 style="color: #ffffff; margin-bottom: 4px;">${this.escape(this.tr('ui.matches.adminEditTitle', 'Uchrashuv tafsilotlari'))}</h3>
           <p style="font-size: 13px; color: var(--muted); margin-bottom: 14px;">
-            Hisob, skrinshot va o‘yin statistikasini to‘g‘ridan-to‘g‘ri tahrirlashingiz mumkin.
+            ${this.escape(this.tr('ui.matches.adminEditDesc', "Hisob, skrinshot va o'yin holatini to'g'ridan-to'g'ri tahrirlashingiz mumkin."))}
           </p>
 
           <form id="adminMatchForm" onsubmit="event.preventDefault(); MatchesView.saveAdminMatch(${match.id});">
@@ -868,8 +884,8 @@ const MatchesView = {
             <!-- 2. Skrinshot -->
             <div class="form-group" style="margin-bottom: 12px; text-align: left;">
               <label class="form-label" style="font-size: 12px; color: #ffffff; display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                <span>Biriktirilgan skrinshot:</span>
-                ${hasScreenshot ? '<span style="color: var(--cyan); font-size: 11px;">Mavjud rasm saqlangan</span>' : '<span style="color: var(--muted); font-size: 11px;">Rasm yo‘q</span>'}
+                <span>${this.escape(this.tr('ui.matches.adminShotLabel', 'Biriktirilgan skrinshot:'))}</span>
+                ${hasScreenshot ? `<span style="color: var(--cyan); font-size: 11px;">${this.escape(this.tr('ui.matches.adminShotSaved', 'Mavjud rasm saqlangan'))}</span>` : `<span style="color: var(--muted); font-size: 11px;">${this.escape(this.tr('ui.matches.adminShotNone', "Rasm yo'q"))}</span>`}
               </label>
 
               ${safeScreenshotUrl ? `
@@ -878,7 +894,7 @@ const MatchesView = {
                     src="${this.escape(safeScreenshotUrl)}" 
                     id="adminCurrentImg"
                     class="screenshot-preview-thumb" 
-                    alt="Skrinshot" 
+                    alt="${this.escape(this.tr('ui.matches.matchScreenshotTitle', "O'yin skrinshoti"))}" 
                     style="max-height: 140px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.12); cursor: pointer; display: block;" 
                     onclick="MatchesView.openCurrentScreenshot()"
                   />
@@ -895,33 +911,31 @@ const MatchesView = {
                 />
                 <div id="adminDropContent">
                   <div style="font-size: 12px; font-weight: 600; color: var(--cyan);">
-                    ${hasScreenshot ? 'Boshqa skrinshot tanlash (almashtirish)' : 'Yangi skrinshot tanlash'}
+                    ${this.escape(hasScreenshot ? this.tr('ui.matches.adminShotReplace', 'Boshqa skrinshot tanlash (almashtirish)') : this.tr('ui.matches.adminShotNew', 'Yangi skrinshot tanlash'))}
                   </div>
-                  <div style="font-size: 10.5px; color: var(--muted);">JPG, PNG yoki WebP</div>
+                  <div style="font-size: 10.5px; color: var(--muted);">${this.escape(this.tr('ui.matches.modalShotFormats', 'JPG, PNG yoki WebP'))}</div>
                 </div>
                 <img id="adminFilePreviewImg" class="screenshot-preview-thumb" style="display:none; max-height: 140px; width: 100%; object-fit: contain; margin-top: 6px; background: #000; border-radius: 8px;" />
               </div>
             </div>
 
-
-
             <!-- 4. Uchrashuv holati (Status) -->
             <div class="form-group" style="margin-bottom: 14px; text-align: left;">
-              <label class="form-label" style="font-size: 12px; color: #ffffff;">Uchrashuv holati:</label>
+              <label class="form-label" style="font-size: 12px; color: #ffffff;">${this.escape(this.tr('ui.matches.adminStatusLabel', 'Uchrashuv holati:'))}</label>
               <select id="adminMatchStatus" class="form-control" style="background: #0d0d12; border: 1px solid rgba(255,255,255,0.15); color: #ffffff; padding: 8px 10px; border-radius: 8px;">
-                <option value="scheduled" ${match.status === 'scheduled' ? 'selected' : ''}>Kutilmoqda (O‘ynalmagan / Tiklash)</option>
-                <option value="submitted" ${match.status === 'submitted' ? 'selected' : ''}>Kiritilgan (Tasdiqlash kutilmoqda)</option>
-                <option value="finished" ${match.status === 'finished' ? 'selected' : ''}>Yakunlangan (Tasdiqlash va Jadvalga kiritish)</option>
+                <option value="scheduled" ${match.status === 'scheduled' ? 'selected' : ''}>${this.escape(this.tr('ui.matches.adminStatusScheduled', "Kutilmoqda (O'ynalmagan / Tiklash)"))}</option>
+                <option value="submitted" ${match.status === 'submitted' ? 'selected' : ''}>${this.escape(this.tr('ui.matches.adminStatusSubmitted', 'Kiritilgan (Tasdiqlash kutilmoqda)'))}</option>
+                <option value="finished" ${match.status === 'finished' ? 'selected' : ''}>${this.escape(this.tr('ui.matches.adminStatusFinished', 'Yakunlangan (Tasdiqlash va Jadvalga kiritish)'))}</option>
               </select>
             </div>
 
             <!-- Tugmalar -->
             <div style="display: flex; gap: 10px;">
               <button type="submit" id="adminSaveMatchBtn" class="pill on" style="flex: 1; background: linear-gradient(135deg, #00b4db, #0083b0); font-weight: 700;">
-                Natijani saqlash
+                ${this.escape(this.tr('ui.matches.adminSaveBtn', 'Natijani saqlash'))}
               </button>
               <button type="button" class="pill" onclick="MatchesView.closeModal()" style="padding: 0 16px;">
-                Yopish
+                ${this.escape(this.tr('ui.common.close', 'Yopish'))}
               </button>
             </div>
           </form>
@@ -939,9 +953,9 @@ const MatchesView = {
               <polyline points="22 4 12 14.01 9 11.01"/>
             </svg>
           </div>
-          <h3 style="color: #ffffff;">Uchrashuv yakunlangan</h3>
+          <h3 style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalFinishedTitle', 'Uchrashuv yakunlangan'))}</h3>
           <div style="font-size: 13px; color: var(--muted); margin-bottom: 8px;">
-            ${match.round}-tur rasmiy natijasi
+            ${this.escape(this.tr('ui.matches.modalFinishedSub', `${match.round}-tur rasmiy natijasi`, { round: match.round }))}
           </div>
           <div style="font-size: 32px; font-weight: 700; color: #ffffff; letter-spacing: 2px; margin: 8px 0;">
             ${match.home_score} - ${match.away_score}
@@ -951,12 +965,12 @@ const MatchesView = {
           </p>
           ${safeScreenshotUrl ? `
             <div style="text-align: left; margin: 12px 0;">
-              <label class="form-label" style="color: #ffffff;">Yuklangan skrinshot:</label>
-              <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
+              <label class="form-label" style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalUploadedShot', 'Yuklangan skrinshot:'))}</label>
+              <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="${this.escape(this.tr('ui.matches.matchScreenshotTitle', "O'yin skrinshoti"))}" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
             </div>
           ` : ''}
           <button class="pill on" onclick="MatchesView.closeModal()" type="button" style="width: 100%; margin-top: 10px;">
-            Yopish
+            ${this.escape(this.tr('ui.common.close', 'Yopish'))}
           </button>
         `;
       }
@@ -970,25 +984,25 @@ const MatchesView = {
               <path d="M8 11V8a4 4 0 0 1 8 0v3"/>
             </svg>
           </div>
-          <h3 style="color: #ffffff;">Ushbu tur hali ochilmagan</h3>
+          <h3 style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalLockedTitle', 'Ushbu tur hali ochilmagan'))}</h3>
           <p style="font-size: 13.5px; color: var(--muted); margin-bottom: 12px;">
-            ${match.round}-turga natija kiritish yopiq. Hozirgi <b>${activeRound}-tur</b>dagi barcha o‘yinlar to'liq o'ynalib, tasdiqlangach tizim bu turni avtomatik ochadi.
+            ${this.escape(this.tr('ui.matches.modalLockedDesc', `${match.round}-turga natija kiritish yopiq.`, { round: match.round, activeRound }))}
           </p>
           <div style="background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 10px; padding: 10px 12px; text-align: left; margin-bottom: 16px;">
             <div style="font-size: 11px; font-weight: 700; color: #ffbb00; text-transform: uppercase; margin-bottom: 6px;">
-              ${activeRound}-turda kutilayotgan uchrashuvlar (${pendingMatches.length} ta):
+              ${this.escape(this.tr('ui.matches.modalLockedPendingList', `${activeRound}-turda kutilayotgan uchrashuvlar (${pendingMatches.length} ta):`, { activeRound, count: pendingMatches.length }))}
             </div>
             ${pendingMatches.length > 0 ? pendingMatches.map(pm => `
               <div style="font-size: 12.5px; color: #ffffff; padding: 4px 0; border-bottom: 1px dashed rgba(255,255,255,0.06); display: flex; justify-content: space-between;">
                 <span>• <b>${this.escape(pm.home_player_name)}</b> vs <b>${this.escape(pm.away_player_name)}</b></span>
                 <span style="font-size: 11px; color: ${pm.status === 'submitted' ? '#ffbb00' : 'var(--muted)'};">
-                  ${pm.status === 'submitted' ? 'Tasdiqlash kutilmoqda' : 'O\'ynalmagan'}
+                  ${this.escape(pm.status === 'submitted' ? this.tr('ui.matches.modalLockedPendingStatus', 'Tasdiqlash kutilmoqda') : this.tr('ui.matches.modalLockedUnplayedStatus', "O'ynalmagan"))}
                 </span>
               </div>
-            `).join('') : '<div style="font-size: 12px; color: var(--muted);">Barcha o\'yinlar yakunlangan.</div>'}
+            `).join('') : `<div style="font-size: 12px; color: var(--muted);">${this.escape(this.tr('ui.matches.modalLockedAllDone', "Barcha o'yinlar yakunlangan."))}</div>`}
           </div>
           <button class="pill on" onclick="MatchesView.closeModal()" type="button" style="width: 100%;">
-            Tushundim
+            ${this.escape(this.tr('ui.common.understood', 'Tushundim'))}
           </button>
         `;
       }
@@ -1001,23 +1015,21 @@ const MatchesView = {
               <path d="M8 11V8a4 4 0 0 1 8 0v3"/>
             </svg>
           </div>
-          <h3 style="color: #ffffff;">Uchrashuv tafsilotlari</h3>
+          <h3 style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalNotParticipantTitle', 'Uchrashuv tafsilotlari'))}</h3>
           <p style="color: var(--muted);">
-            Ushbu natijani faqat unda qatnashuvchi ikki o'yinchi — <b>${this.escape(match.home_player_name)}</b> yoki <b>${this.escape(match.away_player_name)}</b> kirita oladi.
+            ${this.escape(this.tr('ui.matches.modalNotParticipantDesc', `Ushbu natijani faqat unda qatnashuvchi ikki o'yinchi — ${match.home_player_name} yoki ${match.away_player_name} kirita oladi.`, { home: match.home_player_name, away: match.away_player_name }))}
           </p>
           <button class="pill on" onclick="MatchesView.closeModal()" type="button" style="width: 100%; margin-top: 14px;">
-            Yopish
+            ${this.escape(this.tr('ui.common.close', 'Yopish'))}
           </button>
         `;
       }
       // CASE 4: MATCH IS SUBMITTED (AWAITING DUAL CONFIRMATION)
       else if (match.status === 'submitted') {
-        // Did the current viewing player confirm?
         const hasMyConfirmed = isHome ? (match.home_confirmed === 1) : (match.away_confirmed === 1);
         const opponentName = isHome ? match.away_player_name : match.home_player_name;
 
         if (hasMyConfirmed) {
-          // Current player already confirmed, waiting for opponent
           modalContent = `
             <div class="modal-icon-wrap" style="color: #ff9800; background: rgba(255, 152, 0, 0.1);">
               <svg class="i" viewBox="0 0 24 24">
@@ -1025,27 +1037,25 @@ const MatchesView = {
                 <polyline points="12 6 12 12 16 14"/>
               </svg>
             </div>
-            <h3 style="color: #ffffff;">Raqib tasdig‘i kutilmoqda</h3>
+            <h3 style="color: #ffffff;">${this.escape(this.tr('ui.matches.waitingOpponent', "Raqib tasdig'i kutilmoqda"))}</h3>
             <div style="font-size: 30px; font-weight: 700; color: #ffffff; margin: 6px 0;">
               ${match.home_score} - ${match.away_score}
             </div>
             <p style="color: var(--muted); font-size: 13.5px; line-height: 1.5;">
-              Siz natijani tasdiqladingiz. Raqibingiz (<b>${this.escape(opponentName)}</b>) tasdiqlashi kutilmoqda.<br>
-              <span style="font-size: 12px; color: #ff9800;">Ikkala tomon tasdiqlagach natija rasman turnir jadvaliga qo‘shiladi.</span>
+              ${this.escape(this.tr('ui.matches.modalWaitingConfirmDesc', `Siz natijani tasdiqladingiz. Raqibingiz (${opponentName}) tasdiqlashi kutilmoqda.`, { opponent: opponentName }))}<br>
+              <span style="font-size: 12px; color: #ff9800;">${this.escape(this.tr('ui.matches.modalWaitingConfirmNote', "Ikkala tomon tasdiqlagach natija rasman turnir jadvaliga qo'shiladi."))}</span>
             </p>
             ${safeScreenshotUrl ? `
               <div style="text-align: left; margin: 12px 0;">
-                <label class="form-label" style="color: #ffffff;">Yuklangan skrinshot:</label>
-                <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
+                <label class="form-label" style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalUploadedShot', 'Yuklangan skrinshot:'))}</label>
+                <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="${this.escape(this.tr('ui.matches.matchScreenshotTitle', "O'yin skrinshoti"))}" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
               </div>
             ` : ''}
             <button class="pill on" onclick="MatchesView.closeModal()" type="button" style="width: 100%;">
-              Yopish
+              ${this.escape(this.tr('ui.common.close', 'Yopish'))}
             </button>
           `;
         } else {
-          // Current player needs to review and confirm or dispute
-          const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
           modalContent = `
             <div class="modal-icon-wrap" style="color: var(--cyan); background: rgba(25, 201, 255, 0.1);">
               <svg class="i" viewBox="0 0 24 24">
@@ -1053,9 +1063,9 @@ const MatchesView = {
                 <path d="M8 8h8M8 12h8M8 16h5"/>
               </svg>
             </div>
-            <h3 style="color: #ffffff;">${this.escape(tr('ui.matches.confirmScore', 'Natijani tasdiqlash'))}</h3>
+            <h3 style="color: #ffffff;">${this.escape(this.tr('ui.matches.confirmScore', 'Natijani tasdiqlash'))}</h3>
             <div style="background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 12px; margin: 10px 0;">
-              <div style="font-size: 12px; color: var(--muted);">${this.escape(tr('ui.matches.enteredScore', 'Kiritilgan hisob'))}:</div>
+              <div style="font-size: 12px; color: var(--muted);">${this.escape(this.tr('ui.matches.enteredScore', 'Kiritilgan hisob'))}:</div>
               <div style="font-size: 32px; font-weight: 700; color: #ffffff; letter-spacing: 2px; margin: 4px 0;">
                 ${match.home_score} - ${match.away_score}
               </div>
@@ -1066,22 +1076,22 @@ const MatchesView = {
             <div class="match-penalty-warn-box" id="matchConfirmPenaltyWarn" role="note">
               <span class="match-penalty-warn-icon">${UI.icon('alert-triangle', 16)}</span>
               <div class="match-penalty-warn-text">
-                <strong>${this.escape(tr('ui.matches.penaltyWarningTitle', 'Muhim eslatma (-3 ochko)'))}</strong>
-                <span>${this.escape(tr('ui.matches.penaltyWarningText', "Yutqazgan o'yinni 2 marta qasddan tasdiqlamasangiz, jadvaldan -3 ochko ayiriladi!"))}</span>
+                <strong>${this.escape(this.tr('ui.matches.penaltyWarningTitle', 'Muhim eslatma (-3 ochko)'))}</strong>
+                <span>${this.escape(this.tr('ui.matches.penaltyWarningText', "Yutqazgan o'yinni 2 marta qasddan tasdiqlamasangiz, jadvaldan -3 ochko ayiriladi!"))}</span>
               </div>
             </div>
             ${safeScreenshotUrl ? `
               <div style="text-align: left; margin: 12px 0;">
-                <label class="form-label" style="color: #ffffff;">${this.escape(tr('ui.matches.attachedScreenshot', 'Biriktirilgan skrinshot'))}:</label>
-                <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
+                <label class="form-label" style="color: #ffffff;">${this.escape(this.tr('ui.matches.attachedScreenshot', 'Biriktirilgan skrinshot'))}:</label>
+                <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="${this.escape(this.tr('ui.matches.matchScreenshotTitle', "O'yin skrinshoti"))}" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
               </div>
             ` : ''}
             <div style="display: flex; gap: 10px; margin-top: 16px;">
               <button class="pill on" onclick="MatchesView.confirmResult(${match.id})" id="confirmBtn_${match.id}" type="button" style="flex: 1;">
-                ${this.escape(tr('ui.matches.confirmBtn', 'Hisobni tasdiqlash'))}
+                ${this.escape(this.tr('ui.matches.confirmBtn', 'Hisobni tasdiqlash'))}
               </button>
               <button class="pill" onclick="MatchesView.disputeResult(${match.id})" type="button" style="color: var(--loss); border-color: rgba(255, 77, 109, 0.3);">
-                ${this.escape(tr('ui.matches.disputeBtn', "Rad etish / E'tiroz"))}
+                ${this.escape(this.tr('ui.matches.disputeBtn', "Rad etish / E'tiroz"))}
               </button>
             </div>
           `;
@@ -1097,27 +1107,27 @@ const MatchesView = {
               <line x1="12" y1="17" x2="12.01" y2="17"/>
             </svg>
           </div>
-          <h3 style="color: #ffffff;">Admin ko‘rib chiqishi kutilmoqda</h3>
+          <h3 style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalDisputedTitle', "Admin ko'rib chiqishi kutilmoqda"))}</h3>
           <div style="font-size: 26px; font-weight: 700; color: #ffffff; margin: 6px 0;">
-            ${match.home_score !== null && match.away_score !== null ? `${match.home_score} - ${match.away_score}` : 'E\'tiroz bildirilgan'}
+            ${match.home_score !== null && match.away_score !== null ? `${match.home_score} - ${match.away_score}` : this.escape(this.tr('ui.matches.modalDisputedNoScore', "E'tiroz bildirilgan"))}
           </div>
           <p style="color: var(--muted); font-size: 13.5px; line-height: 1.5;">
-            Ushbu uchrashuv natijasi rad etilgan. Hozirda liga admini natija va skrinshotni ko‘rib chiqmoqda.<br>
-            <span style="font-size: 12px; color: var(--loss);">Turnir jadvali admin qaror qabul qilguncha o‘zgarmaydi.</span>
+            ${this.escape(this.tr('ui.matches.modalDisputedDesc', "Ushbu uchrashuv natijasi rad etilgan. Hozirda liga admini natija va skrinshotni ko'rib chiqmoqda."))}<br>
+            <span style="font-size: 12px; color: var(--loss);">${this.escape(this.tr('ui.matches.modalDisputedNote', "Turnir jadvali admin qaror qabul qilguncha o'zgarmaydi."))}</span>
           </p>
           ${match.dispute_reason ? `
             <div style="background: rgba(255, 77, 109, 0.08); border: 1px solid rgba(255, 77, 109, 0.2); border-radius: 8px; padding: 8px 12px; margin: 10px 0; text-align: left; font-size: 12px; color: #ff8597;">
-              <b>Sabab:</b> ${this.escape(match.dispute_reason)}
+              <b>${this.escape(this.tr('ui.matches.modalDisputedReason', 'Sabab:'))}</b> ${this.escape(match.dispute_reason)}
             </div>
           ` : ''}
           ${safeScreenshotUrl ? `
             <div style="text-align: left; margin: 12px 0;">
-              <label class="form-label" style="color: #ffffff;">Yuklangan skrinshot:</label>
-              <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="Skrinshot" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
+              <label class="form-label" style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalUploadedShot', 'Yuklangan skrinshot:'))}</label>
+              <img src="${this.escape(safeScreenshotUrl)}" class="screenshot-preview-thumb" alt="${this.escape(this.tr('ui.matches.matchScreenshotTitle', "O'yin skrinshoti"))}" style="max-height: 180px; width: 100%; object-fit: contain; background: #000; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;" onclick="MatchesView.openCurrentScreenshot()" />
             </div>
           ` : ''}
           <button class="pill on" onclick="MatchesView.closeModal()" type="button" style="width: 100%;">
-            Tushundim
+            ${this.escape(this.tr('ui.common.understood', 'Tushundim'))}
           </button>
         `;
       }
@@ -1127,21 +1137,21 @@ const MatchesView = {
           <div class="modal-icon-wrap" style="color: #fbbf24; background: rgba(251, 191, 36, 0.14);">
             ${UI.icon('clock', 24)}
           </div>
-          <h3 style="color: #ffffff;">O'yin qoldirilgan</h3>
+          <h3 style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalPostponedTitle', "O'yin qoldirilgan"))}</h3>
           <div style="font-size: 16px; font-weight: 700; color: #ffffff; margin: 6px 0;">
             ${this.escape(match.home_club_name || match.home_player_name)} vs ${this.escape(match.away_club_name || match.away_player_name)}
           </div>
           <p style="color: var(--muted); font-size: 13px; line-height: 1.5; margin-bottom: 14px;">
-            Ushbu ${match.round}-tur uchrashuvi har ikki o'yinchi roziligi bilan qoldirilgan (0 ochko; tur rasmida <b>QOLDIRILDI</b> deb ko'rsatiladi).
+            ${this.escape(this.tr('ui.matches.modalPostponedDesc', `Ushbu ${match.round}-tur uchrashuvi har ikki o'yinchi roziligi bilan qoldirilgan.`, { round: match.round }))}
           </p>
           ${isParticipant ? `
             <button type="button" class="pill on" style="width:100%;margin-bottom:8px;" onclick="MatchesView.openPostponedScoreEntry(${match.id})">
               ${UI.icon('camera', 14)}
-              <span>O'yinni o'ynadik — Natija kiritish</span>
+              <span>${this.escape(this.tr('ui.matches.postponedEnterBtn', "O'yinni o'ynadik — Natija kiritish"))}</span>
             </button>
           ` : ''}
           <button class="pill" onclick="MatchesView.closeModal()" type="button" style="width: 100%;">
-            Yopish
+            ${this.escape(this.tr('ui.common.close', 'Yopish'))}
           </button>
         `;
       }
@@ -1155,11 +1165,11 @@ const MatchesView = {
             <div class="modal-postpone-info">
               ${UI.icon('clock', 14)}
               <span>
-                ${oppPostponeReq && !myPostponeReq
-                  ? "Raqibingiz o'yinni qoldirishni so'radi! Siz ham bossangiz o'yin qoldiriladi."
+                ${this.escape(oppPostponeReq && !myPostponeReq
+                  ? this.tr('ui.matches.modalPostponeOppAskedNote', "Raqibingiz o'yinni qoldirishni so'radi! Siz ham bossangiz o'yin qoldiriladi.")
                   : myPostponeReq
-                    ? "Siz qoldirish so'rovini yubordingiz (1/2). Raqib tasdiqlashi kutilmoqda."
-                    : "O'ynay olmasangiz: ikkala o'yinchi ham bossa o'yin qoldiriladi."}
+                    ? this.tr('ui.matches.modalPostponeSentNote', "Siz qoldirish so'rovini yubordingiz (1/2). Raqib tasdiqlashi kutilmoqda.")
+                    : this.tr('ui.matches.modalPostponeDefaultNote', "O'ynay olmasangiz: ikkala o'yinchi ham bossa o'yin qoldiriladi."))}
               </span>
             </div>
             <button
@@ -1170,10 +1180,12 @@ const MatchesView = {
               onclick="MatchesView.togglePostponeVote(${match.id}, ${myPostponeReq ? 'true' : 'false'})"
             >
               ${UI.icon('clock', 14)}
-              <span>${oppPostponeReq && !myPostponeReq ? "O'yinni qoldirishni tasdiqlash (2/2)" : (myPostponeReq ? "Qoldirish so'rovini bekor qilish" : "O'yinni qoldirish")}</span>
+              <span>${this.escape(oppPostponeReq && !myPostponeReq ? this.tr('ui.matches.modalPostponeConfirm22', "O'yinni qoldirishni tasdiqlash (2/2)") : (myPostponeReq ? this.tr('ui.matches.modalPostponeCancelReq', "Qoldirish so'rovini bekor qilish") : this.tr('ui.matches.postponeBtn', "O'yinni qoldirish")))}</span>
             </button>
           </div>
         ` : '';
+
+        const mySideLbl = isHome ? this.tr('ui.common.home', 'Mezbon') : this.tr('ui.common.away', 'Mehmon');
 
         modalContent = `
           <div class="modal-icon-wrap" style="color: var(--cyan); background: rgba(25, 201, 255, 0.1);">
@@ -1181,18 +1193,18 @@ const MatchesView = {
               <path d="M12 5v14M5 12h14"/>
             </svg>
           </div>
-          <h3 style="color: #ffffff;">Natija kiritish</h3>
+          <h3 style="color: #ffffff;">${this.escape(this.tr('ui.matches.submitScore', 'Natija kiritish'))}</h3>
           <p style="margin-bottom: 12px; color: var(--muted);">
             ${this.escape(match.home_player_name)} <span style="color: var(--muted); font-size: 12px;">vs</span> ${this.escape(match.away_player_name)}<br>
             <span style="font-size: 12px; color: var(--cyan); font-weight: 600;">
-              Siz: ${this.escape(myName)} (${isHome ? 'Mezbon' : 'Mehmon'})
+              ${this.escape(this.tr('ui.matches.modalEntryYou', `Siz: ${myName} (${mySideLbl})`, { name: myName, side: mySideLbl }))}
             </span>
           </p>
 
           <form id="matchEntryForm" onsubmit="MatchesView.submitResult(event, ${match.id}, ${isHome})">
             <!-- 1. Screenshot Upload with Dropzone / Shimmer -->
             <div class="form-group" style="text-align: left;">
-              <label class="form-label" style="color: #ffffff;">1. O'yin skrinshoti (Majburiy):</label>
+              <label class="form-label" style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalShotLabel', "1. O'yin skrinshoti (Majburiy):"))}</label>
               <div class="upload-dropzone" id="uploadDropArea" onclick="document.getElementById('matchScreenshotFile').click()" style="border: 1px dashed rgba(255,255,255,0.2); border-radius: 8px; cursor: pointer; text-align: center; background: rgba(255,255,255,0.02); padding: 12px;">
                 <input 
                   type="file" 
@@ -1208,12 +1220,12 @@ const MatchesView = {
                     <circle cx="8.5" cy="8.5" r="1.5"/>
                     <polyline points="21 15 16 10 5 21"/>
                   </svg>
-                  <div style="font-size: 13.5px; font-weight: 600; color: #ffffff;">Skrinshotni tanlang</div>
-                  <div style="font-size: 11.5px; color: var(--muted); margin-top: 2px;">JPG, PNG yoki WebP</div>
+                  <div style="font-size: 13.5px; font-weight: 600; color: #ffffff;">${this.escape(this.tr('ui.matches.modalPickShot', 'Skrinshotni tanlang'))}</div>
+                  <div style="font-size: 11.5px; color: var(--muted); margin-top: 2px;">${this.escape(this.tr('ui.matches.modalShotFormats', 'JPG, PNG yoki WebP'))}</div>
                 </div>
                 <div id="uploadLoadingArea" style="display:none; padding: 10px 0;">
                   <div class="spinner"></div>
-                  <div style="font-size: 12px; color: var(--cyan); font-weight: 600;">Skrinshot yuklanmoqda...</div>
+                  <div style="font-size: 12px; color: var(--cyan); font-weight: 600;">${this.escape(this.tr('ui.matches.modalShotUploading', 'Skrinshot yuklanmoqda...'))}</div>
                 </div>
                 <img id="filePreviewImg" class="screenshot-preview-thumb" style="display:none; max-height: 160px; width: 100%; object-fit: contain; background: #000; border-radius: 8px;" />
               </div>
@@ -1222,7 +1234,7 @@ const MatchesView = {
             <!-- 2. Goals Entry: Men urgan va Men o'tkazgan -->
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px; text-align: left;">
               <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label" style="color: #ffffff;">Men urgan gollar:</label>
+                <label class="form-label" style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalMyGoals', 'Men urgan gollar:'))}</label>
                 <input 
                   type="number" 
                   id="myGoalsInput" 
@@ -1237,7 +1249,7 @@ const MatchesView = {
               </div>
 
               <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label" style="color: #ffffff;">Men o'tkazgan:</label>
+                <label class="form-label" style="color: #ffffff;">${this.escape(this.tr('ui.matches.modalOppGoals', "Men o'tkazgan:"))}</label>
                 <input 
                   type="number" 
                   id="oppGoalsInput" 
@@ -1255,7 +1267,7 @@ const MatchesView = {
             <!-- 3. Live Score Preview -->
             <div style="background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; padding: 10px; margin-bottom: 14px; text-align: center;">
               <div style="font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase;">
-                Hisob ko'rinishi
+                ${this.escape(this.tr('ui.matches.modalScorePreview', "Hisob ko'rinishi"))}
               </div>
               <div style="font-size: 26px; font-weight: 700; color: #ffffff; letter-spacing: 2px; margin: 2px 0;" id="liveScorePreview">
                 0 - 0
@@ -1267,7 +1279,7 @@ const MatchesView = {
 
             <!-- Submit Button -->
             <button type="submit" id="submitResultBtn" class="pill on" style="width: 100%;">
-              Natijani yuborish
+              ${this.escape(this.tr('ui.matches.submitBtn', 'Natijani yuborish'))}
             </button>
           </form>
           ${postponeBlockHtml}
@@ -1286,7 +1298,7 @@ const MatchesView = {
       document.body.insertAdjacentHTML('beforeend', modalHtml);
 
     } catch (err) {
-      UI.toast("Uchrashuv ma'lumotlarini yuklab bo'lmadi: " + (err.message || 'Xatolik'), 'error');
+      UI.toast(`${this.tr('ui.matches.modalLoadError', "Uchrashuv ma'lumotlarini yuklab bo'lmadi")}: ` + (err.message || ''), 'error');
     }
   },
 
@@ -1304,7 +1316,7 @@ const MatchesView = {
         previewImg.style.display = 'block';
       }
       if (dropContent) {
-        dropContent.innerHTML = `<span style="font-size: 11.5px; color: #2de08a;">Tanlandi: ${this.escape(file.name)}</span>`;
+        dropContent.innerHTML = `<span style="font-size: 11.5px; color: #2de08a;">${this.escape(this.tr('ui.matches.adminSelectedFile', `Tanlandi: ${file.name}`, { name: file.name }))}</span>`;
       }
     }
   },
@@ -1312,8 +1324,8 @@ const MatchesView = {
   updateAdminScorePreview() {
     const h = parseInt(document.getElementById('adminHomeScore')?.value || '0', 10);
     const a = parseInt(document.getElementById('adminAwayScore')?.value || '0', 10);
-    const homeName = this.currentMatch?.home_player_name || 'Mezbon';
-    const awayName = this.currentMatch?.away_player_name || 'Mehmon';
+    const homeName = this.currentMatch?.home_player_name || this.tr('ui.common.home', 'Mezbon');
+    const awayName = this.currentMatch?.away_player_name || this.tr('ui.common.away', 'Mehmon');
     const scoreEl = document.getElementById('adminScorePreview');
     const teamsEl = document.getElementById('adminTeamsPreview');
     if (scoreEl) scoreEl.textContent = `${h} - ${a}`;
@@ -1330,36 +1342,33 @@ const MatchesView = {
     const awayScore = parseInt(awayScoreInput?.value || '0', 10);
     let status = statusSelect?.value || 'submitted';
 
-    // If status is 'scheduled', saving score sends it as 'submitted' for dual confirmation
     if (status === 'scheduled') {
       status = 'submitted';
     }
 
     if (isNaN(homeScore) || isNaN(awayScore) || homeScore < 0 || awayScore < 0) {
-      UI.toast("Hisob to'g'ri sonlarda kiritilishi shart.", 'warning');
+      UI.toast(this.tr('ui.matches.modalInvalidGoals', "Gollar sonini to'g'ri kiriting."), 'warning');
       return;
     }
 
     if (saveBtn) {
       saveBtn.disabled = true;
-      saveBtn.textContent = 'Saqlanmoqda...';
+      saveBtn.textContent = this.tr('ui.common.saving', 'Saqlanmoqda...');
     }
 
     try {
       let screenshotUrl = this.currentMatch?.screenshot_url || null;
 
-      // 1. Upload new screenshot if selected
       if (this.adminSelectedFile) {
-        if (saveBtn) saveBtn.textContent = 'Skrinshot yuklanmoqda...';
+        if (saveBtn) saveBtn.textContent = this.tr('ui.matches.modalShotUploading', 'Skrinshot yuklanmoqda...');
         const uploadRes = await API.uploadScreenshot(matchId, this.adminSelectedFile);
         if (uploadRes && uploadRes.screenshotUrl) {
           screenshotUrl = uploadRes.screenshotUrl;
         }
       }
 
-      if (saveBtn) saveBtn.textContent = 'Baza yangilanmoqda...';
+      if (saveBtn) saveBtn.textContent = this.tr('ui.matches.adminUpdatingDb', 'Baza yangilanmoqda...');
 
-      // 2. Save directly via verified Admin API
       await API.adminUpdateMatchScore(matchId, {
         home_score: homeScore,
         away_score: awayScore,
@@ -1376,18 +1385,18 @@ const MatchesView = {
       }
 
       if (status === 'submitted') {
-        UI.toast("Uchrashuv natijasi saqlandi! Tasdiqlash so‘rovi yuborildi.", 'success', 4500);
+        UI.toast(this.tr('ui.matches.adminSavedSubmitted', "Uchrashuv natijasi saqlandi! Tasdiqlash so'rovi yuborildi."), 'success', 4500);
       } else {
-        UI.toast("Uchrashuv ma'lumotlari saqlandi va turnir jadvali yangilandi!", 'success');
+        UI.toast(this.tr('ui.matches.adminSavedFinished', "Uchrashuv ma'lumotlari saqlandi va turnir jadvali yangilandi!"), 'success');
       }
 
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       if (saveBtn) {
         saveBtn.disabled = false;
-        saveBtn.textContent = 'Natijani saqlash';
+        saveBtn.textContent = this.tr('ui.matches.adminSaveBtn', 'Natijani saqlash');
       }
-      UI.toast(err.message || "Uchrashuvni saqlashda xatolik yuz berdi", 'error');
+      UI.toast(err.message || this.tr('ui.matches.adminSaveError', 'Uchrashuvni saqlashda xatolik yuz berdi'), 'error');
     }
   },
 
@@ -1414,8 +1423,8 @@ const MatchesView = {
   updateLivePreview(isHome) {
     const myG = parseInt(document.getElementById('myGoalsInput')?.value || '0', 10);
     const oppG = parseInt(document.getElementById('oppGoalsInput')?.value || '0', 10);
-    const homeName = this.currentMatch?.home_player_name || 'Mezbon';
-    const awayName = this.currentMatch?.away_player_name || 'Mehmon';
+    const homeName = this.currentMatch?.home_player_name || this.tr('ui.common.home', 'Mezbon');
+    const awayName = this.currentMatch?.away_player_name || this.tr('ui.common.away', 'Mehmon');
 
     const homeG = isHome ? myG : oppG;
     const awayG = isHome ? oppG : myG;
@@ -1438,18 +1447,18 @@ const MatchesView = {
     const dropContent = document.getElementById('dropzoneContent');
 
     if (!fileInput || !fileInput.files[0]) {
-      UI.toast("Iltimos, o'yin skrinshotini tanlang (Majburiy).", 'warning');
+      UI.toast(this.tr('ui.matches.modalShotRequired', "Iltimos, o'yin skrinshotini tanlang (Majburiy)."), 'warning');
       return;
     }
 
     if (isNaN(myGoals) || isNaN(oppGoals) || myGoals < 0 || oppGoals < 0) {
-      UI.toast("Gollar sonini to'g'ri kiriting.", 'warning');
+      UI.toast(this.tr('ui.matches.modalInvalidGoals', "Gollar sonini to'g'ri kiriting."), 'warning');
       return;
     }
 
     if (submitBtn) {
       submitBtn.disabled = true;
-      submitBtn.textContent = 'Skrinshot yuklanmoqda...';
+      submitBtn.textContent = this.tr('ui.matches.modalShotUploading', 'Skrinshot yuklanmoqda...');
     }
     if (loadingArea) loadingArea.style.display = 'block';
     if (dropContent) dropContent.style.display = 'none';
@@ -1458,13 +1467,11 @@ const MatchesView = {
     const awayScore = isHome ? oppGoals : myGoals;
 
     try {
-      // 1. Upload screenshot
       const uploadRes = await API.uploadScreenshot(matchId, fileInput.files[0]);
       const screenshotUrl = uploadRes.screenshotUrl;
 
-      if (submitBtn) submitBtn.textContent = 'Natija saqlanmoqda...';
+      if (submitBtn) submitBtn.textContent = this.tr('ui.matches.modalSavingResult', 'Natija saqlanmoqda...');
 
-      // 2. Submit score
       await API.submitResult(matchId, {
         home_score: homeScore,
         away_score: awayScore,
@@ -1475,16 +1482,16 @@ const MatchesView = {
 
       this.closeModal();
       await this.loadMatches();
-      UI.toast("Natija muvaffaqiyatli kiritildi! Raqib tasdiqlashi uchun yuborildi.", 'success', 4200);
+      UI.toast(this.tr('ui.matches.modalResultSentToast', "Natija muvaffaqiyatli kiritildi! Raqib tasdiqlashi uchun yuborildi."), 'success', 4200);
 
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Natijani yuborish';
+        submitBtn.textContent = this.tr('ui.matches.submitBtn', 'Natijani yuborish');
       }
       if (loadingArea) loadingArea.style.display = 'none';
-      UI.toast(err.message || "Natijani yuborishda xatolik yuz berdi", 'error');
+      UI.toast(err.message || this.tr('ui.matches.modalResultSendError', 'Natijani yuborishda xatolik yuz berdi'), 'error');
     }
   },
 
@@ -1492,11 +1499,11 @@ const MatchesView = {
     const btn = document.getElementById(`confirmBtn_${matchId}`);
     if (btn) {
       btn.disabled = true;
-      btn.textContent = 'Tasdiqlanmoqda...';
+      btn.textContent = this.tr('ui.matches.timeConfirming', 'Tasdiqlanmoqda...');
     }
 
     try {
-      const res = await API.confirmResult(matchId);
+      await API.confirmResult(matchId);
       try { window.TelegramService?.haptic('success'); } catch (e) {}
 
       this.lastConfirmedMatchId = matchId;
@@ -1504,9 +1511,8 @@ const MatchesView = {
       await this.loadMatches();
 
       if (window.App) App.refreshStandings();
-      UI.toast(res.message || "Uchrashuv natijasi rasman tasdiqlandi!", 'success', 4200);
+      UI.toast(this.tr('ui.matches.modalConfirmSuccess', 'Uchrashuv natijasi rasman tasdiqlandi!'), 'success', 4200);
 
-      // Clear pulse after 700ms
       setTimeout(() => {
         this.lastConfirmedMatchId = null;
       }, 700);
@@ -1515,32 +1521,32 @@ const MatchesView = {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       if (btn) {
         btn.disabled = false;
-        btn.textContent = 'Hisobni tasdiqlash';
+        btn.textContent = this.tr('ui.matches.confirmBtn', 'Hisobni tasdiqlash');
       }
-      UI.toast(err.message || "Tasdiqlashda xatolik", 'error');
+      UI.toast(err.message || this.tr('ui.matches.modalConfirmError', 'Tasdiqlashda xatolik'), 'error');
     }
   },
 
   async disputeResult(matchId) {
     const reason = await UI.prompt(
-      "E'tiroz sababini kiriting (masalan: hisob noto'g'ri):",
+      this.tr('ui.matches.modalDisputePromptMsg', "E'tiroz sababini kiriting (masalan: hisob noto'g'ri):"),
       '',
       {
-        title: "E'tiroz bildirish",
-        placeholder: "Sababni yozing...",
-        confirmText: 'Yuborish'
+        title: this.tr('ui.matches.modalDisputePromptTitle', "E'tiroz bildirish"),
+        placeholder: this.tr('ui.matches.modalDisputePromptPlaceholder', 'Sababni yozing...'),
+        confirmText: this.tr('ui.common.submit', 'Yuborish')
       }
     );
     if (reason === null) return;
 
     try {
-      const res = await API.disputeResult(matchId, reason.trim() || "Noma'lum e'tiroz");
+      await API.disputeResult(matchId, reason.trim() || this.tr('ui.matches.modalDisputedNoScore', "E'tiroz bildirilgan"));
       try { window.TelegramService?.haptic('warning'); } catch (e) {}
       this.closeModal();
       await this.loadMatches();
-      UI.toast(res.message || "E'tiroz qabul qilindi va adminga yuborildi.", 'warning', 4200);
+      UI.toast(this.tr('ui.matches.modalDisputeSuccess', "E'tiroz qabul qilindi va adminga yuborildi."), 'warning', 4200);
     } catch (err) {
-      UI.toast(err.message || "Xatolik yuz berdi", 'error');
+      UI.toast(err.message || this.tr('ui.common.errorOccurred', 'Xatolik yuz berdi'), 'error');
     }
   },
 
@@ -1551,12 +1557,12 @@ const MatchesView = {
 
   async togglePostponeVote(matchId, cancel = false) {
     const confirmText = cancel
-      ? "O'yinni qoldirish bo'yicha so'rovingizni bekor qilasizmi?"
-      : "Ushbu o'yinni qoldirishni tasdiqlaysizmi? Har ikki o'yinchi ham bossa o'yin qoldiriladi va admin ham xabardor qilinadi.";
+      ? this.tr('ui.matches.modalPostponeConfirmCancelMsg', "O'yinni qoldirish bo'yicha so'rovingizni bekor qilasizmi?")
+      : this.tr('ui.matches.modalPostponeConfirmMsg', "Ushbu o'yinni qoldirishni tasdiqlaysizmi?");
     const ok = await UI.confirm(confirmText, {
-      title: cancel ? "So'rovni bekor qilish" : "O'yinni qoldirish",
-      confirmText: cancel ? "Bekor qilish" : "O'yinni qoldirish",
-      cancelText: "Yopish",
+      title: cancel ? this.tr('ui.matches.modalPostponeConfirmCancelTitle', "So'rovni bekor qilish") : this.tr('ui.matches.modalPostponeConfirmTitle', "O'yinni qoldirish"),
+      confirmText: cancel ? this.tr('ui.common.cancel', 'Bekor qilish') : this.tr('ui.matches.postponeBtn', "O'yinni qoldirish"),
+      cancelText: this.tr('ui.common.close', 'Yopish'),
       danger: !cancel
     });
     if (!ok) return;
@@ -1566,10 +1572,10 @@ const MatchesView = {
       try { window.TelegramService?.haptic(res.postponed ? 'warning' : 'success'); } catch (e) {}
       this.closeModal();
       await this.loadMatches();
-      UI.toast(res.message || "O'yin holati yangilandi!", res.postponed ? 'warning' : 'success', 4500);
+      UI.toast(this.tr('ui.matches.modalPostponeUpdated', res.message || "O'yin holati yangilandi!"), res.postponed ? 'warning' : 'success', 4500);
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
-      UI.toast(err.message || "O'yinni qoldirishda xatolik", 'error', 4000);
+      UI.toast(err.message || this.tr('ui.matches.modalPostponeError', "O'yinni qoldirishda xatolik"), 'error', 4000);
     }
   },
 

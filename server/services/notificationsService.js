@@ -589,32 +589,35 @@ async function notifyCupDraw(cupId, deadlineLabel = null) {
         for (const team of allTeams) {
           const tg = String(team.telegramId || '').trim();
           if (!/^\d+$/.test(tg)) continue;
+          const lang = getUserLang(db, tg);
+          const localizedCup = t(lang, cup.type === 'ucl' ? 'bot.cupUcl' : 'bot.cupChallenge');
           const rivals = allTeams
-            .filter(t => t.id !== team.id)
-            .map(t => formatClubWithUserHtml(t))
+            .filter(tm => tm.id !== team.id)
+            .map(tm => formatClubWithUserHtml(tm))
             .join(', ');
           const first = firstMatchMap.get(team.id);
           const firstOppStr = first ? formatClubWithUserHtml(first.opp) : '—';
 
-          const text =
-            `🏆 <b>${escapeHtml(cupTitle)} qur'asi tashlandi!</b>\n\n` +
-            `Siz <b>${escapeHtml(gName)}-guruhga</b> tushdingiz.\n` +
-            `Guruhdagi raqiblaringiz: ${rivals}\n` +
-            `1-tur raqibi: ${firstOppStr}, muddat: <b>${escapeHtml(dlText)}</b> gacha.`;
+          const text = t(lang, 'bot.cupDrawGroup', {
+            cup: escapeHtml(localizedCup),
+            group: escapeHtml(gName),
+            rivals,
+            firstOpp: firstOppStr,
+            deadline: escapeHtml(dlText)
+          });
 
           const rows = [];
           if (first?.opp) {
-            const dmBtn = buildOpponentDmButton(first.opp);
+            const dmBtn = buildOpponentDmButton(first.opp, lang);
             if (dmBtn) rows.push([dmBtn]);
           }
-          rows.push(buildOpenAppRow());
+          rows.push(buildOpenAppRow('', lang));
           batch.push({ telegramId: tg, text, replyMarkup: { inline_keyboard: rows } });
         }
       }
     } else {
-      const stageNames = { r16: '1/8 Final', qf: 'Chorak final', semi: 'Yarim final', final: 'Final' };
+      const stageKeys = { r16: 'bot.stageR16', qf: 'bot.stageQF', semi: 'bot.stageSF', final: 'bot.stageFinal' };
       for (const m of cupMatches) {
-        const stageLabel = stageNames[m.stage] || 'Pley-off';
         const pairs = [
           {
             tg: m.home_tg,
@@ -628,14 +631,19 @@ async function notifyCupDraw(cupId, deadlineLabel = null) {
         for (const rec of pairs) {
           const tg = String(rec.tg || '').trim();
           if (!/^\d+$/.test(tg)) continue;
-          const text =
-            `🏆 <b>${escapeHtml(cupTitle)} — ${escapeHtml(stageLabel)} qur'asi!</b>\n\n` +
-            `Raqibingiz: ${formatClubWithUserHtml(rec.opp)}\n` +
-            `Muddat: <b>${escapeHtml(dlText)}</b> gacha.`;
+          const lang = getUserLang(db, tg);
+          const localizedCup = t(lang, cup.type === 'ucl' ? 'bot.cupUcl' : 'bot.cupChallenge');
+          const localizedStage = stageKeys[m.stage] ? t(lang, stageKeys[m.stage]) : 'Playoff';
+          const text = t(lang, 'bot.cupDrawKnockout', {
+            cup: escapeHtml(localizedCup),
+            stage: escapeHtml(localizedStage),
+            opponent: formatClubWithUserHtml(rec.opp),
+            deadline: escapeHtml(dlText)
+          });
           const rows = [];
-          const dmBtn = buildOpponentDmButton(rec.opp);
+          const dmBtn = buildOpponentDmButton(rec.opp, lang);
           if (dmBtn) rows.push([dmBtn]);
-          rows.push(buildOpenAppRow());
+          rows.push(buildOpenAppRow('', lang));
           batch.push({ telegramId: tg, text, replyMarkup: { inline_keyboard: rows } });
         }
       }
@@ -708,14 +716,20 @@ async function notifyPlayoffBracketDraw(bracket, deadlineLabel = null) {
         const tg = String(rec.tg || '').trim();
         if (!/^\d+$/.test(tg) || seenTg.has(tg)) continue;
         seenTg.add(tg);
-        const text =
-          `🏆 <b>${escapeHtml(title)} — ${escapeHtml(activeStage.label)} qur'asi!</b>\n\n` +
-          `Raqibingiz: ${formatClubWithUserHtml(rec.opp)}\n` +
-          `Muddat: <b>${escapeHtml(dlText)}</b> gacha.`;
+        const lang = getUserLang(db, tg);
+        const localizedTitle = t(lang, bracket.type === 'CHALLENGE' ? 'bot.cupChallenge' : 'bot.cupUcl');
+        const stageKeyMap = { R16: 'bot.stageR16', QF: 'bot.stageQF', SF: 'bot.stageSF', FINAL: 'bot.stageFinal' };
+        const localizedStage = stageKeyMap[activeStage.key] ? t(lang, stageKeyMap[activeStage.key]) : activeStage.label;
+        const text = t(lang, 'bot.cupDrawKnockout', {
+          cup: escapeHtml(localizedTitle),
+          stage: escapeHtml(localizedStage),
+          opponent: formatClubWithUserHtml(rec.opp),
+          deadline: escapeHtml(dlText)
+        });
         const rows = [];
-        const dmBtn = buildOpponentDmButton(rec.opp);
+        const dmBtn = buildOpponentDmButton(rec.opp, lang);
         if (dmBtn) rows.push([dmBtn]);
-        rows.push(buildOpenAppRow());
+        rows.push(buildOpenAppRow('', lang));
         batch.push({ telegramId: tg, text, replyMarkup: { inline_keyboard: rows } });
       }
     }
@@ -850,6 +864,9 @@ async function notifyMatchDisputed(match, disputerIsHome, reasonText = '') {
     const otherTg = disputerIsHome ? match.away_tg : match.home_tg;
     if (otherTg && /^\d+$/.test(String(otherTg))) {
       const otherLang = getUserLang(db, otherTg);
+      const otherReasonLine = reasonText
+        ? t(otherLang, 'bot.reasonLabel', { reason: escapeHtml(reasonText) })
+        : '';
       const otherMsgText = t(otherLang, 'bot.scoreDisputed', {
         league: escapeHtml(leagueName),
         round: match.round,
@@ -857,7 +874,7 @@ async function notifyMatchDisputed(match, disputerIsHome, reasonText = '') {
         away: awayTag,
         score: escapeHtml(scoreStr),
         disputer: disputerTag,
-        reasonLine
+        reasonLine: otherReasonLine
       });
       await safeSendDm(otherTg, otherMsgText, {
         inline_keyboard: [buildOpenAppRow(`match_id=${match.id}&view=matches`, otherLang)]

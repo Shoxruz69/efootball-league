@@ -49,8 +49,45 @@ const DEFAULT_LEAGUE_RULES = `EFOOTBALL SUPERLIGA — RASMIY REGLAMENT
 • Liga chempioni (A, B, C, D): Yarim mavsum bepul VIP + 🥇 Amaldagi Liga Chempioni ko'chma nishoni.
 • Chellenj Liga g'olibi: Yarim mavsum bepul VIP + 🥈 Amaldagi Chellenj G'olibi ko'chma nishoni + keyingi mavsum Chempionlar Ligasiga to'g'ridan-to'g'ri yo'llanma.
 • Ko'chma nishon qoidasi: Barcha chempionlik nishonlari umrbod berilmaydi — faqat amaldagi g'olibda turadi va keyingi mavsum yangi chempion aniqlangach unga o'tadi.
-• VIP imkoniyatlari (10 000 so'm / yarim mavsum · 20 000 so'm / 1 mavsum): kelajak turlarni oldindan ko'rish (skrinshot bloklangan), o'yinni ko'chirish so'rovi (yarim mavsumda 2 marta / 1 mavsumda 4 marta), mavsumlararo liga va klubni birinchi bo'lib tanlash, profilda va jadvalda oltin 👑 VIP ramkasi.
+• VIP imkoniyatlari: kelajak turlarni oldindan ko'rish (skrinshot bloklangan), o'yinni ko'chirish so'rovi (yarim mavsumda 2 marta / 1 mavsumda 4 marta), mavsumlararo liga va klubni birinchi bo'lib tanlash, profilda va jadvalda oltin 👑 VIP ramkasi.
 • Barcha ishtirokchilar reglamentga amal qilishi shart. Bahsli vaziyatlarda yakuniy qarorni admin qabul qiladi.`;
+
+const DEFAULT_LEAGUE_RULES_PT = `EFOOTBALL SUPERLIGA — REGULAMENTO OFICIAL
+
+1. FORMATO E SISTEMA DAS LIGAS
+• Liga A: 14 clubes em turno e returno (2 turnos, 26 rodadas).
+• Ligas B, C e D: 10 clubes em cada liga, turno único (9 rodadas).
+• Cada rodada tem prazo oficial de 24 horas (1 dia).
+• Ao final da temporada, em cada liga, os 1º–4º colocados avançam para a Liga dos Campeões (ChL) e os 5º–8º colocados disputam a Liga Challenge.
+
+2. CONFIGURAÇÕES DA PARTIDA
+• Tempo de jogo: 10 minutos
+• Prorrogação / Pênaltis: Não
+• Condição dos jogadores: Alta
+• Substituições: 6
+
+3. REALIZAÇÃO DAS PARTIDAS E ENVIO DE PLACAR
+• Os dois jogadores devem combinar o horário e disputar a partida dentro do prazo de 24 horas.
+• Após o apito final, o placar deve ser enviado com print no app/bot e será registrado na tabela após a confirmação do adversário.
+
+4. REGRAS IMPORTANTES DE PRAZO (DEADLINE)
+• Chamar o adversário pela primeira vez ("Go") com menos de 1 hora para o fim do prazo não dá direito a vitória por W.O. — os dois lados devem combinar o jogo com pelo menos 1 hora de antecedência.
+• Se um jogador chamar durante o dia e o adversário não entrar ou adiar para a noite e mesmo assim não jogar, quem chamou vence por W.O. (3:0).
+• Se o adversário adiar o jogo durante o dia e só chamar perto do fim do prazo quando o outro não puder mais entrar, a partida é considerada sem acordo e cancelada.
+
+5. DERROTA POR W.O. E ELIMINAÇÃO
+• Quem não comparecer à partida dentro do prazo recebe derrota técnica por W.O. (0:3).
+• O participante que acumular 3 derrotas por W.O. é eliminado da liga.
+
+6. PONTUAÇÃO, PENALIDADES, INSÍGNIAS ROTATIVAS E RECOMPENSAS VIP
+• Vitória — 3 pontos | Empate — 1 ponto | Derrota — 0 pontos.
+• Quem se recusar intencionalmente a confirmar uma derrota 2 vezes perde -3 pontos na tabela.
+• Campeão da Liga dos Campeões (ChL): 1 temporada de VIP grátis + 🏆 insígnia rotativa de Campeão Atual da ChL.
+• Campeão da Liga (A, B, C, D): Meia temporada de VIP grátis + 🥇 insígnia rotativa de Campeão Atual da Liga.
+• Campeão da Liga Challenge: Meia temporada de VIP grátis + 🥈 insígnia rotativa de Campeão Atual da Challenge + vaga direta na Liga dos Campeões da próxima temporada.
+• Regra das insígnias rotativas: nenhuma insígnia de campeão é vitalícia — ela permanece apenas com o atual detentor e passa automaticamente para o novo campeão na temporada seguinte.
+• Recursos VIP: visualização antecipada das próximas rodadas (com bloqueio de print), solicitação de adiamento de partida (2 vezes por meia temporada / 4 vezes por temporada completa), prioridade na escolha de liga e clube entre temporadas e moldura dourada 👑 VIP no perfil, tabela e cartão de estatísticas.
+• Todos os participantes devem cumprir o regulamento. Em casos de disputa, a decisão final cabe ao admin.`;
 
 const DEFAULT_DIVISIONS = [
   { code: 'A', name: 'A Liga', limit: 14, status: 'active' },
@@ -470,10 +507,12 @@ function ensureFourLeagues() {
   let rulesUpgraded = false;
   const existingRulesRow = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text'").get();
   const existingRulesStr = String(existingRulesRow?.value || '').trim();
-  const isLegacyUnmodifiedDefault = !existingRulesStr.includes("Ko'chma nishon qoidasi") && (
-    existingRulesStr.includes("Chempionlar Ligasi g'olibiga — 1 mavsum bepul VIP, Chellenj Liga g'olibiga — Yarim mavsum bepul VIP beriladi.") ||
-    (existingRulesStr.includes("EFOOTBALL SUPERLIGA — RASMIY REGLAMENT") && existingRulesStr.includes("6. OCHKO TIZIMI VA YAKUNIY QOIDALAR"))
-  );
+  const isLegacyUnmodifiedDefault = (
+    !existingRulesStr.includes("Ko'chma nishon qoidasi") && (
+      existingRulesStr.includes("Chempionlar Ligasi g'olibiga — 1 mavsum bepul VIP, Chellenj Liga g'olibiga — Yarim mavsum bepul VIP beriladi.") ||
+      (existingRulesStr.includes("EFOOTBALL SUPERLIGA — RASMIY REGLAMENT") && existingRulesStr.includes("6. OCHKO TIZIMI VA YAKUNIY QOIDALAR"))
+    )
+  ) || existingRulesStr.includes("VIP imkoniyatlari (10 000 so'm / yarim mavsum");
   if (!existingRulesStr || isLegacyUnmodifiedDefault) {
     db.prepare(`
       INSERT INTO system_settings (key, value) VALUES ('rules_text', ?)
@@ -489,8 +528,16 @@ function ensureFourLeagues() {
   return { rulesUpgraded };
 }
 
-function getRulesText() {
+function getRulesText(lang = 'uz') {
+  const isPt = String(lang || '').trim().toLowerCase().startsWith('pt');
   try {
+    if (isPt) {
+      const rowPt = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text_pt'").get();
+      if (rowPt && String(rowPt.value || '').trim()) {
+        return String(rowPt.value);
+      }
+      return DEFAULT_LEAGUE_RULES_PT;
+    }
     const row = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text'").get();
     if (row && String(row.value || '').trim()) {
       return String(row.value);
@@ -502,7 +549,7 @@ function getRulesText() {
       return String(leagueA.rules);
     }
   } catch (e) {}
-  return DEFAULT_LEAGUE_RULES;
+  return isPt ? DEFAULT_LEAGUE_RULES_PT : DEFAULT_LEAGUE_RULES;
 }
 
 function setRulesText(rawText) {
@@ -704,6 +751,7 @@ initSchema();
 backfillBotUsersFromParticipants();
 
 db.DEFAULT_LEAGUE_RULES = DEFAULT_LEAGUE_RULES;
+db.DEFAULT_LEAGUE_RULES_PT = DEFAULT_LEAGUE_RULES_PT;
 db.DEFAULT_DIVISIONS = DEFAULT_DIVISIONS;
 db.ensureFourLeagues = ensureFourLeagues;
 db.getRulesText = getRulesText;

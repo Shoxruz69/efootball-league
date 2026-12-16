@@ -2,15 +2,30 @@ const express = require('express');
 const router = express.Router();
 const db = require('../db');
 const { resolveLeague, listActiveDivisions } = require('../services/leagueHelper');
+const { normalizeLang } = require('../services/i18n');
 
-// Get current active league details with slots info (supports ?league=A|B|C|D)
-router.get('/current', (req, res) => {
+function resolveRequestLang(req) {
+  if (req.query && req.query.lang) {
+    return normalizeLang(req.query.lang);
+  }
+  const tgId = req.telegramUser?.id ? String(req.telegramUser.id).trim() : '';
+  if (/^\d+$/.test(tgId) && typeof db.getUserLanguage === 'function') {
+    return normalizeLang(db.getUserLanguage(tgId));
+  }
+  return 'uz';
+}
+
+function handleGetCurrentLeague(req, res) {
   try {
+    const lang = resolveRequestLang(req);
     const league = resolveLeague(req.query.league || req.query.code);
     const isCompleted = Boolean(league && league.status === 'completed');
 
     if (!league) {
-      return res.status(404).json({ success: false, message: 'Liga topilmadi.' });
+      return res.status(404).json({
+        success: false,
+        message: lang === 'pt' ? 'Liga não encontrada.' : 'Liga topilmadi.'
+      });
     }
 
     const activeCount = db.prepare("SELECT COUNT(*) as count FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").get(league.id).count;
@@ -18,10 +33,11 @@ router.get('/current', (req, res) => {
     const totalMatches = db.prepare("SELECT COUNT(*) as count FROM matches WHERE league_id = ?").get(league.id).count;
     const finishedMatches = db.prepare("SELECT COUNT(*) as count FROM matches WHERE league_id = ? AND status = 'finished'").get(league.id).count;
 
-    const rulesText = db.getRulesText();
+    const rulesText = db.getRulesText(lang);
 
     res.json({
       success: true,
+      lang,
       rules_text: rulesText,
       divisions: listActiveDivisions(),
       league: {
@@ -48,25 +64,40 @@ router.get('/current', (req, res) => {
     console.error('Liga ma\'lumotlarini olishda xatolik:', err);
     res.status(500).json({ success: false, error: err.message });
   }
-});
+}
 
-// Public endpoint: Always returns the latest saved official rules_text from DB (never empty)
+// Get current active league details with slots info (supports /api/league & /api/league/current?league=A|B|C|D&lang=uz|pt)
+router.get('/', handleGetCurrentLeague);
+router.get('/current', handleGetCurrentLeague);
+
+// Public endpoint: Always returns the latest saved official rules_text in requested language (never empty)
 router.get('/rules', (req, res) => {
   try {
+    const lang = resolveRequestLang(req);
     const leagueA = resolveLeague(req.query.league || req.query.code || 'A');
     const duration = leagueA?.match_duration || 10;
-    const rulesText = db.getRulesText();
+    const rulesText = db.getRulesText(lang);
+
+    const badges = lang === 'pt'
+      ? [
+          { icon: 'clock', label: `${duration} min` },
+          { icon: 'shield', label: 'Extra/Pen: Não' },
+          { icon: 'flame', label: 'Condição: Alta' },
+          { icon: 'users', label: 'Substituições: 6' }
+        ]
+      : [
+          { icon: 'clock', label: `${duration} min` },
+          { icon: 'shield', label: "Extra/Pen: Yo'q" },
+          { icon: 'flame', label: 'Kayfiyat: Yuqori' },
+          { icon: 'users', label: 'Zamen: 6 ta' }
+        ];
 
     res.json({
       success: true,
+      lang,
       rules_text: rulesText,
       match_duration: duration,
-      badges: [
-        { icon: 'clock', label: `${duration} min` },
-        { icon: 'shield', label: "Extra/Pen: Yo'q" },
-        { icon: 'flame', label: 'Kayfiyat: Yuqori' },
-        { icon: 'users', label: 'Zamen: 6 ta' }
-      ]
+      badges
     });
   } catch (err) {
     console.error('Qoidalarni olishda xatolik:', err);

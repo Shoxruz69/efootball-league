@@ -106,11 +106,16 @@ const API = {
         return this.request(endpoint, options, retries - 1);
       }
 
+      const isPt = window.I18n?.getLang?.() === 'pt';
       let errorMsg = err.message;
       if (err.name === 'AbortError') {
-        errorMsg = 'Server javob berish vaqti tugadi (Timeout). Birozdan so‘ng qayta urinib ko‘ring.';
+        errorMsg = isPt
+          ? 'Tempo esgotado ao aguardar o servidor (Timeout). Tente novamente em instantes.'
+          : 'Server javob berish vaqti tugadi (Timeout). Birozdan so‘ng qayta urinib ko‘ring.';
       } else if (errorMsg.includes('Failed to fetch')) {
-        errorMsg = 'Serverga ulanib bo‘lmadi. Internet aloqasini tekshiring.';
+        errorMsg = isPt
+          ? 'Não foi possível conectar ao servidor. Verifique sua conexão com a internet.'
+          : 'Serverga ulanib bo‘lmadi. Internet aloqasini tekshiring.';
       }
 
       const wrappedErr = new Error(errorMsg);
@@ -124,8 +129,11 @@ const API = {
 
   // League & 4 Divisions (A, B, C, D)
   getLeague(leagueCode = null) {
-    const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
-    return this.request(`/api/league/current${q}`);
+    const lang = window.I18n?.getLang ? I18n.getLang() : 'uz';
+    const params = new URLSearchParams();
+    if (leagueCode) params.set('league', leagueCode);
+    params.set('lang', lang);
+    return this.request(`/api/league/current?${params.toString()}`);
   },
   getLeagues() {
     return this.request('/api/leagues');
@@ -147,7 +155,8 @@ const API = {
     return this.request(`/api/leagues/${encodeURIComponent(code)}/matches${query ? '?' + query : ''}`);
   },
   getRules() {
-    return this.request('/api/league/rules');
+    const lang = window.I18n?.getLang ? I18n.getLang() : 'uz';
+    return this.request(`/api/league/rules?lang=${encodeURIComponent(lang)}`);
   },
 
   // Participants & Player Profile
@@ -247,7 +256,8 @@ const API = {
 
   // VIP System (protect_content future rounds, upgrades, postpone requests)
   getVipInfo() {
-    return this.request('/api/vip/info');
+    const lang = window.I18n?.getLang ? I18n.getLang() : 'uz';
+    return this.request(`/api/vip/info?lang=${encodeURIComponent(lang)}`);
   },
   submitVipRequest(formData) {
     return this.request('/api/vip/request', {

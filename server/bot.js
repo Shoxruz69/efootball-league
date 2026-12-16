@@ -86,6 +86,9 @@ function saveGuideVideoFileId(fileId, syncReason = 'cache_guide_video_file_id') 
 }
 
 async function sendRulesAndGuide(ctx) {
+  const lang = getUserLang(db, ctx.from?.id);
+  const videoCaption = t(lang, 'bot.guideVideoCaption');
+
   // 1. Send guide video first (using cached file_id or uploading local file once)
   let videoSent = false;
   const cachedFileId = getCachedGuideVideoFileId();
@@ -93,7 +96,7 @@ async function sendRulesAndGuide(ctx) {
   if (cachedFileId) {
     try {
       await ctx.replyWithVideo(cachedFileId, {
-        caption: GUIDE_VIDEO_CAPTION,
+        caption: videoCaption,
         supports_streaming: true
       });
       videoSent = true;
@@ -108,7 +111,7 @@ async function sendRulesAndGuide(ctx) {
         const sentMsg = await ctx.replyWithVideo(
           { source: fs.createReadStream(GUIDE_VIDEO_PATH), filename: 'efootball_superliga_qollanma.mp4' },
           {
-            caption: GUIDE_VIDEO_CAPTION,
+            caption: videoCaption,
             supports_streaming: true
           }
         );
@@ -127,13 +130,13 @@ async function sendRulesAndGuide(ctx) {
   }
 
   // 2. Immediately send full official rules as a separate message (avoids 1024-char caption limit)
-  const rules = db.getRulesText();
+  const rules = db.getRulesText(lang);
   const safeRulesHtml = escapeHtml(rules).slice(0, 3950);
-  await ctx.reply(`<b>EFOOTBALL SUPERLIGA — Rasmiy reglament:</b>\n\n${safeRulesHtml}`, {
+  await ctx.reply(`${t(lang, 'bot.rulesHeader')}\n\n${safeRulesHtml}`, {
     parse_mode: 'HTML',
     reply_markup: {
       inline_keyboard: [
-        [createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]
+        [createAppButton(t(lang, 'bot.openAppBtn'), config.miniAppUrl)]
       ]
     }
   });
@@ -811,8 +814,8 @@ function initBot() {
     }
   });
 
-  // /qoidalar command
-  bot.command('qoidalar', async (ctx) => {
+  // /qoidalar and /rules commands
+  bot.command(['qoidalar', 'rules'], async (ctx) => {
     await sendRulesAndGuide(ctx);
   });
 
@@ -903,14 +906,19 @@ function initBot() {
         checkAndAdvanceRound(match.league_id);
         scheduleNeonSync('bot_confirm_match');
 
-        await ctx.answerCbQuery('✅ Natija tasdiqlandi! Turnir jadvali yangilandi.', { show_alert: true });
+        const clickLang = getUserLang(db, telegramId);
+        await ctx.answerCbQuery(t(clickLang, 'bot.matchConfirmCbOk'), { show_alert: true });
         await ctx.editMessageCaption(
-          `✅ <b>O'yin tasdiqlandi!</b> <b>${escapeHtml(homeClubLabel)}</b> <b>${escapeHtml(scoreText)}</b> <b>${escapeHtml(awayClubLabel)}</b>. Jadval yangilandi.`,
+          t(clickLang, 'bot.scoreConfirmed', {
+            home: escapeHtml(homeClubLabel),
+            score: escapeHtml(scoreText),
+            away: escapeHtml(awayClubLabel)
+          }),
           {
             parse_mode: 'HTML',
             reply_markup: {
               inline_keyboard: [
-                [createAppButton('🏆 Turnirni ochish', `${config.miniAppUrl}?view=standings`)]
+                [createAppButton(t(clickLang, 'bot.openAppBtn'), `${config.miniAppUrl}?view=standings`)]
               ]
             }
           }
@@ -1018,19 +1026,23 @@ function initBot() {
       const disputerTag = isHome ? homeTag : awayTag;
       const scoreDisplay = (match.home_score !== null && match.away_score !== null) ? `${match.home_score} : ${match.away_score}` : '— : —';
 
-      await ctx.answerCbQuery('❌ Natija rad etildi. Admin ko‘rib chiqishi uchun yuborildi.', { show_alert: true });
+      const clickLang = getUserLang(db, telegramId);
+      await ctx.answerCbQuery(t(clickLang, 'bot.matchDisputeCbOk'), { show_alert: true });
       await ctx.editMessageCaption(
-        `❌ <b>Natija rad etildi (Bahsli o'yin)</b>\n\n` +
-        `Liga: <b>${escapeHtml(leagueLabel)}</b> | <b>${match.round}-tur</b>\n` +
-        `Juftlik: ${homeTag} vs ${awayTag}\n` +
-        `Kiritilgan hisob: <b>${escapeHtml(scoreDisplay)}</b>\n` +
-        `Holat: Natija rad etildi (Bahsli o'yin)\n` +
-        `Rad etgan tomon: ${disputerTag}`,
+        t(clickLang, 'bot.scoreDisputed', {
+          league: escapeHtml(leagueLabel),
+          round: match.round,
+          home: homeTag,
+          away: awayTag,
+          score: escapeHtml(scoreDisplay),
+          disputer: disputerTag,
+          reasonLine: ''
+        }),
         {
           parse_mode: 'HTML',
           reply_markup: {
             inline_keyboard: [
-              [createAppButton('🏆 Turnirni ochish', `${config.miniAppUrl}?match_id=${match.id}&view=matches`)]
+              [createAppButton(t(clickLang, 'bot.openAppBtn'), `${config.miniAppUrl}?match_id=${match.id}&view=matches`)]
             ]
           }
         }
@@ -1060,28 +1072,32 @@ function initBot() {
         WHERE m.id = ?
       `).get(matchId);
 
+      const clickLang = getUserLang(db, clickerTgId);
       if (!match) {
-        return ctx.answerCbQuery('❌ Uchrashuv topilmadi.', { show_alert: true });
+        return ctx.answerCbQuery(t(clickLang, 'bot.timeNotFoundCb'), { show_alert: true });
       }
       if (match.status !== 'scheduled') {
-        return ctx.answerCbQuery('ℹ️ Bu o‘yin endi rejalashtirilgan holatda emas.', { show_alert: true });
+        return ctx.answerCbQuery(t(clickLang, 'bot.timeNotScheduledCb'), { show_alert: true });
       }
       if (!match.proposed_time || !match.proposed_by_participant_id) {
-        return ctx.answerCbQuery('ℹ️ Faol vaqt taklifi topilmadi.', { show_alert: true });
+        return ctx.answerCbQuery(t(clickLang, 'bot.timeNoProposalCb'), { show_alert: true });
       }
 
       const isHome = String(match.home_tg) === clickerTgId && match.home_status === 'active';
       const isAway = String(match.away_tg) === clickerTgId && match.away_status === 'active';
       if (!isHome && !isAway) {
-        return ctx.answerCbQuery('⛔ Faqat shu o‘yin ishtirokchilari tasdiqlay oladi.', { show_alert: true });
+        return ctx.answerCbQuery(t(clickLang, 'bot.timeOnlyPlayersCb'), { show_alert: true });
       }
 
       const myParticipantId = isHome ? match.home_participant_id : match.away_participant_id;
       if (Number(match.proposed_by_participant_id) === Number(myParticipantId)) {
-        return ctx.answerCbQuery('⏳ O‘zingiz yuborgan taklifni raqibingiz tasdiqlashi kerak.', { show_alert: true });
+        return ctx.answerCbQuery(t(clickLang, 'bot.timeOwnProposalCb'), { show_alert: true });
       }
 
-      const timeLabel = match.proposed_time === 'now' ? 'Hozir' : String(match.proposed_time);
+      const formatSlot = (langCode) => match.proposed_time === 'now'
+        ? (langCode === 'pt' ? 'Agora' : 'Hozir')
+        : String(match.proposed_time);
+      const clickTimeLabel = formatSlot(clickLang);
 
       db.prepare(`
         UPDATE matches
@@ -1106,18 +1122,22 @@ function initBot() {
       }
 
       const { formatClubWithUserHtml } = require('./services/notificationsService');
-      const leagueLabel = `${(match.league_code || 'A').toUpperCase()} Liga`;
+      const leagueCodeUpper = (match.league_code || 'A').toUpperCase();
+      const formatLeagueFor = (langCode) => langCode === 'pt' ? `Liga ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`;
       const homeTag = formatClubWithUserHtml({ clubName: match.home_club || match.home_name, username: match.home_username, firstName: match.home_first_name, playerName: match.home_name, telegramId: match.home_tg });
       const awayTag = formatClubWithUserHtml({ clubName: match.away_club || match.away_name, username: match.away_username, firstName: match.away_first_name, playerName: match.away_name, telegramId: match.away_tg });
 
-      await ctx.answerCbQuery(`✅ Vaqt tasdiqlandi: ${timeLabel}`).catch(() => {});
+      await ctx.answerCbQuery(t(clickLang, 'bot.timeConfirmedCb', { time: clickTimeLabel })).catch(() => {});
 
-      const updatedMsgText =
-        `✅ <b>Vaqt tasdiqlandi: ${escapeHtml(timeLabel)}</b>\n\n` +
-        `Liga: <b>${escapeHtml(leagueLabel)}</b> | <b>${match.round}-tur</b>\n` +
-        `Juftlik: ${homeTag} vs ${awayTag}`;
+      const updatedMsgText = t(clickLang, 'bot.timeAgreed', {
+        time: escapeHtml(clickTimeLabel),
+        league: escapeHtml(formatLeagueFor(clickLang)),
+        round: match.round,
+        home: homeTag,
+        away: awayTag
+      });
       const appBtnMarkup = {
-        inline_keyboard: [[createAppButton('🏆 O‘yinni ochish', `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]]
+        inline_keyboard: [[createAppButton(t(clickLang, 'bot.openMatchBtn'), `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]]
       };
 
       await ctx.editMessageText(updatedMsgText, {
@@ -1125,16 +1145,26 @@ function initBot() {
         reply_markup: appBtnMarkup
       }).catch(() => {});
 
-      // Notify proposer that opponent accepted
+      // Notify proposer that opponent accepted (in proposer's preferred language)
       const proposerTg = Number(match.proposed_by_participant_id) === Number(match.home_participant_id)
         ? String(match.home_tg || '').trim()
         : String(match.away_tg || '').trim();
       if (/^\d+$/.test(proposerTg) && proposerTg !== clickerTgId) {
+        const proposerLang = getUserLang(db, proposerTg);
+        const propTimeLabel = formatSlot(proposerLang);
         const { sendTelegramNotification } = require('./services/botNotifier');
         sendTelegramNotification(
           proposerTg,
-          `✅ <b>O'yin vaqti kelishildi: ${escapeHtml(timeLabel)}</b>\n\nLiga: <b>${escapeHtml(leagueLabel)}</b> | <b>${match.round}-tur</b>\nJuftlik: ${homeTag} vs ${awayTag}`,
-          appBtnMarkup
+          t(proposerLang, 'bot.timeAgreed', {
+            time: escapeHtml(propTimeLabel),
+            league: escapeHtml(formatLeagueFor(proposerLang)),
+            round: match.round,
+            home: homeTag,
+            away: awayTag
+          }),
+          {
+            inline_keyboard: [[createAppButton(t(proposerLang, 'bot.openMatchBtn'), `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]]
+          }
         ).catch(() => {});
       }
     } catch (err) {

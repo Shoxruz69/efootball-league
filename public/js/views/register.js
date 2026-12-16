@@ -28,6 +28,22 @@ const RegisterModal = {
     ]
   },
 
+  tr(key, fallback = '', vars = {}) {
+    return window.I18n ? I18n.t(key, vars, fallback) : (fallback || key);
+  },
+
+  fmtLeague(code) {
+    return window.I18n?.formatLeague ? I18n.formatLeague(code) : `${code} Liga`;
+  },
+
+  fmtRound(round) {
+    return window.I18n?.formatRound ? I18n.formatRound(round) : `${round}-tur`;
+  },
+
+  locCat(cat) {
+    return window.I18n?.localizeCategory ? I18n.localizeCategory(cat) : cat;
+  },
+
   async show(initialLeagueCode = null) {
     this.closeImmediate();
     this.state.step = 1;
@@ -40,7 +56,7 @@ const RegisterModal = {
     this.state.submitting = false;
 
     document.body.insertAdjacentHTML('beforeend', `
-      <div class="reg-wizard-overlay" id="registerModal" role="dialog" aria-modal="true" aria-label="Ro'yxatdan o'tish">
+      <div class="reg-wizard-overlay" id="registerModal" role="dialog" aria-modal="true" aria-label="${this.escape(this.tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}">
         <div class="reg-wizard-shell" id="regWizardShell"></div>
       </div>
     `);
@@ -71,31 +87,32 @@ const RegisterModal = {
 
   renderVacantSlotsBlockHtml(slots, compact = false) {
     if (!Array.isArray(slots) || slots.length === 0) return '';
+    const emptySlotLbl = this.tr('ui.register.vacantEmptySlot', "Bo'sh o'rin");
     return `
       <div class="vacant-slots-box ${compact ? 'is-compact' : ''}" id="vacantSlotsBlock">
         <div class="vacant-slots-head">
           <span class="vacant-slots-head-icon">${UI.icon('flame', 16)}</span>
           <div>
-            <strong>Bo'shagan o'rinlar (Darhol o'ynash)</strong>
-            <small>Joriy turdan darhol kirib davom ettiring — kirishda klubni 1 marta o'zgartirish mumkin</small>
+            <strong>${this.escape(this.tr('ui.register.vacantTitle', "Bo'shagan o'rinlar (Darhol o'ynash)"))}</strong>
+            <small>${this.escape(this.tr('ui.register.vacantSub', "Joriy turdan darhol kirib davom ettiring — kirishda klubni 1 marta o'zgartirish mumkin"))}</small>
           </div>
         </div>
         <div class="vacant-slots-list">
           ${slots.map(v => {
             const statsParts = [
-              `${Number(v.points) || 0} ochko`,
-              `${Number(v.lost) || 0} mag'lubiyat`
+              this.tr('ui.register.vacantStatsPoints', `${Number(v.points) || 0} ochko`, { n: Number(v.points) || 0 }),
+              this.tr('ui.register.vacantStatsLosses', `${Number(v.lost) || 0} mag'lubiyat`, { n: Number(v.lost) || 0 })
             ];
-            if (Number(v.tech_losses) > 0) statsParts.push(`${v.tech_losses} texnik`);
-            statsParts.push(`${Number(v.remainingMatches) || 0} ta o'yin qolgan`);
+            if (Number(v.tech_losses) > 0) statsParts.push(this.tr('ui.register.vacantStatsTech', `${v.tech_losses} texnik`, { n: v.tech_losses }));
+            statsParts.push(this.tr('ui.register.vacantStatsRemaining', `${Number(v.remainingMatches) || 0} ta o'yin qolgan`, { n: Number(v.remainingMatches) || 0 }));
             return `
               <div class="vacant-slot-card">
                 <div class="vacant-slot-left">
-                  ${UI.clubLogoHtml(v.club_logo, v.club_name || "Bo'sh o'rin", v.club_badge_color, 34, v.club_short)}
+                  ${UI.clubLogoHtml(v.club_logo, v.club_name || emptySlotLbl, v.club_badge_color, 34, v.club_short)}
                   <div class="vacant-slot-meta">
                     <div class="vacant-slot-title-row">
-                      <span class="vacant-league-pill">${this.escape(v.leagueCode)} Liga • ${v.currentRound || 1}-tur</span>
-                      <strong>${this.escape(v.club_name || "Bo'sh o'rin")}</strong>
+                      <span class="vacant-league-pill">${this.escape(this.fmtLeague(v.leagueCode))} • ${this.escape(this.fmtRound(v.currentRound || 1))}</span>
+                      <strong>${this.escape(v.club_name || emptySlotLbl)}</strong>
                     </div>
                     <small>${this.escape(statsParts.join(' · '))}</small>
                   </div>
@@ -105,7 +122,7 @@ const RegisterModal = {
                   class="pill on vacant-claim-btn"
                   onclick="RegisterModal.openClaimVacantModal(${v.slotId})"
                 >
-                  Slotni egallash
+                  ${this.escape(this.tr('ui.register.vacantClaimBtn', 'Slotni egallash'))}
                 </button>
               </div>
             `;
@@ -128,7 +145,7 @@ const RegisterModal = {
       } catch (e) {}
     }
     if (!slot) {
-      UI.toast("Bu bo'sh o'rin topilmadi yoki allaqachon band qilingan.", 'warning');
+      UI.toast(this.tr('ui.register.vacantNotFound', "Bu bo'sh o'rin topilmadi yoki allaqachon band qilingan."), 'warning');
       return;
     }
 
@@ -171,6 +188,7 @@ const RegisterModal = {
     const v = st.slot;
     const chosen = st.selectedClub || { id: v.club_id, name: v.club_name, logo: v.club_logo, color: v.club_badge_color, shortName: v.club_short };
     const clubChanged = Boolean(st.selectedClubId && st.selectedClubId !== v.club_id);
+    const emptySlotLbl = this.tr('ui.register.vacantEmptySlot', "Bo'sh o'rin");
 
     let clubPickerHtml = '';
     if (st.changingClub) {
@@ -185,7 +203,7 @@ const RegisterModal = {
             type="search"
             id="claimClubSearchInput"
             class="form-control"
-            placeholder="Klub qidirish..."
+            placeholder="${this.escape(this.tr('ui.register.searchClubPlaceholder', 'Klub nomini yozing...'))}"
             value="${this.escape(st.search || '')}"
             autocomplete="off"
             oninput="RegisterModal.onClaimClubSearch(this.value)"
@@ -195,7 +213,7 @@ const RegisterModal = {
             ${st.loadingClubs ? `
               <div style="grid-column:1/-1;text-align:center;padding:20px;"><div class="spinner"></div></div>
             ` : filtered.length === 0 ? `
-              <div style="grid-column:1/-1;text-align:center;padding:16px;color:var(--text-secondary);font-size:12px;">Mos klub topilmadi.</div>
+              <div style="grid-column:1/-1;text-align:center;padding:16px;color:var(--text-secondary);font-size:12px;">${this.escape(this.tr('ui.register.noClubFound', 'Mos klub topilmadi.'))}</div>
             ` : filtered.map(c => {
               const isOwnOld = c.id === v.club_id;
               const takenByOther = c.is_taken && !isOwnOld && c.taken_by_participant_id !== v.slotId;
@@ -211,8 +229,8 @@ const RegisterModal = {
                   <span class="admin-club-item-meta">
                     <strong class="admin-club-item-name">${this.escape(c.name)}</strong>
                     ${takenByOther
-                      ? `<small class="admin-club-item-band">Band${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
-                      : `<small class="admin-club-item-sub">${isOwnOld ? 'Eski klub' : this.escape(c.category || c.league)}</small>`}
+                      ? `<small class="admin-club-item-band">${this.escape(this.tr('ui.register.takenBadge', 'BAND'))}${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
+                      : `<small class="admin-club-item-sub">${this.escape(isOwnOld ? this.tr('ui.register.vacantOldClubTag', 'Eski klub') : this.locCat(c.category || c.league))}</small>`}
                   </span>
                 </button>
               `;
@@ -222,23 +240,32 @@ const RegisterModal = {
       `;
     }
 
+    const techPart = v.tech_losses > 0 ? `, ${this.tr('ui.register.vacantStatsTech', `${v.tech_losses} texnik`, { n: v.tech_losses })}` : '';
+    const warnBody = this.tr('ui.register.vacantWarnText', '', {
+      points: v.points,
+      played: v.played,
+      lost: v.lost,
+      tech: techPart,
+      remaining: v.remainingMatches
+    });
+
     box.innerHTML = `
-      <span class="admin-eyebrow">${this.escape(v.leagueCode)} LIGA • ${v.currentRound || 1}-TUR</span>
-      <h3 style="margin-bottom:8px;">Bo'sh o'rinni egallash</h3>
+      <span class="admin-eyebrow">${this.escape(this.fmtLeague(v.leagueCode).toUpperCase())} • ${this.escape(this.fmtRound(v.currentRound || 1).toUpperCase())}</span>
+      <h3 style="margin-bottom:8px;">${this.escape(this.tr('ui.register.vacantModalTitle', "Bo'sh o'rinni egallash"))}</h3>
 
       <div class="claim-inherit-warning">
         <span class="claim-warn-icon">${UI.icon('alert-triangle', 16)}</span>
         <div>
-          <strong>Diqqat!</strong> Eski jamoaning oldingi natijalari (<b>${v.points} ochko</b>, <b>${v.played} o'yin</b>, <b>${v.lost} mag'lubiyat</b>${v.tech_losses > 0 ? `, <b>${v.tech_losses} texnik</b>` : ''}) saqlanib qoladi va siz joriy turdan davom ettirasiz (<b>${v.remainingMatches} ta o'yin qolgan</b>).
+          <strong>${this.escape(this.tr('ui.register.vacantWarnBold', 'Diqqat!'))}</strong> ${this.escape(warnBody)}
         </div>
       </div>
 
       <div class="claim-selected-club-card">
         <div class="claim-selected-club-left">
-          ${UI.clubLogoHtml(chosen.logo, chosen.name || "Bo'sh o'rin", chosen.color, 34, chosen.shortName)}
+          ${UI.clubLogoHtml(chosen.logo, chosen.name || emptySlotLbl, chosen.color, 34, chosen.shortName)}
           <div>
-            <strong>${this.escape(chosen.name || "Bo'sh o'rin")}</strong>
-            <small>${clubChanged ? `Yangi klub tanlandi (oldingi: ${this.escape(v.club_name)})` : 'Eski klub saqlanadi'}</small>
+            <strong>${this.escape(chosen.name || emptySlotLbl)}</strong>
+            <small>${this.escape(clubChanged ? this.tr('ui.register.vacantNewClubChosen', `Yangi klub tanlandi (oldingi: ${v.club_name})`, { oldClub: v.club_name }) : this.tr('ui.register.vacantOldClubKept', 'Eski klub saqlanadi'))}</small>
           </div>
         </div>
         <button
@@ -246,7 +273,7 @@ const RegisterModal = {
           class="admin-mini-btn btn-accent"
           onclick="RegisterModal.toggleClaimClubPicker()"
         >
-          ${st.changingClub ? 'Yopish' : "Klubni o'zgartirish"}
+          ${this.escape(st.changingClub ? this.tr('ui.common.close', 'Yopish') : this.tr('ui.register.vacantChangeClubBtn', "Klubni o'zgartirish"))}
         </button>
       </div>
 
@@ -257,7 +284,7 @@ const RegisterModal = {
           onclick="RegisterModal.toggleClaimClubPicker()"
         >
           ${UI.icon('refresh-cw', 13)}
-          <span>Klubni o'zgartirish (faqat kirishda 1 marta)</span>
+          <span>${this.escape(this.tr('ui.register.vacantChangeClubLink', "Klubni o'zgartirish (faqat kirishda 1 marta)"))}</span>
         </button>
       ` : ''}
 
@@ -265,13 +292,13 @@ const RegisterModal = {
 
       <div class="claim-lock-note">
         ${UI.icon('lock', 13)}
-        <span>Kirgandan keyin klubni o'zgartirib bo'lmaydi!</span>
+        <span>${this.escape(this.tr('ui.register.vacantLockNote', "Kirgandan keyin klubni o'zgartirib bo'lmaydi!"))}</span>
       </div>
 
       <div class="ui-dialog-actions" style="margin-top:14px;">
-        <button type="button" class="pill ui-dialog-btn" onclick="RegisterModal.closeClaimModal()" ${st.submitting ? 'disabled' : ''}>Bekor qilish</button>
+        <button type="button" class="pill ui-dialog-btn" onclick="RegisterModal.closeClaimModal()" ${st.submitting ? 'disabled' : ''}>${this.escape(this.tr('ui.common.cancel', 'Bekor qilish'))}</button>
         <button type="button" id="btnConfirmClaimVacant" class="pill on ui-dialog-btn" onclick="RegisterModal.submitClaimVacantSlot()" ${st.submitting ? 'disabled' : ''}>
-          ${st.submitting ? 'Kirilmoqda...' : 'Slotni egallash'}
+          ${this.escape(st.submitting ? this.tr('ui.register.vacantJoining', 'Kirilmoqda...') : this.tr('ui.register.vacantClaimBtn', 'Slotni egallash'))}
         </button>
       </div>
     `;
@@ -288,7 +315,7 @@ const RegisterModal = {
         const res = await API.getLeagueClubs(st.slot.leagueCode);
         st.clubs = res.clubs || [];
       } catch (err) {
-        UI.toast(err.message || "Klublarni yuklab bo'lmadi.", 'error');
+        UI.toast(err.message || this.tr('ui.register.clubsLoadError', "Klublarni yuklab bo'lmadi."), 'error');
       } finally {
         st.loadingClubs = false;
       }
@@ -309,7 +336,7 @@ const RegisterModal = {
     const q = st.search.trim();
     const filtered = (st.clubs || []).filter(c => !q || UI.matchesClubSearch(c, q));
     if (filtered.length === 0) {
-      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:16px;color:var(--text-secondary);font-size:12px;">Mos klub topilmadi.</div>`;
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;padding:16px;color:var(--text-secondary);font-size:12px;">${this.escape(this.tr('ui.register.noClubFound', 'Mos klub topilmadi.'))}</div>`;
       return;
     }
     grid.innerHTML = filtered.map(c => {
@@ -327,8 +354,8 @@ const RegisterModal = {
           <span class="admin-club-item-meta">
             <strong class="admin-club-item-name">${this.escape(c.name)}</strong>
             ${takenByOther
-              ? `<small class="admin-club-item-band">Band${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
-              : `<small class="admin-club-item-sub">${isOwnOld ? 'Eski klub' : this.escape(c.category || c.league)}</small>`}
+              ? `<small class="admin-club-item-band">${this.escape(this.tr('ui.register.takenBadge', 'BAND'))}${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
+              : `<small class="admin-club-item-sub">${this.escape(isOwnOld ? this.tr('ui.register.vacantOldClubTag', 'Eski klub') : this.locCat(c.category || c.league))}</small>`}
           </span>
         </button>
       `;
@@ -350,7 +377,8 @@ const RegisterModal = {
         void el.offsetWidth;
         el.classList.add('club-shake');
       }
-      UI.toast(`Bu klub band${club.taken_in_league ? ` (${club.taken_in_league} Liga)` : ''}! Boshqa klub tanlang.`, 'error');
+      const lgTag = club.taken_in_league ? ` (${this.fmtLeague(club.taken_in_league)})` : '';
+      UI.toast(this.tr('ui.register.vacantTakenToast', `Bu klub band${lgTag}! Boshqa klub tanlang.`, { league: lgTag }), 'error');
       return;
     }
     st.selectedClubId = club.id;
@@ -387,11 +415,11 @@ const RegisterModal = {
         App.navigateTo('matches');
       }
 
-      UI.toast(res.message || "Bo'sh o'rin muvaffaqiyatli egallandi!", 'success', 4500);
+      UI.toast(this.tr('ui.register.vacantSuccess', res.message || "Bo'sh o'rin muvaffaqiyatli egallandi!"), 'success', 4500);
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       st.submitting = false;
-      UI.toast(err.message || "Slotni egallashda xatolik yuz berdi.", 'error', 4200);
+      UI.toast(err.message || this.tr('ui.register.vacantError', "Slotni egallashda xatolik yuz berdi."), 'error', 4200);
       this.renderClaimVacantDialog();
     }
   },
@@ -406,9 +434,9 @@ const RegisterModal = {
         this.state.categoriesList = res.categoriesList;
       }
       const allChip = document.querySelector('#regClubFilterChips [data-filter="ALL"]');
-      if (allChip) allChip.textContent = `Barchasi (${this.state.clubs.length})`;
+      if (allChip) allChip.textContent = this.tr('ui.register.allClubs', `Barchasi (${this.state.clubs.length})`, { count: this.state.clubs.length });
     } catch (err) {
-      UI.toast(err.message || "Klublarni yuklab bo'lmadi", 'error');
+      UI.toast(err.message || this.tr('ui.register.clubsLoadError', "Klublarni yuklab bo'lmadi"), 'error');
     } finally {
       this.state.loadingClubs = false;
       this.renderClubGrid();
@@ -478,9 +506,9 @@ const RegisterModal = {
             <span class="reg-div-letter">${code}</span>
             <span class="reg-div-count">${active}/${limit}</span>
           </div>
-          <strong class="reg-div-title">${code} Liga</strong>
+          <strong class="reg-div-title">${this.escape(this.fmtLeague(code))}</strong>
           <span class="reg-div-slots ${isFull ? 'is-full' : ''}">
-            ${isFull ? (window.I18n ? I18n.t('ui.register.leagueFull', {}, "Joy to'lgan") : "Joy to'lgan") : (window.I18n ? I18n.t('ui.register.freeSlots', { count: freeSlots }, `${freeSlots} ta bo‘sh o‘rin`) : `${freeSlots} ta bo‘sh o‘rin`)}
+            ${this.escape(isFull ? this.tr('ui.register.leagueFull', "Joy to'lgan") : this.tr('ui.register.freeSlots', `${freeSlots} ta bo‘sh o‘rin`, { count: freeSlots }))}
           </span>
         </button>
       `;
@@ -500,8 +528,8 @@ const RegisterModal = {
     return `
       <div class="reg-wiz-header">
         <div class="reg-wiz-head-row">
-          <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="Yopish">${UI.icon('x', 16)}</button>
-          <span class="reg-wiz-step-pill">1 / 2-Qadam • Liga</span>
+          <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">${UI.icon('x', 16)}</button>
+          <span class="reg-wiz-step-pill">${this.escape(this.tr('ui.register.step1Pill', '1 / 2-Qadam • Liga'))}</span>
         </div>
         <div class="reg-wiz-progress"><span style="width: 50%;"></span></div>
       </div>
@@ -511,8 +539,8 @@ const RegisterModal = {
           <div class="reg-no-username-banner" id="regNoUsernameBanner" role="alert">
             <span class="reg-no-username-icon">${UI.icon('alert-triangle', 16)}</span>
             <div class="reg-no-username-text">
-              <strong>Sizda Telegram @username yo'q.</strong>
-              <span>Raqiblar sizni topa olishi uchun Telegram Sozlamalaridan @username qo'ying.</span>
+              <strong>${this.escape(this.tr('ui.register.noUsernameTitle', "Sizda Telegram @username yo'q."))}</strong>
+              <span>${this.escape(this.tr('ui.register.noUsernameDesc', "Raqiblar sizni topa olishi uchun Telegram Sozlamalaridan @username qo'ying."))}</span>
             </div>
           </div>
         ` : ''}
@@ -522,8 +550,8 @@ const RegisterModal = {
 
         <div class="reg-tg-card" id="regTgAutoCard">
           <div class="reg-tg-card-top">
-            <span class="reg-tg-check" style="display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>Telegram avtomatik aniqlandi</span></span>
-            <span class="reg-tg-ready-badge ${tg.hasUsername ? '' : 'is-warn'}">${tg.hasUsername ? 'Lichka tayyor' : '@username yo‘q'}</span>
+            <span class="reg-tg-check" style="display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>${this.escape(this.tr('ui.register.tgDetected', 'Telegram avtomatik aniqlandi'))}</span></span>
+            <span class="reg-tg-ready-badge ${tg.hasUsername ? '' : 'is-warn'}">${this.escape(tg.hasUsername ? this.tr('ui.register.dmReady', 'Lichka tayyor') : this.tr('ui.register.noUsernameBadge', "@username yo'q"))}</span>
           </div>
 
           <div class="reg-tg-user-row">
@@ -531,11 +559,11 @@ const RegisterModal = {
             <div class="reg-tg-user-meta">
               ${tg.hasUsername ? `
                 <strong>@${this.escape(tg.username)}${tg.firstName ? ` • ${this.escape(tg.firstName)}` : ''}</strong>
-                <small>Jadvalda <b>@${this.escape(tg.username)}</b> ko'rinadi va lichkangiz avtomatik ulanadi.</small>
+                <small>${this.escape(this.tr('ui.register.tgAutoDesc', `Jadvalda @${tg.username} ko'rinadi va lichkangiz avtomatik ulanadi.`, { username: tg.username }))}</small>
               ` : `
-                <strong>${this.escape(tg.firstName || 'Telegram foydalanuvchi')} ${tg.id ? `• ID: ${this.escape(tg.id)}` : ''}</strong>
+                <strong>${this.escape(tg.firstName || this.tr('ui.register.tgUserFallback', 'Telegram foydalanuvchi'))} ${tg.id ? `• ID: ${this.escape(tg.id)}` : ''}</strong>
                 <div class="reg-tg-warn-note">
-                  Username yo'q — o'yinchilar sizga bot orqali chaqiruv yuborishadi. Keyinchalik @username qo'ysangiz avtomatik yangilanadi.
+                  ${this.escape(this.tr('ui.register.tgNoUsernameHint', "Username yo'q — o'yinchilar sizga bot orqali chaqiruv yuborishadi. Keyinchalik @username qo'ysangiz avtomatik yangilanadi."))}
                 </div>
               `}
             </div>
@@ -602,7 +630,7 @@ const RegisterModal = {
     });
     const nextBtn = document.getElementById('regStep1NextBtn');
     if (nextBtn) {
-      nextBtn.innerHTML = `<span>${code} Ligada klub tanlash</span> ${UI.icon('arrow-right', 15)}`;
+      nextBtn.innerHTML = `<span>${this.escape(this.tr('ui.register.chooseClubBtn', `${code} Ligada klub tanlash`, { code }))}</span> ${UI.icon('arrow-right', 15)}`;
     }
   },
 
@@ -634,11 +662,11 @@ const RegisterModal = {
         <div class="reg-wiz-head-row">
           <button type="button" class="reg-wiz-back-btn" id="regStep2BackBtn" onclick="RegisterModal.goToStep1()" style="display:inline-flex;align-items:center;gap:5px;">
             ${UI.icon('arrow-left', 14)}
-            <span>${this.escape(code)} Liga</span>
+            <span>${this.escape(this.fmtLeague(code))}</span>
           </button>
           <div style="display:flex;align-items:center;gap:8px;">
-            <span class="reg-wiz-step-pill">2 / 2-Qadam • Klub</span>
-            <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="Yopish">${UI.icon('x', 16)}</button>
+            <span class="reg-wiz-step-pill">${this.escape(this.tr('ui.register.step2Pill', '2 / 2-Qadam • Klub'))}</span>
+            <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">${UI.icon('x', 16)}</button>
           </div>
         </div>
         <div class="reg-wiz-progress"><span style="width: 100%;"></span></div>
@@ -650,7 +678,7 @@ const RegisterModal = {
             type="search"
             id="regClubSearch"
             class="form-control reg-club-search-input"
-            placeholder="Klub nomini yozing..."
+            placeholder="${this.escape(this.tr('ui.register.searchClubPlaceholder', 'Klub nomini yozing...'))}"
             value="${this.escape(this.state.clubSearch)}"
             autocomplete="off"
             oninput="RegisterModal.onClubSearch(this.value)"
@@ -659,11 +687,11 @@ const RegisterModal = {
 
         <div class="club-filter-chips" id="regClubFilterChips">
           <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="RegisterModal.setFilter('ALL')">
-            Barchasi (${(this.state.clubs || []).length || 98})
+            ${this.escape(this.tr('ui.register.allClubs', `Barchasi (${(this.state.clubs || []).length || 98})`, { count: (this.state.clubs || []).length || 98 }))}
           </button>
           ${this.state.categoriesList.map(cat => `
             <button type="button" class="club-filter-chip ${this.state.clubFilter === cat ? 'active' : ''}" data-filter="${this.escape(cat)}" onclick="RegisterModal.setFilter(this.getAttribute('data-filter'))">
-              ${this.escape(cat)}
+              ${this.escape(this.locCat(cat))}
             </button>
           `).join('')}
         </div>
@@ -683,7 +711,7 @@ const RegisterModal = {
           disabled
           onclick="RegisterModal.submitRegistration()"
         >
-          Klubni tanlang
+          ${this.escape(this.tr('ui.register.selectClubPrompt', 'Klubni tanlang'))}
         </button>
       </div>
     `;
@@ -720,14 +748,16 @@ const RegisterModal = {
     });
 
     if (list.length === 0) {
-      grid.innerHTML = `<div style="grid-column: 1 / -1; text-align:center; padding:28px 12px; color:var(--text-secondary); font-size:13px;">Mos klub topilmadi.</div>`;
+      grid.innerHTML = `<div style="grid-column: 1 / -1; text-align:center; padding:28px 12px; color:var(--text-secondary); font-size:13px;">${this.escape(this.tr('ui.register.noClubFound', 'Mos klub topilmadi.'))}</div>`;
       return;
     }
 
     grid.innerHTML = list.map(c => {
       const isSelected = this.state.selectedClubId === c.id && !c.is_taken;
       const cls = c.is_taken ? 'is-taken' : (isSelected ? 'is-selected' : '');
-      const bandLabel = c.taken_in_league ? `BAND (${c.taken_in_league} Liga)` : 'BAND';
+      const bandLabel = c.taken_in_league
+        ? this.tr('ui.register.takenBadgeLeague', `BAND (${c.taken_in_league} Liga)`, { code: c.taken_in_league })
+        : this.tr('ui.register.takenBadge', 'BAND');
       return `
         <button
           type="button"
@@ -762,8 +792,11 @@ const RegisterModal = {
         void cardEl.offsetWidth;
         cardEl.classList.add('club-shake');
       }
-      const leagueTag = club.taken_in_league ? ` (${club.taken_in_league} Liga)` : '';
-      UI.toast(`Bu klub band${leagueTag}! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan.`, 'error', 3600);
+      const leagueTag = club.taken_in_league ? ` (${this.fmtLeague(club.taken_in_league)})` : '';
+      UI.toast(this.tr('ui.register.clubTakenToast', `Bu klub band${leagueTag}! Uni ${club.taken_by_name || ''} tanlagan.`, {
+        league: leagueTag,
+        owner: club.taken_by_name || this.tr('ui.common.player', "o'yinchi")
+      }), 'error', 3600);
       return;
     }
 
@@ -779,13 +812,13 @@ const RegisterModal = {
     const club = (this.state.clubs || []).find(c => c.id === this.state.selectedClubId && !c.is_taken);
     if (!club) {
       btn.disabled = true;
-      btn.textContent = 'Klubni tanlang';
+      btn.textContent = this.tr('ui.register.selectClubPrompt', 'Klubni tanlang');
     } else if (this.state.submitting) {
       btn.disabled = true;
-      btn.textContent = "Qo'shilmoqda...";
+      btn.textContent = this.tr('ui.register.joiningClub', "Qo'shilmoqda...");
     } else {
       btn.disabled = false;
-      btn.textContent = `${club.name} bilan qo'shilish`;
+      btn.textContent = this.tr('ui.register.joinWithClubBtn', `${club.name} bilan qo'shilish`, { club: club.name });
     }
   },
 
@@ -818,17 +851,17 @@ const RegisterModal = {
         App.navigateTo('standings');
       }
 
-      UI.toast(res.message || "Muvaffaqiyatli ro'yxatdan o'tdingiz!", 'success', 4200);
+      UI.toast(this.tr('ui.register.joinSuccessToast', res.message || "Muvaffaqiyatli ro'yxatdan o'tdingiz!"), 'success', 4200);
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
       this.state.submitting = false;
 
       if (err.status === 409) {
-        UI.toast(err.message || "Bu klub band! Boshqa klub tanlang.", 'error', 4000);
+        UI.toast(err.message || this.tr('ui.register.vacantTakenToast', 'Bu klub band! Boshqa klub tanlang.', { league: '' }), 'error', 4000);
         this.state.selectedClubId = null;
         await this.loadClubsForLeague();
       } else {
-        UI.toast(err.message || "Ro'yxatdan o'tishda xatolik yuz berdi", 'error', 4000);
+        UI.toast(err.message || this.tr('ui.register.joinErrorToast', "Ro'yxatdan o'tishda xatolik yuz berdi"), 'error', 4000);
         this.updateStep2Footer();
       }
     }

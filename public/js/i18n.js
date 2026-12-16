@@ -14,11 +14,15 @@ const I18n = {
     return (s === 'pt' || s.startsWith('pt-') || s.startsWith('pt_')) ? 'pt' : 'uz';
   },
 
+  getLang() {
+    return this.lang || 'uz';
+  },
+
   async loadDict(code) {
     const norm = this.normalize(code);
     if (this.dicts[norm]) return this.dicts[norm];
     try {
-      const res = await fetch(`/locales/${norm}.json?v=20261214_18`, { cache: 'no-cache' });
+      const res = await fetch(`/locales/${norm}.json?v=20261216_23`, { cache: 'no-cache' });
       if (res.ok) {
         this.dicts[norm] = await res.json();
         return this.dicts[norm];
@@ -63,6 +67,46 @@ const I18n = {
     return val.replace(/\{([a-zA-Z0-9_]+)\}/g, (_, k) => (vars[k] !== undefined && vars[k] !== null ? String(vars[k]) : ''));
   },
 
+  formatLeague(code) {
+    const c = String(code || 'A').toUpperCase();
+    return this.t('ui.common.leagueCode', { code: c }, `${c} Liga`);
+  },
+
+  formatRound(round) {
+    return this.t('ui.common.roundNum', { round }, `${round}-tur`);
+  },
+
+  localizeCategory(rawCat) {
+    const map = {
+      "O'zbekiston": 'ui.categories.uzbekistan',
+      'Angliya': 'ui.categories.england',
+      'Ispaniya': 'ui.categories.spain',
+      'Italiya': 'ui.categories.italy',
+      'Germaniya': 'ui.categories.germany',
+      'Fransiya': 'ui.categories.france',
+      'Portugaliya/NL': 'ui.categories.portugalNl',
+      'Turkiya': 'ui.categories.turkey',
+      'Saudiya': 'ui.categories.saudi',
+      'Amerika': 'ui.categories.americas',
+      'Boshqa': 'ui.categories.other'
+    };
+    const key = map[rawCat];
+    return key ? this.t(key, {}, rawCat) : rawCat;
+  },
+
+  localizeTitle(titleObj, compact = false) {
+    if (!titleObj) return '';
+    const key = String(titleObj.title_key || '');
+    if (key === 'ucl') return this.t(compact ? 'ui.titles.uclShort' : 'ui.titles.ucl');
+    if (key === 'challenge') return this.t(compact ? 'ui.titles.challengeShort' : 'ui.titles.challenge');
+    if (key.startsWith('league_')) {
+      const code = key.replace('league_', '').toUpperCase();
+      if (compact) return this.t('ui.titles.leagueShort', { code });
+      return this.t(`ui.titles.league${code}`, {}, this.formatLeague(code));
+    }
+    return compact ? (titleObj.short_label || titleObj.label || '') : (titleObj.label || titleObj.short_label || '');
+  },
+
   applyStaticChrome() {
     document.documentElement.lang = this.lang;
 
@@ -72,6 +116,20 @@ const I18n = {
     if (tabStandings) tabStandings.textContent = this.t('ui.nav.standings', {}, 'Jadval');
     if (tabMatches) tabMatches.textContent = this.t('ui.nav.matches', {}, "O'yinlar");
     if (tabProfile) tabProfile.textContent = this.t('ui.nav.profile', {}, 'Profil');
+
+    const headerTitle = document.getElementById('headerLeagueText');
+    if (headerTitle) {
+      headerTitle.textContent = this.t('ui.common.headerTitle', {}, 'EFOOTBALL SUPERLIGA • 1-Mavsum');
+    }
+
+    const initSpinnerText = document.querySelector('#initialLoadingSpinner .loading-status-text');
+    if (initSpinnerText) {
+      initSpinnerText.textContent = this.t('ui.common.loadingTournament', {}, 'Turnir yuklanmoqda...');
+    }
+    const retryBtn = document.querySelector('#fallbackRetryBtn button');
+    if (retryBtn) {
+      retryBtn.textContent = this.t('ui.common.retry', {}, 'Qayta urinish');
+    }
 
     // Sync header UZ / PT toggle pills
     document.querySelectorAll('[data-lang-btn]').forEach(btn => {
@@ -102,9 +160,28 @@ const I18n = {
       App.renderHeaderUser();
       if (App._subGateActive && window.SubscriptionGate) {
         SubscriptionGate.render(document.getElementById('mainContent'), App._lastSubStatus);
+      } else if (App.currentView === 'payment_gate' && window.PaymentGateView) {
+        PaymentGateView.render(document.getElementById('mainContent'), { initialStep: PaymentGateView.step || 1, forceStep: true });
       } else if (App.currentView && App.currentView !== 'admin') {
         App.navigateTo(App.currentView);
       }
+    }
+
+    // Refresh any open modal so language switches instantaneously inside modals too
+    if (document.getElementById('officialRulesModal') && window.UI?.openRulesModal) {
+      UI.openRulesModal();
+    }
+    if (document.getElementById('vipModal') && window.ExtrasView?.openVipModal) {
+      ExtrasView.openVipModal();
+    }
+    if (document.getElementById('waitingRoomModal') && window.WaitingRoomView?.openModal) {
+      WaitingRoomView.openModal();
+    }
+    if (document.getElementById('registerModal') && window.RegisterModal?.show) {
+      RegisterModal.renderCurrentStep();
+    }
+    if (document.getElementById('cupReglamentModal') && window.PlayoffBracketView?.openCupInfoModal) {
+      PlayoffBracketView.openCupInfoModal(PlayoffBracketView.state.type || 'UCL');
     }
 
     if (window.UI) {

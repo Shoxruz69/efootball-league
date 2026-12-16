@@ -47,6 +47,18 @@ const PaymentGateView = {
     }
   },
 
+  tr(key, fallback = '', vars = {}) {
+    return window.I18n ? I18n.t(key, vars, fallback) : (fallback || key);
+  },
+
+  fmtLeague(code) {
+    return window.I18n?.formatLeague ? I18n.formatLeague(code) : `${code} Liga`;
+  },
+
+  locCat(cat) {
+    return window.I18n?.localizeCategory ? I18n.localizeCategory(cat) : cat;
+  },
+
   revokePreviewUrl() {
     if (this.state.receiptPreviewUrl) {
       try { URL.revokeObjectURL(this.state.receiptPreviewUrl); } catch (e) {}
@@ -78,7 +90,7 @@ const PaymentGateView = {
         <div class="state-box" style="margin-top: 28px;">
           <div class="spinner"></div>
           <div class="loading-status-text" style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">
-            Turnir ma'lumotlari yuklanmoqda...
+            ${this.escape(this.tr('ui.paymentGate.loadingInfo', "Turnir ma'lumotlari yuklanmoqda..."))}
           </div>
         </div>
       </section>
@@ -127,7 +139,7 @@ const PaymentGateView = {
     } catch (err) {
       // Allow Step 1/2 display gracefully if running unauthenticated on local dev
       if (err.status !== 401) {
-        UI.toast(err.message || "To'lov ma'lumotlarini yuklashda xatolik", 'warning');
+        UI.toast(err.message || this.tr('ui.paymentGate.loadError', "To'lov ma'lumotlarini yuklashda xatolik"), 'warning');
       }
     } finally {
       this.state.loading = false;
@@ -144,11 +156,11 @@ const PaymentGateView = {
     const btn = document.getElementById('pgRefreshStatusBtn');
     if (btn) {
       btn.disabled = true;
-      btn.textContent = 'Tekshirilmoqda...';
+      btn.textContent = this.tr('ui.paymentGate.checking', 'Tekshirilmoqda...');
     }
     await this.loadInfo({ forceStep: false });
     if (this.state.paymentStatus === 'pending') {
-      UI.toast("To'lov hali tekshiruvda. Admin tasdiqlashi kutilmoqda.", 'info');
+      UI.toast(this.tr('ui.paymentGate.stillPending', "To'lov hali tekshiruvda. Admin tasdiqlashi kutilmoqda."), 'info');
     }
   },
 
@@ -157,7 +169,7 @@ const PaymentGateView = {
     if (!root) return;
 
     const leagueName = this.state.league?.name || 'eFootball Uzbekistan Masters';
-    const seasonName = this.state.league?.season || '1-Mavsum';
+    const seasonName = this.state.league?.season || this.tr('ui.common.seasonDefault', '1-Mavsum');
 
     // Pending approval screen
     if (this.state.paymentStatus === 'pending' && this.state.payment) {
@@ -187,9 +199,9 @@ const PaymentGateView = {
   renderStepperBar() {
     const current = this.state.step;
     const steps = [
-      { num: 1, label: '1. Rol' },
-      { num: 2, label: '2. Karta' },
-      { num: 3, label: '3. Chek' }
+      { num: 1, label: this.tr('ui.paymentGate.step1', '1. Rol') },
+      { num: 2, label: this.tr('ui.paymentGate.step2', '2. Karta') },
+      { num: 3, label: this.tr('ui.paymentGate.step3', '3. Chek') }
     ];
 
     return `
@@ -219,13 +231,13 @@ const PaymentGateView = {
 
     return `
       <div class="pg-heading-block">
-        <h1>Qanday kirmoqchisiz?</h1>
-        <p>Turnir ishtirokchisi sifatida qatnashing yoki jadval va natijalarni bepul tomosha qiling.</p>
+        <h1>${this.escape(this.tr('ui.paymentGate.howToEnter', 'Qanday kirmoqchisiz?'))}</h1>
+        <p>${this.escape(this.tr('ui.paymentGate.howToEnterDesc', 'Turnir ishtirokchisi sifatida qatnashing yoki jadval va natijalarni bepul tomosha qiling.'))}</p>
       </div>
 
       ${this.state.paymentStatus === 'rejected' && this.state.rejectReason ? `
         <div class="pg-alert-danger" id="pgRejectedAlertStep1">
-          <strong>Oldingi chek rad etilgan</strong>
+          <strong>${this.escape(this.tr('ui.paymentGate.prevRejected', 'Oldingi chek rad etilgan'))}</strong>
           <p>${this.escape(this.state.rejectReason)}</p>
         </div>
       ` : ''}
@@ -248,16 +260,16 @@ const PaymentGateView = {
             <span class="pg-badge pg-badge-cyan">${this.escape(uzsTxt)} / ${this.escape(kgsTxt)}</span>
           </div>
           <div class="pg-role-content">
-            <h3>Turnirda o'ynayman</h3>
-            <p>${regClosed
-              ? "Hozircha ro'yxatdan o'tish admin tomonidan vaqtincha yopilgan."
+            <h3>${this.escape(this.tr('ui.paymentGate.playTitle', "Turnirda o'ynayman"))}</h3>
+            <p>${this.escape(regClosed
+              ? this.tr('ui.paymentGate.playRegClosed', "Hozircha ro'yxatdan o'tish admin tomonidan vaqtincha yopilgan.")
               : (isFull
-                ? "Asosiy joylar to'lgan — to'lov tasdiqlangach kutish ro'yxatiga qo'shilasiz."
-                : "Bir martalik kirish to'lovi orqali rasmiy mavsum, jadval va sovrinli o'yinlarga qo'shiling.")
-            }</p>
+                ? this.tr('ui.paymentGate.playFull', "Asosiy joylar to'lgan — to'lov tasdiqlangach kutish ro'yxatiga qo'shilasiz.")
+                : this.tr('ui.paymentGate.playDesc', "Bir martalik kirish to'lovi orqali rasmiy mavsum, jadval va sovrinli o'yinlarga qo'shiling."))
+            )}</p>
           </div>
           <div class="pg-role-cta">
-            <span>Davom etish</span>
+            <span>${this.escape(this.tr('ui.paymentGate.continueBtn', 'Davom etish'))}</span>
             <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><polyline points="12 5 19 12 12 19"/></svg>
           </div>
         </button>
@@ -276,14 +288,14 @@ const PaymentGateView = {
                 <circle cx="12" cy="12" r="3"/>
               </svg>
             </div>
-            <span class="pg-badge pg-badge-win">Bepul</span>
+            <span class="pg-badge pg-badge-win">${this.escape(this.tr('ui.paymentGate.freeBadge', 'Bepul'))}</span>
           </div>
           <div class="pg-role-content">
-            <h3>Faqat tomosha qilaman</h3>
-            <p>Turnir jadvali, turlar natijalari va o'yin statistikasini to'lovsiz kuzatib boring.</p>
+            <h3>${this.escape(this.tr('ui.paymentGate.watchTitle', 'Faqat tomosha qilaman'))}</h3>
+            <p>${this.escape(this.tr('ui.paymentGate.watchDesc', "Turnir jadvali, turlar natijalari va o'yin statistikasini to'lovsiz kuzatib boring."))}</p>
           </div>
           <div class="pg-role-cta pg-cta-muted">
-            <span>Jadvalni ochish</span>
+            <span>${this.escape(this.tr('ui.paymentGate.openTableBtn', 'Jadvalni ochish'))}</span>
             <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><polyline points="12 5 19 12 12 19"/></svg>
           </div>
         </button>
@@ -301,8 +313,8 @@ const PaymentGateView = {
 
     return `
       <div class="pg-heading-block">
-        <h1>Valyuta va karta raqami</h1>
-        <p>O'zingizga qulay davlat valyutasini tanlang va ko'rsatilgan kartaga aniq summani o'tkazing.</p>
+        <h1>${this.escape(this.tr('ui.paymentGate.currencyTitle', 'Valyuta va karta raqami'))}</h1>
+        <p>${this.escape(this.tr('ui.paymentGate.currencyDesc', "O'zingizga qulay davlat valyutasini tanlang va ko'rsatilgan kartaga aniq summani o'tkazing."))}</p>
       </div>
 
       <!-- Currency Toggle Buttons -->
@@ -316,7 +328,7 @@ const PaymentGateView = {
           <div class="pg-currency-main">
             <span class="pg-currency-flag">UZ</span>
             <div>
-              <strong>O'zbekiston — ${this.escape(uzs.formatted || this.formatAmount(uzs.amount, 'UZS'))}</strong>
+              <strong>${this.escape(this.tr('ui.paymentGate.uzLabel', '', { amount: uzs.formatted || this.formatAmount(uzs.amount, 'UZS') }))}</strong>
               <small>Uzcard / Humo</small>
             </div>
           </div>
@@ -332,7 +344,7 @@ const PaymentGateView = {
           <div class="pg-currency-main">
             <span class="pg-currency-flag">KG</span>
             <div>
-              <strong>Qirg'iziston — ${this.escape(kgs.amount || 150)} som KGS</strong>
+              <strong>${this.escape(this.tr('ui.paymentGate.kgLabel', '', { amount: kgs.amount || 150 }))}</strong>
               <small>Mbank / Elkart</small>
             </div>
           </div>
@@ -349,38 +361,38 @@ const PaymentGateView = {
 
         <div class="pg-card-number-row">
           <div class="pg-card-number-val" id="pgCardNumberText">
-            ${cardNum ? this.escape(cardNum) : '<span style="color: var(--warning); font-size: 14px;">Karta raqami hali kiritilmagan (Adminga murojaat qiling)</span>'}
+            ${cardNum ? this.escape(cardNum) : `<span style="color: var(--warning); font-size: 14px;">${this.escape(this.tr('ui.paymentGate.cardMissing', 'Karta raqami hali kiritilmagan'))}</span>`}
           </div>
           ${cardNum ? `
             <button type="button" class="pg-copy-btn" id="pgCopyCardBtn" onclick="PaymentGateView.copyCardNumber()">
               <svg class="i" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              <span>Nusxalash</span>
+              <span>${this.escape(this.tr('ui.common.copy', 'Nusxalash'))}</span>
             </button>
           ` : ''}
         </div>
 
         <div class="pg-card-meta-grid">
           <div class="pg-card-meta-item">
-            <small>KARTA EGASI</small>
-            <strong>${this.escape(cardOwner || 'Liga Admini')}</strong>
+            <small>${this.escape(this.tr('ui.paymentGate.cardOwner', 'KARTA EGASI'))}</small>
+            <strong>${this.escape(cardOwner || this.tr('ui.paymentGate.cardOwnerFallback', 'Liga Admini'))}</strong>
           </div>
           <div class="pg-card-meta-item" style="text-align: right;">
-            <small>ANIQ SUMMA</small>
+            <small>${this.escape(this.tr('ui.paymentGate.exactAmount', 'ANIQ SUMMA'))}</small>
             <strong class="pg-amount-highlight">${this.escape(activeFee.formatted || this.formatAmount(activeFee.amount, cur))}</strong>
           </div>
         </div>
       </div>
 
       <div class="pg-tip-note">
-        To'lovni amalga oshirgach, chek (skrinshot)ni saqlab qo'ying — keyingi bosqichda yuklaysiz.
+        ${this.escape(this.tr('ui.paymentGate.tipNote', "To'lovni amalga oshirgach, chek (skrinshot)ni saqlab qo'ying — keyingi bosqichda yuklaysiz."))}
       </div>
 
       <div class="pg-bottom-actions">
         <button type="button" class="pill pg-btn-back" id="pgStep2BackBtn" onclick="PaymentGateView.goToStep(1)">
-          ← Orqaga
+          ${UI.icon('arrow-left', 14)} <span>${this.escape(this.tr('ui.common.back', 'Orqaga'))}</span>
         </button>
         <button type="button" class="pill on pg-btn-next" id="pgStep2NextBtn" onclick="PaymentGateView.goToStep(3)">
-          To'lov qildim, davom etish →
+          <span>${this.escape(this.tr('ui.paymentGate.paidContinue', "To'lov qildim, davom etish"))}</span> ${UI.icon('arrow-right', 14)}
         </button>
       </div>
     `;
@@ -393,25 +405,25 @@ const PaymentGateView = {
 
     return `
       <div class="pg-heading-block">
-        <h1>Nickname, klub va chekni yuboring</h1>
-        <p>Turnir ligasini, bo'sh klubni tanlang, nickname kiriting va to'lov cheki rasmini yuklang.</p>
+        <h1>${this.escape(this.tr('ui.paymentGate.step3Title', 'Nickname, klub va chekni yuboring'))}</h1>
+        <p>${this.escape(this.tr('ui.paymentGate.step3Desc', "Turnir ligasini, bo'sh klubni tanlang, nickname kiriting va to'lov cheki rasmini yuklang."))}</p>
       </div>
 
       ${this.state.paymentStatus === 'rejected' && this.state.rejectReason ? `
         <div class="pg-alert-danger" id="pgRejectedAlert">
-          <strong>Oldingi to'lov rad etilgan</strong>
+          <strong>${this.escape(this.tr('ui.paymentGate.prevPayRejected', "Oldingi to'lov rad etilgan"))}</strong>
           <p>${this.escape(this.state.rejectReason)}</p>
         </div>
       ` : ''}
 
       <div class="pg-summary-chip">
-        <span>Tanlangan to'lov: <b>${this.escape(fee.formatted || this.formatAmount(fee.amount, cur))}</b> (${this.escape(cur)})</span>
-        <button type="button" class="pg-inline-link" onclick="PaymentGateView.goToStep(2)">O'zgartirish</button>
+        <span>${this.escape(this.tr('ui.paymentGate.selectedPay', "Tanlangan to'lov:"))} <b>${this.escape(fee.formatted || this.formatAmount(fee.amount, cur))}</b> (${this.escape(cur)})</span>
+        <button type="button" class="pg-inline-link" onclick="PaymentGateView.goToStep(2)">${this.escape(this.tr('ui.common.change', "O'zgartirish"))}</button>
       </div>
 
       <form id="pgSubmitForm" class="pg-form-card" onsubmit="PaymentGateView.submitPayment(event)">
         <div class="form-group">
-          <label class="form-label">Ligani tanlang:</label>
+          <label class="form-label">${this.escape(this.tr('ui.paymentGate.chooseLeague', 'Ligani tanlang:'))}</label>
           <div class="reg-league-pills" id="pgLeaguePills">
             ${['A', 'B', 'C', 'D'].map(code => `
               <button
@@ -419,18 +431,18 @@ const PaymentGateView = {
                 class="reg-div-pill ${code === this.state.leagueCode ? 'active' : ''}"
                 data-div="${code}"
                 onclick="PaymentGateView.selectStep3League('${code}')"
-              >${code} Liga</button>
+              >${this.escape(this.fmtLeague(code))}</button>
             `).join('')}
           </div>
         </div>
 
         <div class="form-group">
-          <label class="form-label" for="pgNicknameInput">O'yinchi Nickname (2–24 belgi)</label>
+          <label class="form-label" for="pgNicknameInput">${this.escape(this.tr('ui.paymentGate.nickLabel', "O'yinchi Nickname (2–24 belgi)"))}</label>
           <input
             type="text"
             id="pgNicknameInput"
             class="form-control"
-            placeholder="Masalan: Shox_eF"
+            placeholder="${this.escape(this.tr('ui.paymentGate.nickPlaceholder', 'Masalan: Shox_eF'))}"
             value="${this.escape(this.state.nickname)}"
             minlength="2"
             maxlength="24"
@@ -442,22 +454,22 @@ const PaymentGateView = {
 
         <div class="form-group">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <label class="form-label" style="margin:0;">Klubni tanlang (${(this.state.clubs || []).length || 98} klub):</label>
+            <label class="form-label" style="margin:0;">${this.escape(this.tr('ui.paymentGate.chooseClub', '', { count: (this.state.clubs || []).length || 98 }))}</label>
             <span id="pgSelectedClubBadge" style="font-size:11.5px;color:var(--cyan);font-weight:700;">${this.escape(this.getSelectedClubName())}</span>
           </div>
           <input
             type="search"
             id="pgClubSearch"
             class="form-control"
-            placeholder="Klub nomini yozing..."
+            placeholder="${this.escape(this.tr('ui.register.searchClubPlaceholder', 'Klub nomini yozing...'))}"
             value="${this.escape(this.state.clubSearch)}"
             style="margin-bottom:8px;padding:8px 11px;font-size:13px;"
             oninput="PaymentGateView.onStep3ClubSearch(this.value)"
           />
           <div class="club-filter-chips" id="pgClubFilterChips">
-            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="PaymentGateView.setStep3ClubFilter('ALL')">Barchasi (${(this.state.clubs || []).length || 98})</button>
+            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="PaymentGateView.setStep3ClubFilter('ALL')">${this.escape(this.tr('ui.register.allClubs', '', { count: (this.state.clubs || []).length || 98 }))}</button>
             ${this.state.categoriesList.map(cat => `
-              <button type="button" class="club-filter-chip ${this.state.clubFilter === cat ? 'active' : ''}" data-filter="${this.escape(cat)}" onclick="PaymentGateView.setStep3ClubFilter(this.getAttribute('data-filter'))">${this.escape(cat)}</button>
+              <button type="button" class="club-filter-chip ${this.state.clubFilter === cat ? 'active' : ''}" data-filter="${this.escape(cat)}" onclick="PaymentGateView.setStep3ClubFilter(this.getAttribute('data-filter'))">${this.escape(this.locCat(cat))}</button>
             `).join('')}
           </div>
           <div class="club-picker-grid" id="pgClubGrid">
@@ -466,7 +478,7 @@ const PaymentGateView = {
         </div>
 
         <div class="form-group" style="margin-bottom: 4px;">
-          <label class="form-label">To'lov cheki rasmi (Majburiy, max 5 MB)</label>
+          <label class="form-label">${this.escape(this.tr('ui.paymentGate.receiptLabel', "To'lov cheki rasmi (Majburiy, max 5 MB)"))}</label>
           <div class="pg-upload-zone ${hasPreview ? 'has-file' : ''}" id="pgReceiptDropzone" onclick="document.getElementById('pgReceiptInput').click()">
             <input
               type="file"
@@ -481,35 +493,35 @@ const PaymentGateView = {
                 <circle cx="8.5" cy="8.5" r="1.5"/>
                 <polyline points="21 15 16 10 5 21"/>
               </svg>
-              <div class="pg-upload-title">Chek rasmini tanlang</div>
-              <div class="pg-upload-sub">JPG, PNG yoki WebP • 5 MB gacha</div>
+              <div class="pg-upload-title">${this.escape(this.tr('ui.paymentGate.pickReceipt', 'Chek rasmini tanlang'))}</div>
+              <div class="pg-upload-sub">${this.escape(this.tr('ui.paymentGate.receiptFormats', 'JPG, PNG yoki WebP • 5 MB gacha'))}</div>
             </div>
             <img
               id="pgReceiptPreview"
               class="pg-receipt-preview"
               src="${hasPreview ? this.escape(this.state.receiptPreviewUrl) : ''}"
               style="${hasPreview ? 'display: block;' : 'display: none;'}"
-              alt="Chek rasmi ko'rinishi"
+              alt="${this.escape(this.tr('ui.paymentGate.submittedReceiptAlt', "Yuborilgan to'lov cheki"))}"
             />
             <div id="pgChangeReceiptHint" class="pg-change-hint" style="${hasPreview ? 'display: block;' : 'display: none;'}">
-              Boshqa rasm tanlash uchun bosing
+              ${this.escape(this.tr('ui.paymentGate.changeReceiptHint', 'Boshqa rasm tanlash uchun bosing'))}
             </div>
           </div>
         </div>
 
         <div class="pg-bottom-actions" style="margin-top: 16px;">
           <button type="button" class="pill pg-btn-back" id="pgStep3BackBtn" onclick="PaymentGateView.goToStep(2)">
-            ← Orqaga
+            ${UI.icon('arrow-left', 14)} <span>${this.escape(this.tr('ui.common.back', 'Orqaga'))}</span>
           </button>
           <button type="submit" class="pill on pg-btn-next" id="pgSubmitBtn" ${this.state.submitting ? 'disabled' : ''}>
-            ${this.state.submitting ? 'Yuborilmoqda...' : 'Chekni yuborish'}
+            ${this.escape(this.state.submitting ? this.tr('ui.common.sending', 'Yuborilmoqda...') : this.tr('ui.paymentGate.submitReceipt', 'Chekni yuborish'))}
           </button>
         </div>
       </form>
 
       <div style="text-align: center; margin-top: 12px;">
         <button type="button" class="pg-text-link" onclick="PaymentGateView.selectSpectatorRole()">
-          Hozircha jadvalni tomosha qilib turish
+          ${this.escape(this.tr('ui.paymentGate.watchMeanwhile', 'Hozircha jadvalni tomosha qilib turish'))}
         </button>
       </div>
     `;
@@ -519,6 +531,7 @@ const PaymentGateView = {
     const p = this.state.payment || {};
     const amountTxt = this.formatAmount(p.amount, p.currency);
     const safeUrl = (p.receipt_url && (String(p.receipt_url).startsWith('/uploads/') || String(p.receipt_url).startsWith('/api/media/'))) ? p.receipt_url : '';
+    const altText = this.tr('ui.paymentGate.submittedReceiptAlt', "Yuborilgan to'lov cheki");
 
     return `
       <div class="pg-brand-head">
@@ -536,10 +549,10 @@ const PaymentGateView = {
           </svg>
         </div>
 
-        <span class="pg-badge pg-badge-warn">TEKSHIRUVDA</span>
-        <h2>To'lov tekshiruvda</h2>
+        <span class="pg-badge pg-badge-warn">${this.escape(this.tr('ui.paymentGate.underReviewBadge', 'TEKSHIRUVDA'))}</span>
+        <h2>${this.escape(this.tr('ui.paymentGate.underReviewTitle', "To'lov tekshiruvda"))}</h2>
         <p class="pg-pending-desc">
-          Admin tasdiqlashi kutilmoqda. Tasdiqlanishi bilan siz avtomatik turnir jadvaliga qo'shilasiz va Telegram bot orqali xabar olasiz.
+          ${this.escape(this.tr('ui.paymentGate.underReviewDesc', 'Admin tasdiqlashi kutilmoqda.'))}
         </p>
 
         <div class="pg-pending-summary">
@@ -548,7 +561,7 @@ const PaymentGateView = {
             <strong>${this.escape(p.nickname || this.state.nickname || '—')}</strong>
           </div>
           <div style="text-align: right;">
-            <small>SUMMA</small>
+            <small>${this.escape(this.tr('ui.paymentGate.amountLabel', 'SUMMA'))}</small>
             <strong class="pg-amount-highlight">${this.escape(amountTxt)}</strong>
           </div>
         </div>
@@ -557,10 +570,10 @@ const PaymentGateView = {
           <div class="pg-pending-receipt-wrap">
             <img
               src="${this.escape(safeUrl)}"
-              alt="Yuborilgan to'lov cheki"
+              alt="${this.escape(altText)}"
               class="pg-pending-receipt-img"
               data-url="${this.escape(safeUrl)}"
-              data-title="Yuborilgan to'lov cheki"
+              data-title="${this.escape(altText)}"
               onclick="ProfileView.openScreenshotFromBtn(this)"
             />
           </div>
@@ -568,10 +581,10 @@ const PaymentGateView = {
 
         <div class="pg-pending-actions">
           <button type="button" class="pill on" id="pgPendingWatchBtn" style="width: 100%;" onclick="PaymentGateView.selectSpectatorRole()">
-            Kutib turguncha jadvalni tomosha qilish
+            ${this.escape(this.tr('ui.paymentGate.watchWhileWaiting', 'Kutib turguncha jadvalni tomosha qilish'))}
           </button>
           <button type="button" class="pill" id="pgRefreshStatusBtn" style="width: 100%;" onclick="PaymentGateView.refreshStatus()">
-            Holatni tekshirish
+            ${this.escape(this.tr('ui.paymentGate.checkStatus', 'Holatni tekshirish'))}
           </button>
         </div>
       </div>
@@ -580,7 +593,7 @@ const PaymentGateView = {
 
   selectPlayRole() {
     if (this.state.league && this.state.league.registration_open === false) {
-      UI.toast("Hozircha ro'yxatdan o'tish admin tomonidan yopilgan.", 'warning');
+      UI.toast(this.tr('ui.paymentGate.regClosedToast', "Hozircha ro'yxatdan o'tish admin tomonidan yopilgan."), 'warning');
       return;
     }
     this.goToStep(2);
@@ -608,7 +621,7 @@ const PaymentGateView = {
 
   getSelectedClubName() {
     const c = (this.state.clubs || []).find(item => item.id === this.state.selectedClubId);
-    return c ? c.name : 'Tanlanmagan';
+    return c ? c.name : this.tr('ui.common.notSelected', 'Tanlanmagan');
   },
 
   async selectStep3League(code) {
@@ -619,7 +632,7 @@ const PaymentGateView = {
       b.classList.toggle('active', b.getAttribute('data-div') === code);
     });
     const badge = document.getElementById('pgSelectedClubBadge');
-    if (badge) badge.textContent = 'Tanlanmagan';
+    if (badge) badge.textContent = this.tr('ui.common.notSelected', 'Tanlanmagan');
     await this.loadStep3Clubs();
   },
 
@@ -635,12 +648,12 @@ const PaymentGateView = {
         this.state.categoriesList = res.categoriesList;
       }
       const allChip = document.querySelector('#pgClubFilterChips [data-filter="ALL"]');
-      if (allChip) allChip.textContent = `Barchasi (${this.state.clubs.length})`;
+      if (allChip) allChip.textContent = this.tr('ui.register.allClubs', `Barchasi (${this.state.clubs.length})`, { count: this.state.clubs.length });
       if (grid) grid.innerHTML = this.renderStep3ClubsHtml();
       const badge = document.getElementById('pgSelectedClubBadge');
       if (badge) badge.textContent = this.getSelectedClubName();
     } catch (err) {
-      if (grid) grid.innerHTML = `<div style="grid-column:1/-1;color:var(--loss);font-size:12px;padding:10px;">Klublarni yuklab bo'lmadi</div>`;
+      if (grid) grid.innerHTML = `<div style="grid-column:1/-1;color:var(--loss);font-size:12px;padding:10px;">${this.escape(this.tr('ui.register.clubsLoadError', "Klublarni yuklab bo'lmadi"))}</div>`;
     }
   },
 
@@ -672,18 +685,20 @@ const PaymentGateView = {
       return true;
     });
     if (list.length === 0) {
-      return `<div style="grid-column:1/-1;text-align:center;padding:14px;color:var(--text-secondary);font-size:12px;">Mos klub topilmadi.</div>`;
+      return `<div style="grid-column:1/-1;text-align:center;padding:14px;color:var(--text-secondary);font-size:12px;">${this.escape(this.tr('ui.register.noClubFound', 'Mos klub topilmadi.'))}</div>`;
     }
     return list.map(c => {
       const isSelected = this.state.selectedClubId === c.id && !c.is_taken;
       const cls = c.is_taken ? 'is-taken' : (isSelected ? 'is-selected' : '');
-      const bandLabel = c.taken_in_league ? `BAND (${c.taken_in_league} Liga)` : 'BAND';
+      const bandLabel = c.taken_in_league
+        ? this.tr('ui.register.takenBadgeLeague', `BAND (${c.taken_in_league} Liga)`, { code: c.taken_in_league })
+        : this.tr('ui.register.takenBadge', 'BAND');
       return `
         <button type="button" class="club-pick-card ${cls}" id="pgClubCard_${this.escape(c.id)}" onclick="PaymentGateView.onClickStep3Club('${this.escape(c.id)}')">
           ${UI.clubLogoHtml(c.logo, c.name, c.color, 28, c.shortName)}
           <div class="club-pick-meta">
             <strong>${this.escape(c.name)}</strong>
-            ${c.is_taken ? `<span class="club-taken-badge">${this.escape(bandLabel)} • ${this.escape(c.taken_by_name || 'Band')}</span>` : `<small>${this.escape(c.city || c.league)}</small>`}
+            ${c.is_taken ? `<span class="club-taken-badge">${this.escape(bandLabel)} • ${this.escape(c.taken_by_name || '')}</span>` : `<small>${this.escape(c.city || c.league)}</small>`}
           </div>
         </button>
       `;
@@ -701,8 +716,8 @@ const PaymentGateView = {
         void el.offsetWidth;
         el.classList.add('club-shake');
       }
-      const leagueTag = club.taken_in_league ? ` (${club.taken_in_league} Liga)` : '';
-      UI.toast(`Bu klub band${leagueTag}! Uni ${club.taken_by_name || 'boshqa o‘yinchi'} tanlagan — boshqa klub tanlang.`, 'error', 3800);
+      const leagueTag = club.taken_in_league ? ` (${this.fmtLeague(club.taken_in_league)})` : '';
+      UI.toast(this.tr('ui.register.clubTakenToast', '', { league: leagueTag, owner: club.taken_by_name || this.tr('ui.common.player', "o'yinchi") }), 'error', 3800);
       return;
     }
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
@@ -727,7 +742,7 @@ const PaymentGateView = {
     const fee = this.state.fees?.[this.state.currency];
     const cardNumber = (fee?.card_number || '').trim();
     if (!cardNumber) {
-      UI.toast('Karta raqami topilmadi.', 'warning');
+      UI.toast(this.tr('ui.paymentGate.cardNotFound', 'Karta raqami topilmadi.'), 'warning');
       return;
     }
 
@@ -757,7 +772,7 @@ const PaymentGateView = {
 
     try { window.TelegramService?.haptic(copied ? 'success' : 'warning'); } catch (e) {}
     UI.toast(
-      copied ? `Karta raqami nusxalandi: ${cardNumber}` : `Karta raqamini qo'lda ko'chiring: ${cardNumber}`,
+      copied ? this.tr('ui.paymentGate.cardCopied', `Karta raqami nusxalandi: ${cardNumber}`, { card: cardNumber }) : this.tr('ui.paymentGate.cardCopyManual', `Karta raqamini qo'lda ko'chiring: ${cardNumber}`, { card: cardNumber }),
       copied ? 'success' : 'info'
     );
   },
@@ -768,13 +783,13 @@ const PaymentGateView = {
 
     const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
     if (!allowed.includes((file.type || '').toLowerCase())) {
-      UI.toast('Faqat JPG, PNG yoki WebP rasm fayllari qabul qilinadi.', 'error');
+      UI.toast(this.tr('ui.paymentGate.onlyImages', 'Faqat JPG, PNG yoki WebP rasm fayllari qabul qilinadi.'), 'error');
       event.target.value = '';
       return;
     }
 
     if (file.size > 5 * 1024 * 1024) {
-      UI.toast("Chek rasmi hajmi 5 MB dan kichik bo'lishi kerak.", 'error');
+      UI.toast(this.tr('ui.paymentGate.fileTooBig', "Chek rasmi hajmi 5 MB dan kichik bo'lishi kerak."), 'error');
       event.target.value = '';
       return;
     }
@@ -806,17 +821,17 @@ const PaymentGateView = {
     this.state.nickname = nickname;
 
     if (nickname.length < 2 || nickname.length > 24) {
-      UI.toast("Nickname 2 dan 24 tagacha belgidan iborat bo'lishi kerak.", 'warning');
+      UI.toast(this.tr('ui.paymentGate.nickInvalid', "Nickname 2 dan 24 tagacha belgidan iborat bo'lishi kerak."), 'warning');
       return;
     }
 
     if (!this.state.selectedClubId) {
-      UI.toast("Iltimos, bo'sh klub tanlang.", 'warning');
+      UI.toast(this.tr('ui.paymentGate.pickClubFirst', "Iltimos, bo'sh klub tanlang."), 'warning');
       return;
     }
 
     if (!this.state.receiptFile) {
-      UI.toast("Iltimos, avval to'lov cheki rasmini tanlang.", 'warning');
+      UI.toast(this.tr('ui.paymentGate.pickReceiptFirst', "Iltimos, avval to'lov cheki rasmini tanlang."), 'warning');
       return;
     }
 
@@ -824,7 +839,7 @@ const PaymentGateView = {
     const btn = document.getElementById('pgSubmitBtn');
     if (btn) {
       btn.disabled = true;
-      btn.textContent = 'Yuborilmoqda...';
+      btn.textContent = this.tr('ui.common.sending', 'Yuborilmoqda...');
     }
 
     try {
@@ -850,11 +865,11 @@ const PaymentGateView = {
         App.renderHeaderUser();
       }
 
-      UI.toast(res.message || "Chek yuborildi! Admin tasdiqlashi kutilmoqda.", 'success', 4200);
+      UI.toast(this.tr('ui.paymentGate.receiptSent', res.message || 'Chek muvaffaqiyatli yuborildi!'), 'success', 4200);
       this.renderCurrentScreen();
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
-      UI.toast(err.message || 'Chekni yuborishda xatolik yuz berdi.', 'error', 4200);
+      UI.toast(err.message || this.tr('ui.paymentGate.submitError', 'Chekni yuborishda xatolik yuz berdi'), 'error', 4200);
       if (err.status === 409) {
         this.state.selectedClubId = null;
         await this.loadStep3Clubs();
@@ -864,7 +879,7 @@ const PaymentGateView = {
       const submitBtn = document.getElementById('pgSubmitBtn');
       if (submitBtn) {
         submitBtn.disabled = false;
-        submitBtn.textContent = 'Chekni yuborish';
+        submitBtn.textContent = this.tr('ui.paymentGate.submitReceipt', 'Chekni yuborish');
       }
     }
   },

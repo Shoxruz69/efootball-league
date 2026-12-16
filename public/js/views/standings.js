@@ -26,6 +26,10 @@ const StandingsView = {
     return window.I18n ? I18n.t(key, vars, fallback) : (fallback || key);
   },
 
+  fmtLeague(code) {
+    return window.I18n?.formatLeague ? I18n.formatLeague(code) : `${code} Liga`;
+  },
+
   getActiveCode() {
     return (window.App && App.activeLeagueCode) ? App.activeLeagueCode : 'A';
   },
@@ -110,7 +114,7 @@ const StandingsView = {
             data-div-code="${code}"
             onclick="StandingsView.switchLeague('${code}')"
           >
-            <span>${code} Liga</span>
+            <span>${this.escape(this.fmtLeague(code))}</span>
           </button>
         `;
       }).join('');
@@ -147,7 +151,7 @@ const StandingsView = {
           <div class="spectator-cta-banner" id="spectatorJoinBanner">
             <div class="spectator-cta-text">
               <strong>${this.escape(this.tr('ui.standings.joinBannerTitle', 'Turnirda ishtirok eting'))}</strong>
-              <span>${this.escape(this.tr('ui.standings.joinBannerSub', `Klub tanlab ${activeCode} Liga yoki boshqa divizionga qo'shiling`, { league: `${activeCode} Liga` }))}</span>
+              <span>${this.escape(this.tr('ui.standings.joinBannerSub', `Klub tanlab ${this.fmtLeague(activeCode)} yoki boshqa divizionga qo'shiling`, { league: this.fmtLeague(activeCode) }))}</span>
             </div>
             <button
               type="button"
@@ -170,13 +174,14 @@ const StandingsView = {
     // Ro'yxatdan o'tgan o'yinchi: faqat o'z ligasi + "Boshqa ligalar" bottom-sheet trigger
     const ownCode = this.getOwnCode();
     const isObservingOther = activeCode !== ownCode;
+    const activeLeagueLbl = this.fmtLeague(activeCode);
 
     if (isObservingOther) {
       return `
         <div class="league-return-bar" id="leagueReturnBar">
           <span class="league-observe-pill">
             ${UI.icon('eye', 13)}
-            <span>${activeCode} Liga • Kuzatish</span>
+            <span>${this.escape(this.tr('ui.standings.observeBarLabel', `${activeLeagueLbl} • Kuzatish`, { league: activeLeagueLbl }))}</span>
           </span>
           <button
             type="button"
@@ -184,19 +189,19 @@ const StandingsView = {
             id="btnBackToOwnLeague"
             onclick="StandingsView.switchLeague('${ownCode}')"
           >
-            <span>Mening ligamga qaytish</span>
+            <span>${this.escape(this.tr('ui.standings.returnMyLeague', 'Mening ligamga qaytish'))}</span>
             ${UI.icon('arrow-right', 14)}
           </button>
         </div>
         <div class="league-focus-row">
           <div class="league-focus-left">
             <span class="league-own-title">
-              <b>${activeCode} Liga</b>
-              <span class="league-own-sub">Kuzatish rejimi</span>
+              <b>${this.escape(activeLeagueLbl)}</b>
+              <span class="league-own-sub">${this.escape(this.tr('ui.standings.observeMode', 'Kuzatish rejimi'))}</span>
             </span>
           </div>
           <button type="button" class="other-leagues-trigger" id="btnOtherLeagues" onclick="StandingsView.openOtherLeaguesSheet()">
-            <span>Boshqa ligalar</span>
+            <span>${this.escape(this.tr('ui.standings.otherLeagues', 'Boshqa ligalar'))}</span>
             ${UI.icon('chevron-down', 14)}
           </button>
         </div>
@@ -207,13 +212,13 @@ const StandingsView = {
       <div class="league-focus-row">
         <div class="league-focus-left">
           <span class="league-own-title" id="ownLeagueLabel">
-            <b>${activeCode} Liga</b>
+            <b>${this.escape(activeLeagueLbl)}</b>
             <span class="league-own-dot"></span>
-            <span class="league-own-sub">Mening ligam</span>
+            <span class="league-own-sub">${this.escape(this.tr('ui.standings.myLeague', 'Mening ligam'))}</span>
           </span>
         </div>
         <button type="button" class="other-leagues-trigger" id="btnOtherLeagues" onclick="StandingsView.openOtherLeaguesSheet()">
-          <span>Boshqa ligalar</span>
+          <span>${this.escape(this.tr('ui.standings.otherLeagues', 'Boshqa ligalar'))}</span>
           ${UI.icon('chevron-down', 14)}
         </button>
       </div>
@@ -223,7 +228,7 @@ const StandingsView = {
   renderSubTabsHtml() {
     const t = this.activeSubTab || 'table';
     return `
-      <div class="standings-subtabs" id="standingsSubTabs" role="tablist" aria-label="Jadval bo'limlari">
+      <div class="standings-subtabs" id="standingsSubTabs" role="tablist" aria-label="${this.escape(this.tr('ui.standings.title', 'Turnir jadvali'))}">
         <button type="button" class="standings-subtab-btn ${t === 'table' ? 'active' : ''}" id="subTabTable" onclick="StandingsView.switchSubTab('table')">
           ${UI.icon('trophy', 14)}
           <span>${this.escape(this.tr('ui.standings.tabTable', 'Jadval'))}</span>
@@ -285,16 +290,16 @@ const StandingsView = {
           <div style="padding: 32px 16px; text-align: center;">
             <div class="spinner"></div>
             <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
-              Jadval yuklanmoqda...
+              ${this.escape(this.tr('ui.standings.loadingTable', 'Jadval yuklanmoqda...'))}
             </div>
           </div>
         </div>
       </div>
 
       <div class="zone-legend-bar">
-        <span class="zone-legend-item"><i class="zone-dot zone-ucl"></i>1–4: ChL</span>
-        <span class="zone-legend-item"><i class="zone-dot zone-challenge"></i>5–8: Chellenj Liga</span>
-        <span class="zone-legend-hint">Klub ustiga bosing</span>
+        <span class="zone-legend-item"><i class="zone-dot zone-ucl"></i>${this.escape(this.tr('ui.standings.zoneUcl', '1–4: ChL'))}</span>
+        <span class="zone-legend-item"><i class="zone-dot zone-challenge"></i>${this.escape(this.tr('ui.standings.zoneChallenge', '5–8: Chellenj Liga'))}</span>
+        <span class="zone-legend-hint">${this.escape(this.tr('ui.standings.tapClubHint', 'Klub ustiga bosing'))}</span>
       </div>
 
       <div class="center-btn-row" style="gap: 8px; flex-wrap: wrap;">
@@ -384,6 +389,8 @@ const StandingsView = {
       const d = divisions.find(x => x.code === code) || { code, active_count: 0, participant_limit: code === 'A' ? 14 : 10 };
       const isMine = ownCode === code;
       const isCurrent = activeCode === code;
+      const act = d.active_count || 0;
+      const lim = d.participant_limit || (code === 'A' ? 14 : 10);
       return `
         <button
           type="button"
@@ -394,13 +401,13 @@ const StandingsView = {
           <div class="bs-league-left">
             <span class="bs-league-code ${isMine ? 'is-mine' : ''}">${code}</span>
             <div class="bs-league-text">
-              <strong>${code} Liga</strong>
-              <small>${d.active_count || 0} / ${d.participant_limit || (code === 'A' ? 14 : 10)} jamoa</small>
+              <strong>${this.escape(this.fmtLeague(code))}</strong>
+              <small>${this.escape(this.tr('ui.standings.teamsCount', `${act} / ${lim} jamoa`, { active: act, limit: lim }))}</small>
             </div>
           </div>
           ${isMine
-          ? '<span class="bs-badge bs-badge-mine">MENING LIGAM</span>'
-          : '<span class="bs-badge bs-badge-watch">Kuzatish</span>'
+          ? `<span class="bs-badge bs-badge-mine">${this.escape(this.tr('ui.standings.myLeagueBadge', 'MENING LIGAM'))}</span>`
+          : `<span class="bs-badge bs-badge-watch">${this.escape(this.tr('ui.standings.watchBadge', 'Kuzatish'))}</span>`
         }
         </button>
       `;
@@ -408,21 +415,21 @@ const StandingsView = {
 
     const sheetHtml = `
       <div class="bottom-sheet-overlay" id="otherLeaguesSheet" onclick="if(event.target===this) StandingsView.closeOtherLeaguesSheet()">
-        <div class="bottom-sheet-panel" role="dialog" aria-modal="true" aria-label="Boshqa ligalar">
+        <div class="bottom-sheet-panel" role="dialog" aria-modal="true" aria-label="${this.escape(this.tr('ui.standings.otherLeagues', 'Boshqa ligalar'))}">
           <div class="bottom-sheet-handle"></div>
           <div class="bottom-sheet-head">
-            <h3>Ligalar va Xalqaro Kuboklar</h3>
-            <button type="button" class="pp-close-btn" onclick="StandingsView.closeOtherLeaguesSheet()" aria-label="Yopish">
+            <h3>${this.escape(this.tr('ui.standings.otherLeaguesSheetTitle', 'Ligalar va Xalqaro Kuboklar'))}</h3>
+            <button type="button" class="pp-close-btn" onclick="StandingsView.closeOtherLeaguesSheet()" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">
               ${UI.icon('x', 15)}
             </button>
           </div>
 
-          <div class="bs-section-label">DIVIZIONLAR</div>
+          <div class="bs-section-label">${this.escape(this.tr('ui.standings.divisionsSection', 'DIVIZIONLAR'))}</div>
           <div class="bs-list">
             ${divisionItemsHtml}
           </div>
 
-          <div class="bs-section-label" style="margin-top: 14px;">XALQARO KUBOKLAR</div>
+          <div class="bs-section-label" style="margin-top: 14px;">${this.escape(this.tr('ui.standings.cupsSection', 'XALQARO KUBOKLAR'))}</div>
           <div class="bs-list">
             <button
               type="button"
@@ -433,11 +440,11 @@ const StandingsView = {
               <div class="bs-league-left">
                 <span class="bs-league-code bs-icon-ucl">${UI.icon('trophy', 16)}</span>
                 <div class="bs-league-text">
-                  <strong>Chempionlar Ligasi</strong>
-                  <small>Top 1–4 jamoalar • UEFA Road to Final</small>
+                  <strong>${this.escape(this.tr('ui.cups.uclTab', 'Chempionlar Ligasi'))}</strong>
+                  <small>${this.escape(this.tr('ui.standings.uclSheetSub', 'Top 1–4 jamoalar • UEFA Road to Final'))}</small>
                 </div>
               </div>
-              <span class="bs-badge bs-badge-ucl">PLEY-OFF</span>
+              <span class="bs-badge bs-badge-ucl">${this.escape(this.tr('ui.standings.playoffBadge', 'PLEY-OFF'))}</span>
             </button>
 
             <button
@@ -449,11 +456,11 @@ const StandingsView = {
               <div class="bs-league-left">
                 <span class="bs-league-code bs-icon-challenge">${UI.icon('shield', 16)}</span>
                 <div class="bs-league-text">
-                  <strong>Chellenj Liga</strong>
-                  <small>5–8-o'rin jamoalar • Pley-off setkasi</small>
+                  <strong>${this.escape(this.tr('ui.cups.challengeTab', 'Chellenj Liga'))}</strong>
+                  <small>${this.escape(this.tr('ui.standings.challengeSheetSub', "5–8-o'rin jamoalar • Pley-off setkasi"))}</small>
                 </div>
               </div>
-              <span class="bs-badge bs-badge-challenge">PLEY-OFF</span>
+              <span class="bs-badge bs-badge-challenge">${this.escape(this.tr('ui.standings.playoffBadge', 'PLEY-OFF'))}</span>
             </button>
           </div>
         </div>
@@ -546,8 +553,9 @@ const StandingsView = {
 
       const sub = document.getElementById('leagueSubtitle');
       if (sub && league.name) {
-        sub.textContent = this.tr('ui.standings.subtitle', `${league.code || code} Liga (${rawStandings.length}/${league.participant_limit || 14}) • ${league.current_round || 1}-tur`, {
-          league: `${league.code || code} Liga`,
+        const lgLbl = this.fmtLeague(league.code || code);
+        sub.textContent = this.tr('ui.standings.subtitle', `${lgLbl} (${rawStandings.length}/${league.participant_limit || 14}) • ${league.current_round || 1}-tur`, {
+          league: lgLbl,
           count: rawStandings.length,
           limit: league.participant_limit || 14,
           round: league.current_round || 1
@@ -556,7 +564,7 @@ const StandingsView = {
 
       const topText = document.getElementById('headerLeagueText');
       if (topText && league.name) {
-        topText.textContent = `${league.name} • ${league.season || '1-Mavsum'}`;
+        topText.textContent = `${this.fmtLeague(league.code || code)} • ${league.season || this.tr('ui.common.seasonDefault', '1-Mavsum')}`;
       }
 
       this.recordRowPositions();
@@ -582,9 +590,9 @@ const StandingsView = {
       if (bodyContainer) {
         bodyContainer.innerHTML = `
           <div style="padding: 28px 16px; text-align: center;">
-            <div style="color: var(--loss); font-weight: 600; font-size: 15px;">Jadvalni yuklab bo'lmadi</div>
-            <div style="color: var(--muted); font-size: 12px; margin: 6px 0 14px;">${this.escape(err.message || 'Serverga ulanish xatosi')}</div>
-            <button class="pill" onclick="StandingsView.loadData()" type="button">Qayta urinish</button>
+            <div style="color: var(--loss); font-weight: 600; font-size: 15px;">${this.escape(this.tr('ui.standings.tableLoadError', "Jadvalni yuklab bo'lmadi"))}</div>
+            <div style="color: var(--muted); font-size: 12px; margin: 6px 0 14px;">${this.escape(err.message || this.tr('ui.common.serverError', 'Serverga ulanish xatosi'))}</div>
+            <button class="pill" onclick="StandingsView.loadData()" type="button">${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}</button>
           </div>
         `;
       }
@@ -598,19 +606,20 @@ const StandingsView = {
     const code = this.getActiveCode();
     if (!standings || standings.length === 0) {
       const currentUser = window.App?.currentUser;
+      const lgLbl = this.fmtLeague(code);
       bodyContainer.innerHTML = `
         <div style="padding: 34px 16px; text-align: center;">
-          <div style="font-weight: 700; font-size: 16px; color: var(--white); margin-bottom: 6px;">${code} Ligada hali ishtirokchilar yo'q</div>
+          <div style="font-weight: 700; font-size: 16px; color: var(--white); margin-bottom: 6px;">${this.escape(this.tr('ui.standings.emptyLeagueTitle', `${lgLbl}da hali ishtirokchilar yo'q`, { league: lgLbl }))}</div>
           <div style="color: var(--muted); font-size: 13px; margin-bottom: 16px;">
-            ${currentUser ? "Tez orada bu ligaga jamoalar qo'shiladi." : "Klub tanlab birinchi bo'lib ro'yxatdan o'ting."}
+            ${this.escape(currentUser ? this.tr('ui.standings.emptyLeaguePlayerSub', "Tez orada bu ligaga jamoalar qo'shiladi.") : this.tr('ui.standings.emptyLeagueGuestSub', "Klub tanlab birinchi bo'lib ro'yxatdan o'ting."))}
           </div>
           ${!currentUser ? `
             <button class="pill on" onclick="App.showRegisterModal('${code}')" type="button">
-              Ro'yxatdan o'tish
+              ${this.escape(this.tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}
             </button>
           ` : `
             <button class="pill on" onclick="StandingsView.loadData()" type="button">
-              Yangilash
+              ${this.escape(this.tr('ui.common.refresh', 'Yangilash'))}
             </button>
           `}
         </div>
@@ -666,7 +675,11 @@ const StandingsView = {
       const isWithdrawn = p.status === 'withdrawn';
       const isVacant = p.status === 'vacant';
       const isVipRow = Boolean(!isWithdrawn && !isVacant && p.is_vip);
-      const displayClub = isWithdrawn ? (p.club_name || p.player_name || 'Chetlatilgan') : (p.club_name || p.player_name || "Noma'lum");
+      const rawClubName = p.club_name || p.player_name || '';
+      const isGenericWithdrawn = isWithdrawn && (!rawClubName || rawClubName.toLowerCase() === 'chetlatilgan');
+      const displayClub = isGenericWithdrawn
+        ? this.tr('ui.standings.withdrawnBadge', 'Chetlatilgan')
+        : (rawClubName || this.tr('ui.common.unknown', "Noma'lum"));
       const showSubPlayer = Boolean(!isWithdrawn && !isVacant && p.club_name && p.player_name && p.club_name !== p.player_name);
       const logoHtml = isWithdrawn
         ? UI.withdrawnBadgeHtml(22)
@@ -677,6 +690,7 @@ const StandingsView = {
       const titlesHtml = (!isWithdrawn && !isVacant)
         ? UI.reigningTitleBadgesHtml(p.reigning_titles, Boolean(p.ucl_direct_qualified), { compact: true })
         : '';
+      const youBadgeHtml = `<b class="tag-siz">${this.escape(this.tr('ui.standings.youBadge', 'SIZ'))}</b>`;
 
       return `
         <div
@@ -694,22 +708,22 @@ const StandingsView = {
             <span class="table-club-text">
               <span class="table-club-title-line">
                 <em>${this.escape(displayClub)}</em>
-                ${isVacant ? '<b class="tag-vacant">BO\'SH</b>' : ''}
-                ${isWithdrawn && displayClub.toLowerCase() !== 'chetlatilgan' ? '<b class="tag-withdrawn">Chiqib ketgan</b>' : ''}
+                ${isVacant ? `<b class="tag-vacant">${this.escape(this.tr('ui.standings.vacantBadge', "BO'SH"))}</b>` : ''}
+                ${isWithdrawn && !isGenericWithdrawn ? `<b class="tag-withdrawn">${this.escape(this.tr('ui.standings.withdrawnBadge', 'Chiqib ketgan'))}</b>` : ''}
                 ${!showSubPlayer ? vipBadgeHtml : ''}
                 ${!showSubPlayer ? titlesHtml : ''}
-                ${!isWithdrawn && !isVacant && !showSubPlayer && isMe ? '<b class="tag-siz">SIZ</b>' : ''}
+                ${!isWithdrawn && !isVacant && !showSubPlayer && isMe ? youBadgeHtml : ''}
               </span>
               ${isWithdrawn ? `
-                <small class="table-player-sub"><span>Turnirdan chetlatilgan</span></small>
+                <small class="table-player-sub"><span>${this.escape(this.tr('ui.standings.withdrawnSub', 'Turnirdan chetlatilgan'))}</span></small>
               ` : isVacant ? `
-                <small class="table-player-sub"><span style="color:var(--cyan);">Bo'sh o'rin — kirish mumkin</span></small>
+                <small class="table-player-sub"><span style="color:var(--cyan);">${this.escape(this.tr('ui.standings.vacantSub', "Bo'sh o'rin — kirish mumkin"))}</span></small>
               ` : (showSubPlayer ? `
                 <small class="table-player-sub">
                   <span>${this.escape(p.player_name)}</span>
                   ${vipBadgeHtml}
                   ${titlesHtml}
-                  ${isMe ? '<b class="tag-siz">SIZ</b>' : ''}
+                  ${isMe ? youBadgeHtml : ''}
                 </small>
               ` : '')}
             </span>
@@ -730,11 +744,12 @@ const StandingsView = {
    */
   async renderInlineContacts(container) {
     const code = this.getActiveCode();
+    const lgLbl = this.fmtLeague(code);
     container.innerHTML = `
       <div class="inline-subpanel-box">
         <div style="padding: 28px 16px; text-align: center;">
           <div class="spinner"></div>
-          <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">Lichkalar yuklanmoqda...</div>
+          <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">${this.escape(this.tr('ui.standings.contactsLoading', 'Lichkalar yuklanmoqda...'))}</div>
         </div>
       </div>
     `;
@@ -744,7 +759,7 @@ const StandingsView = {
       this._contactsCache = res.contacts || [];
       if (res.league) {
         const sub = document.getElementById('leagueSubtitle');
-        if (sub) sub.textContent = `${code} Liga • ${this._contactsCache.length} ta o'yinchi lichkasi`;
+        if (sub) sub.textContent = this.tr('ui.standings.contactsSubtitle', `${lgLbl} • ${this._contactsCache.length} ta o'yinchi lichkasi`, { league: lgLbl, count: this._contactsCache.length });
       }
 
       container.innerHTML = `
@@ -755,7 +770,7 @@ const StandingsView = {
               type="search"
               id="inlineContactsSearch"
               class="form-control inline-search-input"
-              placeholder="Klub, ism yoki @username qidirish..."
+              placeholder="${this.escape(this.tr('ui.standings.contactsSearchPlaceholder', 'Klub, ism yoki @username qidirish...'))}"
               oninput="StandingsView.filterInlineContacts(this.value)"
             />
           </div>
@@ -767,9 +782,9 @@ const StandingsView = {
     } catch (err) {
       container.innerHTML = `
         <div class="state-box">
-          <h3 style="color: var(--loss);">Lichkalarni yuklab bo'lmadi</h3>
-          <p>${this.escape(err.message || 'Server xatosi')}</p>
-          <button type="button" class="pill on" onclick="StandingsView.loadActiveSubTab()">Qayta urinish</button>
+          <h3 style="color: var(--loss);">${this.escape(this.tr('ui.standings.contactsLoadError', "Lichkalarni yuklab bo'lmadi"))}</h3>
+          <p>${this.escape(err.message || this.tr('ui.common.serverError', 'Server xatosi'))}</p>
+          <button type="button" class="pill on" onclick="StandingsView.loadActiveSubTab()">${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}</button>
         </div>
       `;
     }
@@ -794,11 +809,12 @@ const StandingsView = {
    */
   async renderInlineScorers(container) {
     const code = this.getActiveCode();
+    const lgLbl = this.fmtLeague(code);
     container.innerHTML = `
       <div class="inline-subpanel-box">
         <div style="padding: 28px 16px; text-align: center;">
           <div class="spinner"></div>
-          <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">To'purarlar jadvali yuklanmoqda...</div>
+          <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">${this.escape(this.tr('ui.standings.scorersLoading', "To'purarlar jadvali yuklanmoqda..."))}</div>
         </div>
       </div>
     `;
@@ -807,13 +823,13 @@ const StandingsView = {
       const res = await API.getLeagueScorers(code);
       this._scorersCache = res.scorers || [];
       const sub = document.getElementById('leagueSubtitle');
-      if (sub) sub.textContent = `${code} Liga • Eng ko'p gol urgan jamoalar`;
+      if (sub) sub.textContent = this.tr('ui.standings.scorersSubtitle', `${lgLbl} • Eng ko'p gol urgan jamoalar`, { league: lgLbl });
 
       if (!this._scorersCache.length) {
         container.innerHTML = `
           <div class="inline-subpanel-box" style="text-align:center;padding:30px 16px;">
-            <div style="color:var(--white);font-weight:700;font-size:15px;margin-bottom:4px;">${code} Ligada hali gollar yo'q</div>
-            <div style="color:var(--text-secondary);font-size:12.5px;">O'yinlar natijalari kiritilgach to'purarlar jadvali shu yerda chiqadi.</div>
+            <div style="color:var(--white);font-weight:700;font-size:15px;margin-bottom:4px;">${this.escape(this.tr('ui.standings.scorersEmptyTitle', `${lgLbl}da hali gollar yo'q`, { league: lgLbl }))}</div>
+            <div style="color:var(--text-secondary);font-size:12.5px;">${this.escape(this.tr('ui.standings.scorersEmptySub', "O'yinlar natijalari kiritilgach to'purarlar jadvali shu yerda chiqadi."))}</div>
           </div>
         `;
         return;
@@ -822,11 +838,11 @@ const StandingsView = {
       container.innerHTML = `
         <div class="inline-subpanel-box" id="inlineScorersBox">
           <div class="scorers-head-row">
-            <span>#</span>
-            <span style="text-align:left;padding-left:6px;">Klub / O'yinchi</span>
-            <span>O'</span>
-            <span>O'rt</span>
-            <span>Gol</span>
+            <span>${this.escape(this.tr('ui.standings.colRank', '#'))}</span>
+            <span style="text-align:left;padding-left:6px;">${this.escape(this.tr('ui.standings.colClub', "Klub / O'yinchi"))}</span>
+            <span>${this.escape(this.tr('ui.standings.colPlayed', "O'"))}</span>
+            <span>${this.escape(this.tr('ui.standings.colAvg', "O'rt"))}</span>
+            <span>${this.escape(this.tr('ui.standings.colGoals', 'Gol'))}</span>
           </div>
           <div class="scorers-list">
             ${this._scorersCache.map((s, idx) => {
@@ -861,9 +877,9 @@ const StandingsView = {
     } catch (err) {
       container.innerHTML = `
         <div class="state-box">
-          <h3 style="color: var(--loss);">To'purarlarni yuklab bo'lmadi</h3>
-          <p>${this.escape(err.message || 'Server xatosi')}</p>
-          <button type="button" class="pill on" onclick="StandingsView.loadActiveSubTab()">Qayta urinish</button>
+          <h3 style="color: var(--loss);">${this.escape(this.tr('ui.standings.scorersLoadError', "To'purarlarni yuklab bo'lmadi"))}</h3>
+          <p>${this.escape(err.message || this.tr('ui.common.serverError', 'Server xatosi'))}</p>
+          <button type="button" class="pill on" onclick="StandingsView.loadActiveSubTab()">${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}</button>
         </div>
       `;
     }
@@ -879,14 +895,14 @@ const StandingsView = {
     UI.modal('playerProfileModal', `
       <div style="padding: 24px 8px; text-align: center;">
         <div class="spinner"></div>
-        <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">O'yinchi profili yuklanmoqda...</div>
+        <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">${this.escape(this.tr('ui.standings.profileModalLoading', "O'yinchi profili yuklanmoqda..."))}</div>
       </div>
     `);
 
     try {
       const res = await API.getPlayerProfile(participantId);
       const pr = res.profile;
-      if (!pr) throw new Error('Profil topilmadi');
+      if (!pr) throw new Error(this.tr('ui.standings.profileModalLoadError', 'Profil topilmadi'));
       const st = pr.stats || {};
       const gd = st.goal_diff || 0;
       const gdTxt = gd > 0 ? `+${gd}` : String(gd);
@@ -896,8 +912,8 @@ const StandingsView = {
 
       UI.modal('playerProfileModal', `
         <div class="pp-modal-head">
-          <span class="admin-badge badge-cyan">${this.escape(pr.league_code || 'A')} Liga</span>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('playerProfileModal')" aria-label="Yopish">
+          <span class="admin-badge badge-cyan">${this.escape(this.fmtLeague(pr.league_code || 'A'))}</span>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('playerProfileModal')" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">
             ${UI.icon('x', 15)}
           </button>
         </div>
@@ -916,26 +932,26 @@ const StandingsView = {
           <div class="pp-player-name">
             <span>${this.escape(pr.player_name)}</span>
             ${pr.username && pr.player_name !== '@' + pr.username ? `<span class="pp-username">@${this.escape(pr.username)}</span>` : ''}
-            ${!pr.username && pr.status !== 'withdrawn' ? `<span class="contact-no-username-pill">@username qo'yilmagan</span>` : ''}
+            ${!pr.username && pr.status !== 'withdrawn' ? `<span class="contact-no-username-pill">${this.escape(this.tr('ui.standings.noUsernameNote', "@username qo'yilmagan"))}</span>` : ''}
           </div>
           ${pr.club_league ? `<div class="pp-club-league">${this.escape(pr.club_league)}</div>` : ''}
         </div>
 
         <div class="pp-stats-grid">
           <div class="pp-stat-box">
-            <small>O'RIN</small>
+            <small>${this.escape(this.tr('ui.standings.statRank', "O'RIN"))}</small>
             <strong>#${st.rank ?? '—'}</strong>
           </div>
           <div class="pp-stat-box">
-            <small>OCHKO</small>
+            <small>${this.escape(this.tr('ui.standings.statPoints', 'OCHKO'))}</small>
             <strong class="text-cyan">${st.points ?? 0}</strong>
           </div>
           <div class="pp-stat-box">
-            <small>G' - D - M</small>
+            <small>${this.escape(this.tr('ui.standings.statWdl', "G' - D - M"))}</small>
             <strong><span class="text-win">${st.won ?? 0}</span>-<span class="text-muted">${st.drawn ?? 0}</span>-<span class="text-loss">${st.lost ?? 0}</span></strong>
           </div>
           <div class="pp-stat-box">
-            <small>GOLLAR (+/-)</small>
+            <small>${this.escape(this.tr('ui.standings.statGoals', 'GOLLAR (+/-)'))}</small>
             <strong>${st.goals_for ?? 0}:${st.goals_against ?? 0} <span style="font-size:11px;color:var(--text-secondary);">(${gdTxt})</span></strong>
           </div>
         </div>
@@ -949,7 +965,7 @@ const StandingsView = {
             onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))"
           >
             ${UI.icon('send', 15)}
-            <span>Telegram lichkasiga yozish (@${this.escape(pr.username)})</span>
+            <span>${this.escape(this.tr('ui.standings.writeTelegramBtn', `Telegram lichkasiga yozish (@${pr.username})`, { username: pr.username }))}</span>
           </button>
         ` : (!pr.username && (pr.telegram_link || pr.can_ping)) ? `
           <div class="pp-fallback-actions">
@@ -960,7 +976,7 @@ const StandingsView = {
                 onclick="StandingsView.openTelegramDm(this.getAttribute('href')); return false;"
               >
                 ${UI.icon('message-circle', 14)}
-                <span>Lichkani ochish</span>
+                <span>${this.escape(this.tr('ui.standings.openDmBtn', 'Lichkani ochish'))}</span>
               </a>
             ` : ''}
             ${pr.can_ping && window.App?.currentUser?.id !== pr.id ? `
@@ -970,21 +986,21 @@ const StandingsView = {
                 onclick="StandingsView.pingPlayer(${pr.id}, this)"
               >
                 ${UI.icon('bell', 14)}
-                <span>Bot orqali chaqirish</span>
+                <span>${this.escape(this.tr('ui.standings.pingBotBtn', 'Bot orqali chaqirish'))}</span>
               </button>
             ` : ''}
           </div>
         ` : `
-          <div class="pp-no-username">Ushbu o'yinchi uchun Telegram lichka havolasi mavjud emas.</div>
+          <div class="pp-no-username">${this.escape(this.tr('ui.standings.noTelegramLink', "Ushbu o'yinchi uchun Telegram lichka havolasi mavjud emas."))}</div>
         `}
 
         <button type="button" class="pill" style="width: 100%; margin-top: 10px;" onclick="UI.closeModal('playerProfileModal')">
-          Yopish
+          ${this.escape(this.tr('ui.common.close', 'Yopish'))}
         </button>
       `);
     } catch (err) {
       UI.closeModal('playerProfileModal');
-      UI.toast(err.message || "Profilni yuklab bo'lmadi", 'error');
+      UI.toast(err.message || this.tr('ui.standings.profileModalLoadError', "Profilni yuklab bo'lmadi"), 'error');
     }
   },
 
@@ -1005,15 +1021,16 @@ const StandingsView = {
    */
   async openContactsModal(leagueCode = null) {
     const code = leagueCode || this.getActiveCode();
+    const lgLbl = this.fmtLeague(code);
     try { window.TelegramService?.haptic('selection'); } catch (e) { }
 
     UI.modal('contactsModal', `
       <div class="pp-modal-head">
-        <span class="admin-badge badge-cyan">${UI.icon('message-circle', 13)} <span>${this.escape(code)} Liga • Lichkalar</span></span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('contactsModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+        <span class="admin-badge badge-cyan">${UI.icon('message-circle', 13)} <span>${this.escape(this.tr('ui.standings.contactsModalHeader', `${lgLbl} • Lichkalar`, { league: lgLbl }))}</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('contactsModal')" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">${UI.icon('x', 15)}</button>
       </div>
-      <h3 style="text-align:left;margin-bottom:4px;">O'yinchilar lichkalari</h3>
-      <p style="text-align:left;margin-bottom:10px;">Raqibingiz bilan o'yin vaqtini kelishish uchun to'g'ridan-to'g'ri yozing.</p>
+      <h3 style="text-align:left;margin-bottom:4px;">${this.escape(this.tr('ui.standings.contactsModalTitle', "O'yinchilar lichkalari"))}</h3>
+      <p style="text-align:left;margin-bottom:10px;">${this.escape(this.tr('ui.standings.contactsModalSub', "Raqibingiz bilan o'yin vaqtini kelishish uchun to'g'ridan-to'g'ri yozing."))}</p>
       <div style="padding: 20px; text-align: center;"><div class="spinner"></div></div>
     `);
 
@@ -1022,26 +1039,26 @@ const StandingsView = {
       this._contactsCache = res.contacts || [];
       UI.modal('contactsModal', `
         <div class="pp-modal-head">
-          <span class="admin-badge badge-cyan">${UI.icon('message-circle', 13)} <span>${this.escape(code)} Liga • Lichkalar (${this._contactsCache.length})</span></span>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('contactsModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+          <span class="admin-badge badge-cyan">${UI.icon('message-circle', 13)} <span>${this.escape(this.tr('ui.standings.contactsModalHeader', `${lgLbl} • Lichkalar`, { league: lgLbl }))} (${this._contactsCache.length})</span></span>
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('contactsModal')" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">${UI.icon('x', 15)}</button>
         </div>
-        <h3 style="text-align:left;margin-bottom:8px;">O'yinchilar lichkalari</h3>
+        <h3 style="text-align:left;margin-bottom:8px;">${this.escape(this.tr('ui.standings.contactsModalTitle', "O'yinchilar lichkalari"))}</h3>
         <input
           type="search"
           id="contactsSearchInput"
           class="form-control"
-          placeholder="Klub, ism yoki @username qidirish..."
+          placeholder="${this.escape(this.tr('ui.standings.contactsSearchPlaceholder', 'Klub, ism yoki @username qidirish...'))}"
           style="margin-bottom:10px;"
           oninput="StandingsView.filterContacts(this.value)"
         />
         <div class="contacts-list-scroll" id="contactsListBody">
           ${this.renderContactsItems(this._contactsCache, true)}
         </div>
-        <button type="button" class="pill" style="width:100%;margin-top:12px;" onclick="UI.closeModal('contactsModal')">Yopish</button>
+        <button type="button" class="pill" style="width:100%;margin-top:12px;" onclick="UI.closeModal('contactsModal')">${this.escape(this.tr('ui.common.close', 'Yopish'))}</button>
       `);
     } catch (err) {
       UI.closeModal('contactsModal');
-      UI.toast(err.message || "Lichkalarni yuklab bo'lmadi", 'error');
+      UI.toast(err.message || this.tr('ui.standings.contactsLoadError', "Lichkalarni yuklab bo'lmadi"), 'error');
     }
   },
 
@@ -1071,9 +1088,9 @@ const StandingsView = {
         ? await API.pingMatchOpponent(matchId, participantId)
         : await API.pingPlayer(participantId);
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      UI.toast(res.message || "Raqibingizga bot orqali chaqiruv yuborildi!", 'success', 4200);
+      UI.toast(res.message || this.tr('ui.standings.pingSuccessToast', 'Raqibingizga bot orqali chaqiruv yuborildi!'), 'success', 4200);
       if (btnEl) {
-        btnEl.innerHTML = `${UI.icon('check', 12)} <span>Yuborildi</span>`;
+        btnEl.innerHTML = `${UI.icon('check', 12)} <span>${this.escape(this.tr('ui.standings.pingSent', 'Yuborildi'))}</span>`;
         setTimeout(() => {
           if (btnEl && btnEl.isConnected) {
             btnEl.disabled = false;
@@ -1083,7 +1100,7 @@ const StandingsView = {
       }
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
-      UI.toast(err.message || "Chaqiruv yuborib bo'lmadi", err.status === 429 ? 'warning' : 'error', 4200);
+      UI.toast(err.message || this.tr('ui.standings.pingErrorToast', "Chaqiruv yuborib bo'lmadi"), err.status === 429 ? 'warning' : 'error', 4200);
       if (btnEl) {
         btnEl.disabled = false;
         btnEl.innerHTML = prevHtml;
@@ -1093,7 +1110,7 @@ const StandingsView = {
 
   renderContactsItems(items, fromModal = false) {
     if (!items || items.length === 0) {
-      return `<div class="admin-empty-text">Mos o'yinchi topilmadi.</div>`;
+      return `<div class="admin-empty-text">${this.escape(this.tr('ui.standings.contactsEmpty', "Mos o'yinchi topilmadi."))}</div>`;
     }
     const myParticipantId = window.App?.currentUser?.id || null;
     return items.map(c => {
@@ -1102,9 +1119,9 @@ const StandingsView = {
       const canPing = !hasUsername && Boolean(c.can_ping) && myParticipantId !== c.participant_id;
       const subtitleHtml = hasUsername
         ? `<small>${this.escape(c.player_name)}${c.player_name !== '@' + c.username ? ' • @' + this.escape(c.username) : ''}</small>`
-        : `<small class="contact-no-username-note">@username qo'yilmagan</small>`;
+        : `<small class="contact-no-username-note">${this.escape(this.tr('ui.standings.noUsernameNote', "@username qo'yilmagan"))}</small>`;
 
-      let actionsHtml = `<span class="contact-no-dm">Ulanmagan</span>`;
+      let actionsHtml = `<span class="contact-no-dm">${this.escape(this.tr('ui.standings.noLink', 'Ulanmagan'))}</span>`;
       if (hasUsername && c.telegram_link) {
         actionsHtml = `
           <button
@@ -1114,7 +1131,7 @@ const StandingsView = {
             onclick="StandingsView.openTelegramDm(this.getAttribute('data-tg-link'))"
           >
             ${UI.icon('message-circle', 13)}
-            <span>Yozish</span>
+            <span>${this.escape(this.tr('ui.standings.writeBtn', 'Yozish'))}</span>
           </button>
         `;
       } else if (hasFallbackLink || canPing) {
@@ -1127,7 +1144,7 @@ const StandingsView = {
                 onclick="StandingsView.openTelegramDm(this.getAttribute('href')); return false;"
               >
                 ${UI.icon('message-circle', 12)}
-                <span>Lichka</span>
+                <span>${this.escape(this.tr('ui.standings.dmBtn', 'Lichka'))}</span>
               </a>
             ` : ''}
             ${canPing ? `
@@ -1137,7 +1154,7 @@ const StandingsView = {
                 onclick="StandingsView.pingPlayer(${c.participant_id}, this)"
               >
                 ${UI.icon('bell', 12)}
-                <span>Chaqirish</span>
+                <span>${this.escape(this.tr('ui.standings.pingBtn', 'Chaqirish'))}</span>
               </button>
             ` : ''}
           </div>

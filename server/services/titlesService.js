@@ -87,6 +87,12 @@ const VIP_REWARDS_TEXT = {
   challenge: "Yarim mavsum bepul VIP + 🥈 Amaldagi Chellenj G'olibi + ChL yo'llanmasi"
 };
 
+const VIP_REWARDS_TEXT_PT = {
+  ucl: '1 temporada VIP grátis + 🏆 Campeão Atual da ChL',
+  league: 'Meia temporada VIP grátis + 🥇 Campeão Atual da Liga',
+  challenge: 'Meia temporada VIP grátis + 🥈 Campeão Atual da Challenge + vaga direta na ChL'
+};
+
 function formatTitleRow(row, includeTelegramId = false) {
   if (!row) return null;
   const meta = TITLE_META[row.title_key] || {
@@ -327,6 +333,7 @@ module.exports = {
   TITLE_META,
   VALID_TITLE_KEYS,
   VIP_REWARDS_TEXT,
+  VIP_REWARDS_TEXT_PT,
   formatTitleRow,
   listReigningTitles,
   getTitlesForParticipant,

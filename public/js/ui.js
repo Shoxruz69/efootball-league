@@ -84,10 +84,11 @@ const UI = {
    * @returns {Promise<boolean>}
    */
   confirm(message, options = {}) {
+    const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
     const {
-      title = 'Tasdiqlash',
-      confirmText = 'Tasdiqlash',
-      cancelText = 'Bekor qilish',
+      title = tr('ui.common.confirm', 'Tasdiqlash'),
+      confirmText = tr('ui.common.confirm', 'Tasdiqlash'),
+      cancelText = tr('ui.common.cancel', 'Bekor qilish'),
       danger = false
     } = options;
 
@@ -178,11 +179,12 @@ const UI = {
    * @returns {Promise<string|null>}
    */
   prompt(message, defaultValue = '', options = {}) {
+    const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
     const {
-      title = "Ma'lumot kiriting",
+      title = tr('ui.common.enterInfo', "Ma'lumot kiriting"),
       placeholder = '',
-      confirmText = 'Saqlash',
-      cancelText = 'Bekor qilish',
+      confirmText = tr('ui.common.save', 'Saqlash'),
+      cancelText = tr('ui.common.cancel', 'Bekor qilish'),
       inputType = 'text',
       min = null,
       max = null
@@ -282,7 +284,9 @@ const UI = {
    * Show Render Free Tier cold-start waking message when a request takes > 4s.
    */
   showColdStartBanner() {
-    const wakingText = "Server uyg'onmoqda, biroz kuting...";
+    const wakingText = window.I18n
+      ? I18n.t('ui.common.serverWaking', {}, "Server uyg'onmoqda, biroz kuting...")
+      : "Server uyg'onmoqda, biroz kuting...";
     document.querySelectorAll('.loading-status-text').forEach((el) => {
       el.textContent = wakingText;
     });
@@ -295,9 +299,12 @@ const UI = {
       banner.setAttribute('role', 'status');
       banner.innerHTML = `
         <span class="ui-mini-spinner" aria-hidden="true"></span>
-        <span>Server uyg'onmoqda, biroz kuting...</span>
+        <span>${this.escape(wakingText)}</span>
       `;
       document.body.appendChild(banner);
+    } else {
+      const span = banner.querySelector('span:last-child');
+      if (span) span.textContent = wakingText;
     }
     banner.classList.add('visible');
   },
@@ -401,7 +408,8 @@ const UI = {
    */
   withdrawnBadgeHtml(size = 24) {
     const iconSize = Math.max(12, Math.round(size * 0.58));
-    return `<span class="club-ban-badge" style="width:${size}px;height:${size}px;" aria-label="Chetlatilgan">${this.icon('ban', iconSize)}</span>`;
+    const ariaLbl = window.I18n ? I18n.t('ui.standings.withdrawnBadge', {}, 'Chetlatilgan') : 'Chetlatilgan';
+    return `<span class="club-ban-badge" style="width:${size}px;height:${size}px;" aria-label="${this.escape(ariaLbl)}">${this.icon('ban', iconSize)}</span>`;
   },
 
   /**
@@ -414,6 +422,7 @@ const UI = {
     const compact = options.compact !== false;
     const list = Array.isArray(titles) ? titles : [];
     const parts = [];
+    const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
 
     for (const t of list) {
       const kind = t.kind || (t.title_key === 'ucl' ? 'ucl' : (t.title_key === 'challenge' ? 'challenge' : 'league'));
@@ -426,9 +435,12 @@ const UI = {
         cls = 'title-badge-challenge';
         iconName = 'shield';
       }
-      const text = compact ? (t.short_label || t.label || kind) : (t.label || t.short_label || kind);
+      const text = window.I18n?.localizeTitle
+        ? I18n.localizeTitle(t, compact)
+        : (compact ? (t.short_label || t.label || kind) : (t.label || t.short_label || kind));
+      const fullTitle = window.I18n?.localizeTitle ? I18n.localizeTitle(t, false) : (t.label || text);
       parts.push(
-        `<span class="title-badge-pill ${cls} ${compact ? 'is-compact' : 'is-full'}" title="${this.escape(t.label || text)}">` +
+        `<span class="title-badge-pill ${cls} ${compact ? 'is-compact' : 'is-full'}" title="${this.escape(fullTitle)}">` +
         `${this.icon(iconName, compact ? 10 : 12)}` +
         `<span>${this.escape(text)}</span>` +
         `</span>`
@@ -436,10 +448,12 @@ const UI = {
     }
 
     if (uclDirectQualified) {
+      const tooltip = tr('ui.titles.chlTicketTooltip', "Keyingi mavsum Chempionlar Ligasiga to'g'ridan-to'g'ri yo'llanma");
+      const label = compact ? tr('ui.titles.chlTicketShort', 'ChL') : tr('ui.titles.chlTicket', "ChL yo'llanmasi");
       parts.push(
-        `<span class="title-badge-pill title-badge-chl-ticket ${compact ? 'is-compact' : 'is-full'}" title="Keyingi mavsum Chempionlar Ligasiga to'g'ridan-to'g'ri yo'llanma">` +
+        `<span class="title-badge-pill title-badge-chl-ticket ${compact ? 'is-compact' : 'is-full'}" title="${this.escape(tooltip)}">` +
         `${this.icon('ticket', compact ? 10 : 12)}` +
-        `<span>${compact ? 'ChL' : "ChL yo'llanmasi"}</span>` +
+        `<span>${this.escape(label)}</span>` +
         `</span>`
       );
     }
@@ -563,6 +577,9 @@ const UI = {
    */
   async openRulesModal() {
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
+    const titleTxt = this.escape(tr('ui.rules.title', 'Rasmiy Reglament'));
+    const closeLbl = this.escape(tr('ui.common.close', 'Yopish'));
 
     this.modal('officialRulesModal', `
       <div class="rules-modal-head">
@@ -570,16 +587,16 @@ const UI = {
           <span class="rules-modal-icon">${this.icon('file-text', 18)}</span>
           <div>
             <span class="admin-eyebrow">EFOOTBALL SUPERLIGA</span>
-            <h3>Rasmiy Reglament</h3>
+            <h3>${titleTxt}</h3>
           </div>
         </div>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('officialRulesModal')" aria-label="Yopish">
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('officialRulesModal')" aria-label="${closeLbl}">
           ${this.icon('x', 15)}
         </button>
       </div>
       <div style="padding: 28px 12px; text-align: center;">
         <div class="spinner"></div>
-        <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">Qoidalar yuklanmoqda...</div>
+        <div style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">${this.escape(tr('ui.rules.loading', 'Qoidalar yuklanmoqda...'))}</div>
       </div>
     `, { maxWidth: '460px' });
 
@@ -589,9 +606,9 @@ const UI = {
       const dur = Number(res?.match_duration) || 10;
       const badges = (Array.isArray(res?.badges) && res.badges.length > 0) ? res.badges : [
         { icon: 'clock', label: `${dur} min` },
-        { icon: 'shield', label: "Extra/Pen: Yo'q" },
-        { icon: 'flame', label: 'Kayfiyat: Yuqori' },
-        { icon: 'users', label: 'Zamen: 6 ta' }
+        { icon: 'shield', label: tr('ui.rules.badgeExtraPen', "Extra/Pen: Yo'q") },
+        { icon: 'flame', label: tr('ui.rules.badgeCondition', 'Kayfiyat: Yuqori') },
+        { icon: 'users', label: tr('ui.rules.badgeSubs', 'Zamen: 6 ta') }
       ];
 
       this.modal('officialRulesModal', `
@@ -600,10 +617,10 @@ const UI = {
             <span class="rules-modal-icon">${this.icon('file-text', 18)}</span>
             <div>
               <span class="admin-eyebrow">EFOOTBALL SUPERLIGA</span>
-              <h3>Rasmiy Reglament</h3>
+              <h3>${titleTxt}</h3>
             </div>
           </div>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('officialRulesModal')" aria-label="Yopish">
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('officialRulesModal')" aria-label="${closeLbl}">
             ${this.icon('x', 15)}
           </button>
         </div>
@@ -617,10 +634,10 @@ const UI = {
           `).join('')}
         </div>
 
-        <div class="rules-official-box" id="officialRulesTextBox">${this.escape(rulesText || 'Qoidalar matni topilmadi.')}</div>
+        <div class="rules-official-box" id="officialRulesTextBox">${this.escape(rulesText || tr('ui.rules.notFound', 'Qoidalar matni topilmadi.'))}</div>
 
         <button type="button" class="pill on" style="width:100%;margin-top:12px;min-height:42px;" onclick="UI.closeModal('officialRulesModal')">
-          Tushunarli
+          ${this.escape(tr('ui.rules.understood', 'Tushunarli'))}
         </button>
       `, { maxWidth: '460px' });
     } catch (err) {
@@ -630,16 +647,16 @@ const UI = {
             <span class="rules-modal-icon">${this.icon('file-text', 18)}</span>
             <div>
               <span class="admin-eyebrow">EFOOTBALL SUPERLIGA</span>
-              <h3>Rasmiy Reglament</h3>
+              <h3>${titleTxt}</h3>
             </div>
           </div>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('officialRulesModal')" aria-label="Yopish">
+          <button type="button" class="pp-close-btn" onclick="UI.closeModal('officialRulesModal')" aria-label="${closeLbl}">
             ${this.icon('x', 15)}
           </button>
         </div>
         <div style="padding: 18px 8px; text-align: center;">
-          <p style="color: var(--loss); font-size: 13px; margin-bottom: 12px;">${this.escape(err.message || 'Qoidalarni yuklab bo‘lmadi')}</p>
-          <button type="button" class="pill on" onclick="UI.openRulesModal()">Qayta urinish</button>
+          <p style="color: var(--loss); font-size: 13px; margin-bottom: 12px;">${this.escape(err.message || tr('ui.rules.loadError', 'Qoidalarni yuklab bo‘lmadi'))}</p>
+          <button type="button" class="pill on" onclick="UI.openRulesModal()">${this.escape(tr('ui.common.retry', 'Qayta urinish'))}</button>
         </div>
       `, { maxWidth: '460px' });
     }
