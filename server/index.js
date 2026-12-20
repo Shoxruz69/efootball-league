@@ -12,6 +12,7 @@ const { startPublicTunnel } = require('./services/tunnelService');
 const { startKeepAlive, getKeepAliveStatus, pingTarget } = require('./services/keepAlive');
 const { startReminderScheduler } = require('./services/reminderService');
 const { startHealthMonitorScheduler } = require('./services/healthMonitorService');
+const { startAiLearningScheduler } = require('./services/aiLearningService');
 const { initNeonSync, scheduleNeonSync, closeNeonPool, getNeonStatus } = require('./services/neonSync');
 const { getArchiveInfo } = require('./services/telegramMedia');
 
@@ -402,10 +403,11 @@ async function startServer() {
     console.log(`📱 Mini App URL: ${config.miniAppUrl}`);
     console.log(`======================================================\n`);
 
-    // Start 24/7 Keep-Alive watchdog, private DM deadline reminder scheduler, and 2x daily AI Health Monitor
+    // Start 24/7 Keep-Alive watchdog, private DM deadline reminder scheduler, 2x daily AI Health Monitor, and 22:00 AI Daily Learning
     startKeepAlive();
     startReminderScheduler();
     startHealthMonitorScheduler();
+    startAiLearningScheduler();
 
     // Start Telegram Bot
     const bot = initBot();

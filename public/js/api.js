@@ -454,6 +454,26 @@ const API = {
       body: JSON.stringify({ hours })
     });
   },
+  adminGetAiKnowledge() {
+    return this.request('/api/admin/ai-learning/knowledge');
+  },
+  adminRunAiLearning() {
+    return this.request('/api/admin/ai-learning/run', {
+      method: 'POST',
+      body: JSON.stringify({ notifyAdmins: true })
+    });
+  },
+  adminAddAiKnowledge(category, factText) {
+    return this.request('/api/admin/ai-learning/knowledge', {
+      method: 'POST',
+      body: JSON.stringify({ category, fact_text: factText })
+    });
+  },
+  adminDeleteAiKnowledge(id) {
+    return this.request(`/api/admin/ai-learning/knowledge/${id}`, {
+      method: 'DELETE'
+    });
+  },
   adminGenerateCup(type) {
     return this.request('/api/admin/cups/generate', {
       method: 'POST',

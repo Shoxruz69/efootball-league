@@ -43,5 +43,10 @@ module.exports = {
   // Waiting Room (Kutuv zali) & Updated VIP Prices
   waitingRoomLimit: parseInt(process.env.WAITING_ROOM_LIMIT, 10) || 50,
   vipHalfPriceUzs: parseInt(process.env.VIP_HALF_PRICE_UZS, 10) || 10000,
-  vipSeasonPriceUzs: parseInt(process.env.VIP_SEASON_PRICE_UZS, 10) || 20000
+  vipSeasonPriceUzs: parseInt(process.env.VIP_SEASON_PRICE_UZS, 10) || 20000,
+  // Optional allowlist of Telegram channel/group chat IDs for AI Daily Learning (empty = all admin chats)
+  communityChatIds: String(process.env.COMMUNITY_CHAT_IDS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
 };

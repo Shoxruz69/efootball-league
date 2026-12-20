@@ -896,22 +896,70 @@ function initBot() {
     }
   });
 
+  // Helper: Check if a channel/group chat is allowed for silent AI community learning
+  function isAllowedCommunityChat(chatId) {
+    const idStr = String(chatId || '').trim();
+    if (!idStr) return false;
+    if (Array.isArray(config.communityChatIds) && config.communityChatIds.length > 0) {
+      return config.communityChatIds.includes(idStr);
+    }
+    // Exclude private media-archive chat unless explicitly listed in COMMUNITY_CHAT_IDS
+    try {
+      const archive = getArchiveInfo();
+      if (archive?.configured && archive.chatId && String(archive.chatId).trim() === idStr) {
+        return false;
+      }
+    } catch (e) {}
+    return true;
+  }
+
+  // Helper: Extract meaningful text/caption (>= 8 non-emoji/non-whitespace chars, skipping commands)
+  function extractCleanCommunityText(msg) {
+    if (!msg) return '';
+    const raw = String(msg.text || msg.caption || '').trim();
+    if (!raw || raw.startsWith('/')) return '';
+    // Strip emojis, punctuation, and whitespace to verify at least 8 meaningful characters
+    const meaningful = raw.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\s\p{P}\p{S}]/gu, '');
+    if (meaningful.length < 8) return '';
+    return raw.slice(0, 2000);
+  }
+
   // Also support /setmedia posted inside a Private Channel where the bot is Admin
+  // AND silently capture meaningful channel posts for Daily AI Learning (NEVER replies in channel!)
   bot.on('channel_post', async (ctx) => {
     try {
-      const text = String(ctx.channelPost?.text || '').trim();
-      if (!/^\/setmedia(\s|@|$)/i.test(text)) return;
+      const post = ctx.channelPost;
       const chat = ctx.chat;
       if (!chat || !chat.id) return;
-      const title = chat.title || String(chat.id);
-      setArchiveChatId(chat.id, title);
-      await ctx.telegram.sendMessage(
-        chat.id,
-        `✅ <b>Media arxiv kanali ulandi!</b>\n📌 Kanal: <b>${escapeHtml(title)}</b>\n🆔 Chat ID: <code>${escapeHtml(String(chat.id))}</code>`,
-        { parse_mode: 'HTML' }
-      ).catch(() => { });
+
+      const text = String(post?.text || '').trim();
+      if (/^\/setmedia(\s|@|$)/i.test(text)) {
+        const title = chat.title || String(chat.id);
+        setArchiveChatId(chat.id, title);
+        await ctx.telegram.sendMessage(
+          chat.id,
+          `✅ <b>Media arxiv kanali ulandi!</b>\n📌 Kanal: <b>${escapeHtml(title)}</b>\n🆔 Chat ID: <code>${escapeHtml(String(chat.id))}</code>`,
+          { parse_mode: 'HTML' }
+        ).catch(() => { });
+        return;
+      }
+
+      if (!isAllowedCommunityChat(chat.id)) return;
+      const cleanText = extractCleanCommunityText(post);
+      if (!cleanText) return;
+
+      if (typeof db.logCommunityMessage === 'function') {
+        const saved = db.logCommunityMessage({
+          chatId: String(chat.id),
+          chatType: 'channel',
+          chatTitle: chat.title || chat.username || String(chat.id),
+          senderName: post?.author_signature || chat.title || 'Kanal',
+          text: cleanText
+        });
+        if (saved) scheduleNeonSync('community_channel_post');
+      }
     } catch (err) {
-      console.error('channel_post /setmedia xatoligi:', err.message);
+      console.error('channel_post listener xatoligi:', err.message);
     }
   });
 
@@ -1082,7 +1130,29 @@ function initBot() {
     try {
       const fromId = String(ctx.from?.id || '');
       const text = String(ctx.message?.text || '').trim();
-      const isPrivate = ctx.chat?.type === 'private';
+      const chatType = ctx.chat?.type;
+      const isPrivate = chatType === 'private';
+
+      // 0. Silent Group / Supergroup listener for AI Daily Learning (NEVER replies or spams!)
+      if ((chatType === 'group' || chatType === 'supergroup') && ctx.chat?.id && !ctx.from?.is_bot) {
+        if (isAllowedCommunityChat(ctx.chat.id)) {
+          const cleanGroupText = extractCleanCommunityText(ctx.message);
+          if (cleanGroupText && typeof db.logCommunityMessage === 'function') {
+            const senderLabel = ctx.from?.username
+              ? `@${ctx.from.username}`
+              : (ctx.from?.first_name || 'Guruh a\'zosi');
+            const saved = db.logCommunityMessage({
+              chatId: String(ctx.chat.id),
+              chatType: 'group',
+              chatTitle: ctx.chat.title || String(ctx.chat.id),
+              senderName: senderLabel,
+              text: cleanGroupText
+            });
+            if (saved) scheduleNeonSync('community_group_msg');
+          }
+        }
+        return typeof next === 'function' ? next() : undefined;
+      }
 
       // 1. Admin Reply to a Support Ticket alert -> Forward directly to player & mark answered
       if (isPrivate && isBotAdmin(fromId) && ctx.message?.reply_to_message && !text.startsWith('/')) {

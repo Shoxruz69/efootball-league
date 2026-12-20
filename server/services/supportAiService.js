@@ -150,6 +150,26 @@ function buildPlayerContext(telegramId, lang = 'uz') {
 
   const vipRewards = lang === 'pt' ? VIP_REWARDS_TEXT_PT : VIP_REWARDS_TEXT;
 
+  // Load latest active facts learned daily from official channel, group & support
+  let activeFacts = [];
+  try {
+    activeFacts = db.prepare(`
+      SELECT id, category, fact_text, source
+      FROM ai_knowledge_base
+      WHERE is_active = 1
+      ORDER BY id DESC
+      LIMIT 40
+    `).all();
+  } catch (e) {}
+
+  const knowledgeBlock = activeFacts.length > 0
+    ? [
+        ``,
+        `ENG SO'NGGI DOLZARB BILIMLAR BAZASI (KANAL VA GURUHDAN O'RGANILGAN — JAVOB BERISHDA ALBATTA HISOBGA OL):`,
+        ...activeFacts.map(f => `- [${f.category}] ${f.fact_text}`)
+      ]
+    : [];
+
   return {
     lang,
     participant,
@@ -157,6 +177,7 @@ function buildPlayerContext(telegramId, lang = 'uz') {
     activeMatch,
     vipInfo,
     vacantSlots,
+    activeFacts,
     contextBlock: [
       `FOYDALANUVCHI TILI: ${lang === 'pt' ? 'Português (Brasil / pt-BR)' : "O'zbek tili (uz)"}`,
       `O'YINCHI HOLATI: ${participant ? `Ro'yxatdan o'tgan | Liga: ${league?.code || 'A'} Liga (${league?.name || ''}), Joriy tur: ${league?.current_round || 1}/${league?.total_rounds || 1} | Klub: ${participant.club_name || participant.player_name} | Ism: ${participant.player_name} | VIP: ${vipInfo.isVip ? vipInfo.vipType : 'yoq'}` : "Hali ligaga ro'yxatdan o'tmagan (tomoshabin/yangi foydalanuvchi)"}`,
@@ -168,6 +189,7 @@ function buildPlayerContext(telegramId, lang = 'uz') {
       `- Liga chempioni (A/B/C/D): ${vipRewards.league}`,
       `- Chellenj Liga g'olibi: ${vipRewards.challenge}`,
       `- Ko'chma nishon qoidasi: ${vipRewards.rotatingRule}`,
+      ...knowledgeBlock,
       ``,
       `RASMIY REGLAMENT (${lang.toUpperCase()}):`,
       rulesText

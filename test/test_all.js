@@ -9,6 +9,11 @@ const {
   evaluateAiMatchSubmission,
   commitAiMatchSubmission
 } = require('../server/services/supportAiService');
+const {
+  listActiveKnowledge,
+  addKnowledgeFact,
+  runDailyAiLearning
+} = require('../server/services/aiLearningService');
 
 // Create isolated in-memory test database so production DB is never modified
 const db = new Database(':memory:');
@@ -95,6 +100,51 @@ db.exec(`
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE,
     UNIQUE (league_id, round, telegram_id)
+  );
+
+  CREATE TABLE IF NOT EXISTS community_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id TEXT NOT NULL,
+    chat_type TEXT NOT NULL DEFAULT 'group',
+    chat_title TEXT DEFAULT '',
+    sender_name TEXT DEFAULT '',
+    text TEXT NOT NULL,
+    date_key TEXT NOT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_knowledge_base (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    category TEXT NOT NULL DEFAULT 'general',
+    fact_text TEXT NOT NULL,
+    source TEXT DEFAULT 'channel',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_daily_reports (
+    date_key TEXT PRIMARY KEY,
+    messages_count INTEGER NOT NULL DEFAULT 0,
+    learned_json TEXT DEFAULT '[]',
+    issues_json TEXT DEFAULT '[]',
+    report_text TEXT DEFAULT '',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS support_tickets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    telegram_id TEXT NOT NULL,
+    username TEXT DEFAULT NULL,
+    player_name TEXT DEFAULT '',
+    club_name TEXT DEFAULT '',
+    league_code TEXT DEFAULT '',
+    user_message TEXT NOT NULL,
+    ai_summary TEXT DEFAULT '',
+    admin_msg_id INTEGER DEFAULT NULL,
+    admin_msg_ids_json TEXT DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
   INSERT INTO leagues (name, season, participant_limit, unique_clubs, status)
@@ -422,6 +472,80 @@ async function runTests() {
   assert.ok(alreadySubPt.htmlReply.includes('aguarda a confirmação do adversário'));
 
   console.log('✅ Test 9: AI natija kiritish (yopiq tur rad etildi, finished/submitted rad etildi, ochiq tur submitted + skrinshot, UZ & PT-BR) muvaffaqiyatli o‘tdi');
+
+  // Test 10: AI Daily Learning & Knowledge Base (new facts, outdated deactivation, VIP price block, empty day & rich report)
+  console.log('\n▶ Test 10: AI Kunlik O\'rganish va Bilim Bazasi (22:00 hisobot) tekshirilmoqda...');
+  // 10a. Seed an old fact that will be marked outdated
+  const oldFact = addKnowledgeFact({
+    category: 'announcement',
+    factText: 'Chempionlar Ligasi pley-off qurasi juma kuni soat 20:00 da bo‘ladi.',
+    source: 'channel',
+    dbRef: db,
+    skipSync: true
+  });
+  assert(oldFact && oldFact.id, 'Old fact qo‘shilishi kerak');
+
+  // 10b. VIP price leak MUST be blocked from ai_knowledge_base
+  const blockedVip = addKnowledgeFact({
+    category: 'faq',
+    factText: "VIP narxi 20 000 so'm 1 mavsumga",
+    source: 'group',
+    dbRef: db,
+    skipSync: true
+  });
+  assert.strictEqual(blockedVip, null, 'VIP narxli fakt bilim bazasiga kiritilmasligi shart');
+
+  // 10c. Empty day report
+  const emptyDayRes = await runDailyAiLearning({
+    trigger: 'scheduled',
+    dateKey: '2026-12-20',
+    notifyAdmins: false,
+    dbRef: db,
+    skipSync: true
+  });
+  assert.strictEqual(emptyDayRes.success, true);
+  assert.ok(emptyDayRes.reportHtml.includes('Bugun yangi kanal/guruh xabarlari tushmadi'));
+
+  // 10d. Active day with channel posts + group chatter + mock AI extraction (outdated deactivation + new facts + VIP price filter)
+  db.prepare(`
+    INSERT INTO community_messages (chat_id, chat_type, chat_title, sender_name, text, date_key)
+    VALUES
+      ('-100111', 'channel', 'EFOOTBALL SUPERLIGA', 'Admin', 'Chempionlar Ligasi qurasi shanba kuni soat 21:00 ga ko‘chirildi!', '2026-12-21'),
+      ('-100222', 'group', 'Efootball Group', '@player1', 'Bugun Puskas videosi 20 soniyadan oshsa yuklanmas ekan, zo‘r bo‘libdi', '2026-12-21')
+  `).run();
+
+  const learningRes = await runDailyAiLearning({
+    trigger: 'scheduled',
+    dateKey: '2026-12-21',
+    notifyAdmins: false,
+    dbRef: db,
+    skipSync: true,
+    mockAiResult: {
+      modelUsed: 'gemini-helium',
+      new_facts: [
+        { category: 'announcement', fact_text: 'Chempionlar Ligasi pley-off qurasi shanba kuni soat 21:00 ga ko‘chirildi.', source: 'channel' },
+        { category: 'faq', fact_text: "VIP narxi 10 000 so'm yarim mavsum", source: 'group' }
+      ],
+      outdated_fact_ids: [oldFact.id],
+      problems_to_solve: ['Ba\'zi o\'yinchilar 20 soniyalik video limitini tushunmayapti'],
+      insights_and_tips: ['Kanalda video kesish bo\'yicha qisqa eslatma chiqaring']
+    }
+  });
+  assert.strictEqual(learningRes.success, true);
+  assert.strictEqual(learningRes.chCount, 1);
+  assert.strictEqual(learningRes.grCount, 1);
+  assert.strictEqual(learningRes.addedCount, 1, 'Faqat 1 ta haqiqiy fakt qo‘shilishi, VIP narxli fakt filtrlanishi kerak');
+  assert.strictEqual(learningRes.deactivatedCount, 1, 'Eskirgan fakt is_active=0 bo‘lishi kerak');
+  assert.ok(learningRes.reportHtml.includes('Kunlik AI Bilim va Tahlil Hisoboti (22:00)'));
+  assert.ok(!learningRes.reportHtml.includes('10 000'), 'Hisobotda ham VIP narxi chiqmasligi shart');
+
+  const activeNow = listActiveKnowledge(50, db);
+  assert.strictEqual(activeNow.length, 1);
+  assert.ok(activeNow[0].fact_text.includes('shanba kuni soat 21:00'));
+
+  const savedDaily = db.prepare('SELECT * FROM ai_daily_reports WHERE date_key = ?').get('2026-12-21');
+  assert(savedDaily && savedDaily.messages_count === 2);
+  console.log('✅ Test 10: AI Kunlik O\'rganish (yangi faktlar, eskirganini o‘chirish, VIP narx filtri, 22:00 hisobot) muvaffaqiyatli o‘tdi');
 
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');

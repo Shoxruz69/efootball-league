@@ -30,6 +30,12 @@ const { generatePlayoffBracket, advancePlayoffMatch } = require('../services/pla
 const { listReigningTitles, awardReigningTitle } = require('../services/titlesService');
 const { runAiHealthCheck, collectHealthSnapshot } = require('../services/healthMonitorService');
 const {
+  runDailyAiLearning,
+  getLearningOverview,
+  addKnowledgeFact,
+  deactivateKnowledgeFact
+} = require('../services/aiLearningService');
+const {
   getLeagueSlotDiagnostics,
   replaceLeagueSlot,
   replaceLeagueSlotByUsername,
@@ -3498,6 +3504,70 @@ router.post('/health/ai-check', async (req, res) => {
   } catch (err) {
     console.error('AI Health Check xatoligi:', err);
     res.status(500).json({ success: false, message: err.message || 'AI tekshiruvda xatolik yuz berdi.' });
+  }
+});
+
+// 17. Daily AI Learning & Knowledge Base (Admin-only)
+router.get('/ai-learning/knowledge', (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmagan.' });
+    }
+    const overview = getLearningOverview();
+    res.json({ success: true, ...overview });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message || 'Bilim bazasini yuklashda xatolik.' });
+  }
+});
+
+router.post('/ai-learning/run', async (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmagan.' });
+    }
+    const result = await runDailyAiLearning({
+      trigger: 'manual',
+      notifyAdmins: req.body?.notifyAdmins !== false
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('AI Learning run xatoligi:', err);
+    res.status(500).json({ success: false, message: err.message || 'AI bilimini yangilashda xatolik.' });
+  }
+});
+
+router.post('/ai-learning/knowledge', (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmagan.' });
+    }
+    const factText = String(req.body?.fact_text || req.body?.factText || '').trim();
+    const category = String(req.body?.category || 'general').trim();
+    if (factText.length < 6) {
+      return res.status(400).json({ success: false, message: 'Fakt matni kamida 6 ta belgidan iborat bo‘lishi kerak.' });
+    }
+    const created = addKnowledgeFact({ category, factText, source: 'support' });
+    if (!created) {
+      return res.status(400).json({ success: false, message: 'Bu fakt allaqachon mavjud yoki ruxsat etilmagan (masalan, VIP narxi).' });
+    }
+    res.json({ success: true, fact: created, message: 'Yangi bilim bazaga qo‘shildi!' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/ai-learning/knowledge/:id', (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmagan.' });
+    }
+    const removed = deactivateKnowledgeFact(req.params.id);
+    if (!removed) {
+      return res.status(404).json({ success: false, message: 'Bilim topilmadi yoki allaqachon o‘chirilgan.' });
+    }
+    res.json({ success: true, message: 'Bilim bazadan o‘chirildi.' });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 

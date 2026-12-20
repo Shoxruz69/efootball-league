@@ -405,6 +405,36 @@ function initSchema() {
       stack_preview TEXT DEFAULT '',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS community_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      chat_type TEXT NOT NULL DEFAULT 'group', -- 'channel' | 'group'
+      chat_title TEXT DEFAULT '',
+      sender_name TEXT DEFAULT '',
+      text TEXT NOT NULL,
+      date_key TEXT NOT NULL, -- Asia/Tashkent YYYY-MM-DD
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_knowledge_base (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      category TEXT NOT NULL DEFAULT 'general', -- 'announcement' | 'rule' | 'faq' | 'issue' | 'general'
+      fact_text TEXT NOT NULL,
+      source TEXT DEFAULT 'channel', -- 'channel' | 'group' | 'support'
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_daily_reports (
+      date_key TEXT PRIMARY KEY,
+      messages_count INTEGER NOT NULL DEFAULT 0,
+      learned_json TEXT DEFAULT '[]',
+      issues_json TEXT DEFAULT '[]',
+      report_text TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Safe additive column migrations for existing databases
@@ -803,8 +833,56 @@ function logSystemError(source = 'backend', routeOrView = '', message = '', stac
   }
 }
 
+function getTashkentDateKeyDb(now = new Date()) {
+  const shifted = new Date(now.getTime() + 5 * 60 * 60 * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function pruneOldCommunityMessages(daysToKeep = 14) {
+  try {
+    const cutoff = getTashkentDateKeyDb(new Date(Date.now() - daysToKeep * 24 * 60 * 60 * 1000));
+    db.prepare('DELETE FROM community_messages WHERE date_key < ?').run(cutoff);
+    // Hard safety cap of 2000 rows so Neon/SQLite never bloat
+    db.prepare(`
+      DELETE FROM community_messages
+      WHERE id NOT IN (SELECT id FROM community_messages ORDER BY id DESC LIMIT 2000)
+    `).run();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function logCommunityMessage({ chatId, chatType = 'group', chatTitle = '', senderName = '', text = '', dateKey = null }) {
+  try {
+    const cleanText = String(text || '').trim().slice(0, 2000);
+    if (!cleanText || !chatId) return false;
+    const safeType = chatType === 'channel' ? 'channel' : 'group';
+    const dKey = dateKey || getTashkentDateKeyDb();
+    db.prepare(`
+      INSERT INTO community_messages (chat_id, chat_type, chat_title, sender_name, text, date_key, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    `).run(
+      String(chatId).trim(),
+      safeType,
+      String(chatTitle || '').trim().slice(0, 120),
+      String(senderName || '').trim().slice(0, 100),
+      cleanText,
+      dKey
+    );
+    pruneOldCommunityMessages(14);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 initSchema();
 backfillBotUsersFromParticipants();
+pruneOldCommunityMessages(14);
 
 db.DEFAULT_LEAGUE_RULES = DEFAULT_LEAGUE_RULES;
 db.DEFAULT_LEAGUE_RULES_PT = DEFAULT_LEAGUE_RULES_PT;
@@ -825,5 +903,7 @@ db.setWaitingRoomLimit = setWaitingRoomLimit;
 db.getNotificationSettings = getNotificationSettings;
 db.setNotificationSettings = setNotificationSettings;
 db.logSystemError = logSystemError;
+db.logCommunityMessage = logCommunityMessage;
+db.pruneOldCommunityMessages = pruneOldCommunityMessages;
 
 module.exports = db;

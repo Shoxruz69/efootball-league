@@ -140,6 +140,21 @@ const TABLES_CONFIG = [
     name: 'system_error_logs',
     pk: 'id',
     cols: ['id', 'source', 'route_or_view', 'message', 'stack_preview', 'created_at']
+  },
+  {
+    name: 'community_messages',
+    pk: 'id',
+    cols: ['id', 'chat_id', 'chat_type', 'chat_title', 'sender_name', 'text', 'date_key', 'created_at']
+  },
+  {
+    name: 'ai_knowledge_base',
+    pk: 'id',
+    cols: ['id', 'category', 'fact_text', 'source', 'is_active', 'created_at', 'updated_at']
+  },
+  {
+    name: 'ai_daily_reports',
+    pk: 'date_key',
+    cols: ['date_key', 'messages_count', 'learned_json', 'issues_json', 'report_text', 'created_at']
   }
 ];
 
@@ -438,6 +453,36 @@ const PG_SCHEMA_SQL = `
     route_or_view TEXT DEFAULT '',
     message TEXT NOT NULL,
     stack_preview TEXT DEFAULT '',
+    created_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS community_messages (
+    id INTEGER PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    chat_type TEXT NOT NULL DEFAULT 'group',
+    chat_title TEXT DEFAULT '',
+    sender_name TEXT DEFAULT '',
+    text TEXT NOT NULL,
+    date_key TEXT NOT NULL,
+    created_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_knowledge_base (
+    id INTEGER PRIMARY KEY,
+    category TEXT NOT NULL DEFAULT 'general',
+    fact_text TEXT NOT NULL,
+    source TEXT DEFAULT 'channel',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT,
+    updated_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_daily_reports (
+    date_key TEXT PRIMARY KEY,
+    messages_count INTEGER NOT NULL DEFAULT 0,
+    learned_json TEXT DEFAULT '[]',
+    issues_json TEXT DEFAULT '[]',
+    report_text TEXT DEFAULT '',
     created_at TEXT
   );
 

@@ -203,7 +203,8 @@ const AdminView = {
       'adminImportModal',
       'adminVipModal',
       'adminAwardTitleModal',
-      'adminCupMatchModal'
+      'adminCupMatchModal',
+      'adminAiKnowledgeModal'
     ].forEach(id => {
       const m = document.getElementById(id);
       if (m) m.remove();
@@ -3691,6 +3692,31 @@ const AdminView = {
         <div id="adminAiHealthResultBox" style="margin-top: 10px;"></div>
       </div>
 
+      <!-- Daily AI Learning & Knowledge Base Card (22:00 Asia/Tashkent) -->
+      <div class="admin-card">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">AI KUNLIK O'RGANISH (22:00)</span>
+            <h3>AI Bilim Bazasi</h3>
+          </div>
+          <span class="admin-badge badge-cyan">${UI.icon('brain', 12)} <span>Avto 22:00</span></span>
+        </div>
+        <p style="font-size: 12.5px; color: var(--text-secondary); margin: 0 0 12px; line-height: 1.5;">
+          Bot kanal postlari, guruh xabarlari va support murojaatlaridan har kuni 22:00 da foydali yangiliklarni o'rganadi va Support AI kontekstini avtomatik yangilaydi.
+        </p>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+          <button type="button" id="btnRunAiLearning" class="pill on" style="min-height: 40px; font-size: 12px;" onclick="AdminView.triggerAiLearningRun(this)">
+            ${UI.icon('brain', 14)}
+            <span>AI Bilimini yangilash</span>
+          </button>
+          <button type="button" class="pill" style="min-height: 40px; font-size: 12px;" onclick="AdminView.openAiKnowledgeModal()">
+            ${UI.icon('scroll-text', 14)}
+            <span>Bilimlarni ko'rish</span>
+          </button>
+        </div>
+        <div id="adminAiLearningResultBox" style="margin-top: 10px;"></div>
+      </div>
+
       <!-- Season Lifecycle Card -->
       <div class="admin-card">
         <div class="admin-card-head">
@@ -3932,6 +3958,160 @@ const AdminView = {
         btn.innerHTML = prevHtml;
       }
     }
+  },
+
+  async triggerAiLearningRun(btnEl = null) {
+    const btn = btnEl || document.getElementById('btnRunAiLearning');
+    const prevHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `${UI.icon('refresh-cw', 14)} <span>O'rganilmoqda...</span>`;
+    }
+    try {
+      const res = await API.adminRunAiLearning();
+      if (!res || res.success === false) {
+        UI.toast(res?.message || "AI bilimini yangilab bo'lmadi.", 'warning');
+      } else {
+        UI.toast(res.message || 'AI bilim bazasi yangilandi!', 'success', 4500);
+        const box = document.getElementById('adminAiLearningResultBox');
+        if (box) {
+          box.innerHTML = `
+            <div style="padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.5;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+                <span class="admin-badge badge-win">+${res.addedCount || 0} yangi • ${res.totalFacts || 0} jami</span>
+                <span style="color:var(--text-secondary);">${this.escape(res.dateKey || '')}</span>
+              </div>
+              <div style="color:var(--text-secondary);">
+                Kanal: ${res.chCount || 0} • Guruh: ${res.grCount || 0} • Support: ${res.supCount || 0}
+              </div>
+            </div>
+          `;
+        }
+      }
+    } catch (err) {
+      UI.toast(err.message || 'AI bilim yangilashda xatolik.', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = prevHtml;
+      }
+    }
+  },
+
+  async openAiKnowledgeModal() {
+    UI.modal('adminAiKnowledgeModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-cyan">${UI.icon('brain', 13)} <span>AI BILIM BAZASI</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('adminAiKnowledgeModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+      </div>
+      <div style="padding:24px;text-align:center;"><div class="spinner"></div></div>
+    `, { maxWidth: '470px' });
+
+    try {
+      const data = await API.adminGetAiKnowledge();
+      this.renderAiKnowledgeModalBody(data);
+    } catch (err) {
+      UI.closeModal('adminAiKnowledgeModal');
+      UI.toast(err.message || "Bilim bazasini yuklab bo'lmadi.", 'error');
+    }
+  },
+
+  renderAiKnowledgeModalBody(data) {
+    const facts = data?.facts || [];
+    const counts = data?.todayCounts || { channel: 0, group: 0, support: 0 };
+
+    UI.modal('adminAiKnowledgeModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-cyan">${UI.icon('brain', 13)} <span>AI BILIM BAZASI (${facts.length})</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('adminAiKnowledgeModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);font-size:11.5px;color:var(--text-secondary);">
+        <span>Bugungi xabarlar (${this.escape(data?.dateKey || '')}):</span>
+        <strong style="color:#fff;">Kanal ${counts.channel} • Guruh ${counts.group} • Support ${counts.support}</strong>
+      </div>
+
+      <form onsubmit="AdminView.submitManualAiKnowledge(event)" style="display:flex;gap:6px;margin-bottom:12px;">
+        <select id="aiKnowledgeCat" class="form-control" style="width:110px;padding:8px 6px;font-size:12px;">
+          <option value="announcement">E'lon</option>
+          <option value="rule">Qoida</option>
+          <option value="faq">Savol-javob</option>
+          <option value="general">Umumiy</option>
+        </select>
+        <input type="text" id="aiKnowledgeInput" class="form-control" placeholder="Yangi fakt qo'shish..." style="flex:1;padding:8px 10px;font-size:12.5px;" minlength="6" maxlength="400" required />
+        <button type="submit" class="pill on" style="padding:0 12px;min-height:36px;flex-shrink:0;" aria-label="Qo'shish">${UI.icon('plus', 14)}</button>
+      </form>
+
+      <div style="max-height:52vh;overflow-y:auto;display:flex;flex-direction:column;gap:8px;text-align:left;">
+        ${facts.length === 0 ? `
+          <div style="padding:18px;text-align:center;color:var(--text-secondary);font-size:12.5px;">
+            Hozircha saqlangan faol AI bilimlari yo'q. Har kuni 22:00 da avtomatik to'planadi yoki yuqoridan qo'lda qo'shishingiz mumkin.
+          </div>
+        ` : facts.map(f => `
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:10px 11px;border-radius:11px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.07);">
+            <div style="flex:1;min-width:0;">
+              <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
+                <span class="admin-badge badge-muted" style="font-size:10px;padding:2px 6px;">${this.escape(f.category)}</span>
+                <small style="color:var(--text-secondary);font-size:10.5px;">#${f.id} • ${this.escape(f.source || 'channel')}</small>
+              </div>
+              <div style="font-size:12.5px;color:#e2e8f0;line-height:1.45;word-break:break-word;">${this.escape(f.fact_text)}</div>
+            </div>
+            <button type="button" class="admin-mini-btn btn-danger-outline" style="flex-shrink:0;padding:5px 7px;" onclick="AdminView.deleteAiKnowledgeFact(${f.id})" title="O'chirish" aria-label="O'chirish">
+              ${UI.icon('trash-2', 13)}
+            </button>
+          </div>
+        `).join('')}
+      </div>
+
+      <div style="display:flex;gap:8px;margin-top:12px;">
+        <button type="button" class="pill on" style="flex:1;" onclick="AdminView.triggerAiLearningFromModal(this)">
+          ${UI.icon('brain', 14)}
+          <span>AI Bilimini yangilash</span>
+        </button>
+        <button type="button" class="pill" onclick="UI.closeModal('adminAiKnowledgeModal')">Yopish</button>
+      </div>
+    `, { maxWidth: '470px' });
+  },
+
+  async submitManualAiKnowledge(e) {
+    e.preventDefault();
+    const cat = document.getElementById('aiKnowledgeCat')?.value || 'general';
+    const input = document.getElementById('aiKnowledgeInput');
+    const txt = (input?.value || '').trim();
+    if (txt.length < 6) return;
+    try {
+      await API.adminAddAiKnowledge(cat, txt);
+      UI.toast("Yangi bilim bazaga qo'shildi!", 'success');
+      const fresh = await API.adminGetAiKnowledge();
+      this.renderAiKnowledgeModalBody(fresh);
+    } catch (err) {
+      UI.toast(err.message || "Qo'shishda xatolik", 'error');
+    }
+  },
+
+  async deleteAiKnowledgeFact(id) {
+    const ok = await UI.confirm("Ushbu AI bilimini bazadan o'chirmoqchimisiz?", {
+      title: "Bilimni o'chirish",
+      confirmText: "O'chirish",
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      await API.adminDeleteAiKnowledge(id);
+      UI.toast("Bilim bazadan o'chirildi.", 'info');
+      const fresh = await API.adminGetAiKnowledge();
+      this.renderAiKnowledgeModalBody(fresh);
+    } catch (err) {
+      UI.toast(err.message || "O'chirishda xatolik", 'error');
+    }
+  },
+
+  async triggerAiLearningFromModal(btn) {
+    await this.triggerAiLearningRun(btn);
+    try {
+      const fresh = await API.adminGetAiKnowledge();
+      this.renderAiKnowledgeModalBody(fresh);
+    } catch (e) {}
   },
 
   escape(str) {
