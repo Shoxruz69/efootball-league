@@ -125,6 +125,21 @@ const TABLES_CONFIG = [
     name: 'reigning_titles',
     pk: 'title_key',
     cols: ['title_key', 'telegram_id', 'participant_id', 'club_name', 'player_name', 'season_label', 'awarded_at']
+  },
+  {
+    name: 'support_usage',
+    pk: 'telegram_id',
+    cols: ['telegram_id', 'date_key', 'count']
+  },
+  {
+    name: 'support_tickets',
+    pk: 'id',
+    cols: ['id', 'telegram_id', 'username', 'player_name', 'club_name', 'league_code', 'user_message', 'ai_summary', 'admin_msg_id', 'admin_msg_ids_json', 'status', 'created_at']
+  },
+  {
+    name: 'system_error_logs',
+    pk: 'id',
+    cols: ['id', 'source', 'route_or_view', 'message', 'stack_preview', 'created_at']
   }
 ];
 
@@ -394,6 +409,39 @@ const PG_SCHEMA_SQL = `
     season_label TEXT DEFAULT '',
     awarded_at TEXT
   );
+
+  CREATE TABLE IF NOT EXISTS support_usage (
+    telegram_id TEXT NOT NULL,
+    date_key TEXT NOT NULL,
+    count INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (telegram_id, date_key)
+  );
+
+  CREATE TABLE IF NOT EXISTS support_tickets (
+    id INTEGER PRIMARY KEY,
+    telegram_id TEXT NOT NULL,
+    username TEXT,
+    player_name TEXT DEFAULT '',
+    club_name TEXT DEFAULT '',
+    league_code TEXT DEFAULT '',
+    user_message TEXT NOT NULL,
+    ai_summary TEXT DEFAULT '',
+    admin_msg_id INTEGER,
+    admin_msg_ids_json TEXT DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS system_error_logs (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL DEFAULT 'backend',
+    route_or_view TEXT DEFAULT '',
+    message TEXT NOT NULL,
+    stack_preview TEXT DEFAULT '',
+    created_at TEXT
+  );
+
+  ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS admin_msg_ids_json TEXT DEFAULT '[]';
 
   ALTER TABLE leagues ADD COLUMN IF NOT EXISTS round_completed INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS penalty_points INTEGER NOT NULL DEFAULT 0;

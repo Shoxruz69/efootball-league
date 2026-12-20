@@ -11,6 +11,8 @@ const { findUserParticipant } = require('../services/leagueHelper');
 const { resolveClub } = require('../../data/clubs');
 const { sendTelegramNotification, escapeHtml, createAppButton } = require('../services/botNotifier');
 const { archiveMediaToTelegram } = require('../services/telegramMedia');
+const { parseMp4DurationSec } = require('../services/videoDuration');
+const { getUserLang } = require('../services/i18n');
 
 const MAX_VIDEO_SIZE = 20 * 1024 * 1024; // 20MB (Telegram Bot API cloud archive limit)
 const ALLOWED_VIDEO_MIMES = new Map([
@@ -128,11 +130,46 @@ router.post('/submit', requireAuth, handleVideoUpload, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Gol nomi 3 dan 80 tagacha belgidan iborat bo‘lishi kerak.' });
     }
 
-    const duration = parseInt(req.body?.duration_sec || '15', 10);
-    if (!Number.isFinite(duration) || duration <= 0 || duration > 20) {
+    const lang = getUserLang(db, telegramId);
+    const rawDurationStr = req.body?.duration_sec;
+    if (rawDurationStr === undefined || rawDurationStr === null || String(rawDurationStr).trim() === '') {
       unlinkSafely(uploadedPath);
-      return res.status(400).json({ success: false, message: 'Video davomiyligi maksimal 20 soniya bo‘lishi shart!' });
+      return res.status(400).json({
+        success: false,
+        message: lang === 'pt'
+          ? 'A duração do vídeo é obrigatória (máximo 20 segundos).'
+          : "Video davomiyligi majburiy (maksimal 20 soniya)!"
+      });
     }
+
+    const clientDuration = Number(rawDurationStr);
+    if (!Number.isFinite(clientDuration) || clientDuration <= 0 || clientDuration > 20.5) {
+      unlinkSafely(uploadedPath);
+      return res.status(400).json({
+        success: false,
+        message: lang === 'pt'
+          ? 'O vídeo do gol não pode ultrapassar 20 segundos!'
+          : "Gol videosi 20 soniyadan uzun bo'lishi mumkin emas!"
+      });
+    }
+
+    // Server-side MP4/MOV `mvhd` atom inspection (prevents forged duration_sec)
+    const inspectedSec = parseMp4DurationSec(uploadedPath);
+    if (inspectedSec !== null && Number.isFinite(inspectedSec) && inspectedSec > 20.5) {
+      unlinkSafely(uploadedPath);
+      const secRounded = Math.round(inspectedSec);
+      return res.status(400).json({
+        success: false,
+        message: lang === 'pt'
+          ? `O vídeo do gol não pode ultrapassar 20 segundos! Seu vídeo tem ${secRounded}s.`
+          : `Gol videosi 20 soniyadan uzun bo'lishi mumkin emas! (Aniqlangan: ${secRounded} soniya)`
+      });
+    }
+
+    const authoritativeSec = (inspectedSec !== null && Number.isFinite(inspectedSec) && inspectedSec > 0)
+      ? inspectedSec
+      : clientDuration;
+    const duration = Math.min(20, Math.max(1, Math.ceil(authoritativeSec)));
 
     const participant = findUserParticipant(telegramId);
     const playerName = participant?.player_name || telegramUser.first_name || telegramUser.username || 'O‘yinchi';

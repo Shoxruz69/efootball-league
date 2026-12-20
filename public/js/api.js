@@ -257,7 +257,8 @@ const API = {
   // VIP System (protect_content future rounds, upgrades, postpone requests)
   getVipInfo() {
     const lang = window.I18n?.getLang ? I18n.getLang() : 'uz';
-    return this.request(`/api/vip/info?lang=${encodeURIComponent(lang)}`);
+    const previewQ = window.App?.playerPreviewMode ? '&preview_player=1' : '';
+    return this.request(`/api/vip/info?lang=${encodeURIComponent(lang)}${previewQ}`);
   },
   submitVipRequest(formData) {
     return this.request('/api/vip/request', {
@@ -436,6 +437,12 @@ const API = {
     return this.request('/api/admin/award-title', {
       method: 'POST',
       body: JSON.stringify(data)
+    });
+  },
+  adminRunAiHealthCheck(hours = 12) {
+    return this.request('/api/admin/health/ai-check', {
+      method: 'POST',
+      body: JSON.stringify({ hours })
     });
   },
   adminGenerateCup(type) {

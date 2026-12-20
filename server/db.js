@@ -374,6 +374,37 @@ function initSchema() {
       season_label TEXT DEFAULT '',
       awarded_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS support_usage (
+      telegram_id TEXT NOT NULL,
+      date_key TEXT NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (telegram_id, date_key)
+    );
+
+    CREATE TABLE IF NOT EXISTS support_tickets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      telegram_id TEXT NOT NULL,
+      username TEXT DEFAULT NULL,
+      player_name TEXT DEFAULT '',
+      club_name TEXT DEFAULT '',
+      league_code TEXT DEFAULT '',
+      user_message TEXT NOT NULL,
+      ai_summary TEXT DEFAULT '',
+      admin_msg_id INTEGER DEFAULT NULL,
+      admin_msg_ids_json TEXT DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'open', -- 'open' | 'answered' | 'closed'
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS system_error_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source TEXT NOT NULL DEFAULT 'backend', -- 'frontend' | 'backend' | 'bot'
+      route_or_view TEXT DEFAULT '',
+      message TEXT NOT NULL,
+      stack_preview TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Safe additive column migrations for existing databases
@@ -423,6 +454,7 @@ function initSchema() {
     addColumnIfMissing('matches', 'proposed_by_participant_id', 'INTEGER DEFAULT NULL');
     addColumnIfMissing('matches', 'agreed_time', 'TEXT DEFAULT NULL');
     addColumnIfMissing('matches', 'agreed_at', 'DATETIME DEFAULT NULL');
+    addColumnIfMissing('support_tickets', 'admin_msg_ids_json', "TEXT DEFAULT '[]'");
   } catch (err) {
     console.warn('Database column migration warning:', err.message);
   }
@@ -548,7 +580,7 @@ function getRulesText(lang = 'uz') {
     if (leagueA && String(leagueA.rules || '').trim()) {
       return String(leagueA.rules);
     }
-  } catch (e) {}
+  } catch (e) { }
   return isPt ? DEFAULT_LEAGUE_RULES_PT : DEFAULT_LEAGUE_RULES;
 }
 
@@ -659,7 +691,7 @@ function getUserLanguage(telegramId) {
     if (p && p.language) {
       return String(p.language).toLowerCase().startsWith('pt') ? 'pt' : 'uz';
     }
-  } catch (e) {}
+  } catch (e) { }
   return 'uz';
 }
 
@@ -747,6 +779,30 @@ function setNotificationSettings({ reminders_enabled, events_enabled } = {}) {
   return { reminders_enabled: nextRem, events_enabled: nextEvt };
 }
 
+function logSystemError(source = 'backend', routeOrView = '', message = '', stackPreview = '') {
+  try {
+    const cleanSource = ['frontend', 'backend', 'bot'].includes(String(source)) ? String(source) : 'backend';
+    const cleanRoute = String(routeOrView || '').trim().slice(0, 180);
+    const cleanMsg = String(message || 'Unknown error').trim().slice(0, 600);
+    const cleanStack = String(stackPreview || '').trim().slice(0, 1200);
+    if (!cleanMsg) return false;
+
+    db.prepare(`
+      INSERT INTO system_error_logs (source, route_or_view, message, stack_preview, created_at)
+      VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+    `).run(cleanSource, cleanRoute, cleanMsg, cleanStack);
+
+    // Keep table compact (cap to 500 newest rows)
+    db.prepare(`
+      DELETE FROM system_error_logs
+      WHERE id NOT IN (SELECT id FROM system_error_logs ORDER BY id DESC LIMIT 500)
+    `).run();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 initSchema();
 backfillBotUsersFromParticipants();
 
@@ -768,5 +824,6 @@ db.getWaitingRoomLimit = getWaitingRoomLimit;
 db.setWaitingRoomLimit = setWaitingRoomLimit;
 db.getNotificationSettings = getNotificationSettings;
 db.setNotificationSettings = setNotificationSettings;
+db.logSystemError = logSystemError;
 
 module.exports = db;

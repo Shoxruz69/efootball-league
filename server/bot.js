@@ -18,11 +18,22 @@ const {
   getAudienceCounts,
   executeBroadcast
 } = require('./services/broadcastService');
+const {
+  DAILY_LIMIT: SUPPORT_DAILY_LIMIT,
+  getDailyUsage: getSupportUsage,
+  askSupportAi,
+  clearHistory: clearSupportHistory,
+  createSupportTicket,
+  attachTicketAdminMessages,
+  findTicketByAdminReply,
+  markTicketAnswered
+} = require('./services/supportAiService');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
 
 let bot = null;
+const supportSessions = new Map();
 
 const GUIDE_VIDEO_PATH = path.join(__dirname, '..', 'public', 'assets', 'efootball_superliga_qollanma.mp4');
 const GUIDE_VIDEO_CAPTION = "EFOOTBALL SUPERLIGA — botdan foydalanish bo'yicha 1 daqiqalik video qo'llanma. Videoni ko'rib, quyidagi rasmiy qoidalar bilan tanishing.";
@@ -153,9 +164,12 @@ function initBot() {
   bot = new Telegraf(config.botToken);
   setBotInstance(bot);
 
-  // Global bot error handler for 24/7 crash-proofing
+  // Global bot error handler for 24/7 crash-proofing + Health Monitor telemetry
   bot.catch((err, ctx) => {
     console.error(`⚠️ [Telegraf Catch] Xatolik (${ctx?.updateType}):`, err.message);
+    if (typeof db.logSystemError === 'function') {
+      db.logSystemError('bot', `telegraf:${ctx?.updateType || 'unknown'}`, err?.message || String(err), err?.stack || '');
+    }
   });
 
   // Set chat menu button to open Mini App if HTTPS
@@ -271,6 +285,9 @@ function initBot() {
       [
         { text: t(lang, 'bot.rulesBtn'), callback_data: 'rules_and_guide' },
         { text: t(lang, 'bot.changeLangBtn'), callback_data: 'open_lang_picker' }
+      ],
+      [
+        { text: t(lang, 'bot.supportBtn'), callback_data: 'support_start' }
       ]
     ];
 
@@ -323,7 +340,10 @@ function initBot() {
     autoLinkParticipantByUsername(user);
     syncParticipantTelegramProfile(user);
 
-    // Reset any stale broadcast session on fresh /start
+    // Reset any stale broadcast or support session on fresh /start
+    if (user?.id) {
+      supportSessions.delete(String(user.id));
+    }
     if (isAdmin && user?.id) {
       const sess = broadcastSessions.get(String(user.id));
       if (sess && sess.step !== 'sending') {
@@ -396,19 +416,214 @@ function initBot() {
     await sendWelcomeMenu(ctx, lang);
   });
 
-  // /cancel command: clears admin's active broadcast state at any stage
+  // /cancel command: clears active broadcast or support session
   bot.command('cancel', async (ctx) => {
-    const adminId = String(ctx.from?.id || '');
-    if (!isBotAdmin(adminId)) return;
-    const sess = broadcastSessions.get(adminId);
+    const uid = String(ctx.from?.id || '');
+    if (supportSessions.has(uid)) {
+      supportSessions.delete(uid);
+      clearSupportHistory(uid);
+      const uLang = getUserLang(db, uid);
+      return ctx.reply(
+        uLang === 'pt'
+          ? '❌ Chat de ajuda encerrado. Use /start para voltar ao menu.'
+          : "❌ Yordam rejimi yopildi. Asosiy menyuga qaytish uchun /start bosing."
+      );
+    }
+    if (!isBotAdmin(uid)) return;
+    const sess = broadcastSessions.get(uid);
     if (!sess) {
       return ctx.reply('ℹ️ Hozir faol rassilka jarayoni yo‘q.');
     }
     if (sess.step === 'sending') {
       return ctx.reply('⏳ Xabar allaqachon tarqatilmoqda, yakunlanishini kuting.');
     }
-    broadcastSessions.delete(adminId);
+    broadcastSessions.delete(uid);
     await ctx.reply('❌ Rassilka jarayoni bekor qilindi.');
+  });
+
+  // Helper: Support inline keyboard (localized UZ / PT)
+  function getSupportReplyMarkup(lang = 'uz') {
+    return {
+      inline_keyboard: [
+        [
+          {
+            text: lang === 'pt' ? '👨‍💻 Falar com Admin ao vivo' : '👨‍💻 Jonli adminga yozish',
+            callback_data: 'support_escalate'
+          }
+        ],
+        [
+          {
+            text: lang === 'pt' ? '❌ Fechar ajuda' : '❌ Yordamni yopish',
+            callback_data: 'support_close'
+          }
+        ]
+      ]
+    };
+  }
+
+  // Helper: Open Support AI mode
+  async function openSupportMode(ctx) {
+    const uid = String(ctx.from?.id || '');
+    if (!uid) return;
+    const lang = getUserLang(db, uid);
+    const usage = getSupportUsage(uid);
+    supportSessions.set(uid, {
+      active: true,
+      awaitingAdminMessage: false,
+      lastUserMessage: '',
+      lastAiSummary: '',
+      escalatedTicketId: null,
+      updatedAt: Date.now()
+    });
+
+    const intro = lang === 'pt'
+      ? `💬 <b>Ajuda / Suporte AI — EFOOTBALL SUPERLIGA</b>\n\n` +
+        `Escreva sua dúvida sobre o torneio, regras, partidas, prazos, vagas abertas ou VIP — responderei na hora.\n` +
+        `📊 Limite diário: <b>${usage.count}/${usage.limit}</b>\n\n` +
+        `<i>Se for uma disputa, W.O., reclamação ou pedido direto, toque em «👨‍💻 Falar com Admin ao vivo».</i>`
+      : `💬 <b>Yordam / AI Admin — EFOOTBALL SUPERLIGA</b>\n\n` +
+        `Turnir qoidalari, o'yiningiz, dedlayn, bo'sh o'rinlar yoki VIP imkoniyatlari haqida savolingizni yozing — darhol javob beraman.\n` +
+        `📊 Bugungi limit: <b>${usage.count}/${usage.limit}</b>\n\n` +
+        `<i>Nizo, 3:0 texnik natija, shikoyat yoki shaxsiy masala bo'lsa «👨‍💻 Jonli adminga yozish» tugmasini bosing.</i>`;
+
+    await ctx.reply(intro, {
+      parse_mode: 'HTML',
+      reply_markup: getSupportReplyMarkup(lang)
+    });
+  }
+
+  // Helper: Create ticket & alert ALL admins with Reply-to-answer support
+  async function escalateToLiveAdmins(ctx, { user, userMessage, aiSummary }) {
+    const uid = String(user?.id || '');
+    const participant = findUserParticipant(uid);
+    let leagueCode = '';
+    if (participant?.league_id) {
+      const l = db.prepare('SELECT code FROM leagues WHERE id = ?').get(participant.league_id);
+      leagueCode = l?.code || '';
+    }
+
+    const ticket = createSupportTicket({
+      telegramId: uid,
+      username: user?.username || participant?.username || null,
+      playerName: participant?.player_name || user?.first_name || 'Foydalanuvchi',
+      clubName: participant?.club_name || '',
+      leagueCode,
+      userMessage,
+      aiSummary
+    });
+
+    const clubLabel = ticket.club_name ? escapeHtml(ticket.club_name) : escapeHtml(ticket.player_name || 'Foydalanuvchi');
+    const userHandle = ticket.username
+      ? `@${escapeHtml(ticket.username)}`
+      : `<a href="tg://user?id=${escapeHtml(uid)}">${escapeHtml(ticket.player_name || uid)}</a>`;
+    const leagueBadge = ticket.league_code ? ` [${escapeHtml(ticket.league_code)} Liga]` : '';
+
+    const adminAlert =
+      `🚨 <b>Murojaat #${ticket.id}</b> | <b>${clubLabel}</b> (${userHandle})${leagueBadge}\n\n` +
+      `🤖 <b>AI xulosasi:</b> ${escapeHtml(ticket.ai_summary || userMessage)}\n\n` +
+      `💬 <b>Foydalanuvchi xabari:</b>\n${escapeHtml(ticket.user_message)}\n\n` +
+      `↩️ <i>Javob yuborish uchun aynan shu xabarga <b>Reply</b> qilib yozing.</i>`;
+
+    const refs = [];
+    for (const adminId of (config.adminId || [])) {
+      if (!adminId) continue;
+      try {
+        const sent = await ctx.telegram.sendMessage(adminId, adminAlert, {
+          parse_mode: 'HTML',
+          disable_web_page_preview: true
+        });
+        if (sent && sent.message_id) {
+          refs.push({ chatId: String(adminId), messageId: sent.message_id });
+        }
+      } catch (err) {
+        console.warn(`⚠️ [Support] Admin ${adminId} ga murojaat yuborib bo'lmadi:`, err.message);
+      }
+    }
+
+    if (refs.length > 0) {
+      attachTicketAdminMessages(ticket.id, refs);
+    }
+
+    return ticket;
+  }
+
+  bot.command(['yordam', 'support'], async (ctx) => {
+    if (db.upsertBotUser(ctx.from)) scheduleNeonSync('bot_support_cmd');
+    await openSupportMode(ctx);
+  });
+
+  bot.action('support_start', async (ctx) => {
+    await ctx.answerCbQuery().catch(() => {});
+    if (db.upsertBotUser(ctx.from)) scheduleNeonSync('bot_support_btn');
+    await openSupportMode(ctx);
+  });
+
+  bot.action('support_close', async (ctx) => {
+    const uid = String(ctx.from?.id || '');
+    const lang = getUserLang(db, uid);
+    supportSessions.delete(uid);
+    clearSupportHistory(uid);
+    await ctx.answerCbQuery(lang === 'pt' ? 'Fechado' : 'Yopildi').catch(() => {});
+    await ctx.reply(
+      lang === 'pt'
+        ? '✅ Chat de ajuda encerrado. Para voltar ao menu principal, toque em /start.'
+        : '✅ Yordam rejimi yopildi. Asosiy menyuga qaytish uchun /start bosing.'
+    ).catch(() => {});
+  });
+
+  bot.action('support_escalate', async (ctx) => {
+    const uid = String(ctx.from?.id || '');
+    const lang = getUserLang(db, uid);
+    await ctx.answerCbQuery().catch(() => {});
+
+    const existing = supportSessions.get(uid) || {
+      active: true,
+      awaitingAdminMessage: false,
+      lastUserMessage: '',
+      lastAiSummary: '',
+      escalatedTicketId: null,
+      updatedAt: Date.now()
+    };
+
+    if (!existing.lastUserMessage || existing.escalatedTicketId) {
+      existing.active = true;
+      existing.awaitingAdminMessage = true;
+      existing.updatedAt = Date.now();
+      supportSessions.set(uid, existing);
+      await ctx.reply(
+        lang === 'pt'
+          ? '👨‍💻 Escreva agora sua mensagem para o <b>Admin ao vivo</b> (descreva o problema em detalhes):'
+          : '👨‍💻 <b>Jonli adminga</b> yubormoqchi bo‘lgan murojaatingizni yozib yuboring (muammoni qisqacha tushuntiring):',
+        {
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [[{ text: lang === 'pt' ? '❌ Cancelar' : '❌ Bekor qilish', callback_data: 'support_close' }]]
+          }
+        }
+      );
+      return;
+    }
+
+    const ticket = await escalateToLiveAdmins(ctx, {
+      user: ctx.from,
+      userMessage: existing.lastUserMessage,
+      aiSummary: existing.lastAiSummary || existing.lastUserMessage
+    });
+    existing.escalatedTicketId = ticket.id;
+    existing.awaitingAdminMessage = false;
+    supportSessions.set(uid, existing);
+
+    await ctx.reply(
+      lang === 'pt'
+        ? `✅ <b>Sua solicitação (#${ticket.id}) foi enviada ao Admin ao vivo!</b>\nAssim que o admin responder, você receberá a resposta aqui mesmo neste chat.`
+        : `✅ <b>Murojaatingiz (#${ticket.id}) jonli adminga yuborildi!</b>\nAdmin javob berishi bilan xabar shu yerda sizga keladi.`,
+      {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: lang === 'pt' ? '❌ Fechar ajuda' : '❌ Yordamni yopish', callback_data: 'support_close' }]]
+        }
+      }
+    );
   });
 
   // /send & /broadcast commands (Admin-only; completely ignored for regular users)
@@ -747,15 +962,56 @@ function initBot() {
     }
   });
 
-  // Step 2 -> Step 3 Broadcast Capture Middleware (registered BEFORE video/photo handlers
-  // so broadcast photos/videos are never intercepted by OCR or /set_guide_video!)
+  // Step 2 -> Step 3 Broadcast Capture + Admin Ticket Reply + User Support AI Middleware
+  // (registered BEFORE video/photo handlers so broadcast & support messages are handled cleanly!)
   bot.on('message', async (ctx, next) => {
     try {
-      const adminId = String(ctx.from?.id || '');
-      if (ctx.chat?.type === 'private' && isBotAdmin(adminId)) {
-        const sess = broadcastSessions.get(adminId);
+      const fromId = String(ctx.from?.id || '');
+      const text = String(ctx.message?.text || '').trim();
+      const isPrivate = ctx.chat?.type === 'private';
+
+      // 1. Admin Reply to a Support Ticket alert -> Forward directly to player & mark answered
+      if (isPrivate && isBotAdmin(fromId) && ctx.message?.reply_to_message && !text.startsWith('/')) {
+        const replied = ctx.message.reply_to_message;
+        const ticket = findTicketByAdminReply(ctx.chat.id, replied.message_id, replied.text || replied.caption || '');
+        if (ticket && /^\d+$/.test(String(ticket.telegram_id))) {
+          const playerLang = getUserLang(db, ticket.telegram_id);
+          const header = playerLang === 'pt'
+            ? `💬 <b>Resposta do Admin (#${ticket.id}):</b>`
+            : `💬 <b>Admin javobi (#${ticket.id}):</b>`;
+
+          try {
+            if (text) {
+              await ctx.telegram.sendMessage(
+                ticket.telegram_id,
+                `${header}\n\n${escapeHtml(text)}`,
+                {
+                  parse_mode: 'HTML',
+                  reply_markup: {
+                    inline_keyboard: [[createAppButton(t(playerLang, 'bot.openAppBtn'), config.miniAppUrl)]]
+                  }
+                }
+              );
+            } else {
+              await ctx.telegram.sendMessage(ticket.telegram_id, header, { parse_mode: 'HTML' });
+              await ctx.telegram.copyMessage(ticket.telegram_id, ctx.chat.id, ctx.message.message_id);
+            }
+            markTicketAnswered(ticket.id);
+            await ctx.reply(
+              `✅ Javobingiz <b>#${ticket.id}</b> murojaat egasiga (${escapeHtml(ticket.club_name || ticket.player_name || ticket.telegram_id)}) yuborildi.`,
+              { parse_mode: 'HTML', reply_to_message_id: ctx.message.message_id }
+            );
+          } catch (fwdErr) {
+            await ctx.reply(`⚠️ O'yinchiga javob yuborib bo'lmadi: ${escapeHtml(fwdErr.message)}`, { parse_mode: 'HTML' });
+          }
+          return;
+        }
+      }
+
+      // 2. Admin Broadcast Step 2 Capture
+      if (isPrivate && isBotAdmin(fromId)) {
+        const sess = broadcastSessions.get(fromId);
         if (sess && sess.step === 'awaiting_message') {
-          const text = String(ctx.message?.text || '').trim();
           // Allow slash commands like /start, /cancel, /admin, /send, /broadcast to pass through
           if (text.startsWith('/')) {
             return typeof next === 'function' ? next() : undefined;
@@ -785,8 +1041,84 @@ function initBot() {
           return; // Captured cleanly — do not trigger OCR or other message handlers
         }
       }
+
+      // 3. Player Support AI Mode (text messages when user opened "💬 Yordam / Admin")
+      if (isPrivate && text && !text.startsWith('/') && supportSessions.has(fromId)) {
+        const sSess = supportSessions.get(fromId);
+        // Auto-expire idle support sessions after 2 hours
+        if (Date.now() - (sSess.updatedAt || 0) > 2 * 60 * 60 * 1000) {
+          supportSessions.delete(fromId);
+          return typeof next === 'function' ? next() : undefined;
+        }
+        sSess.updatedAt = Date.now();
+        const lang = getUserLang(db, fromId);
+
+        // Direct message to live admin (user tapped "Jonli adminga yozish" first)
+        if (sSess.awaitingAdminMessage) {
+          sSess.awaitingAdminMessage = false;
+          sSess.lastUserMessage = text;
+          const ticket = await escalateToLiveAdmins(ctx, {
+            user: ctx.from,
+            userMessage: text,
+            aiSummary: text.slice(0, 180)
+          });
+          sSess.escalatedTicketId = ticket.id;
+          supportSessions.set(fromId, sSess);
+
+          await ctx.reply(
+            lang === 'pt'
+              ? `✅ <b>Mensagem enviada ao Admin ao vivo (#${ticket.id})!</b>\nVocê receberá a resposta diretamente neste chat.`
+              : `✅ <b>Murojaatingiz jonli adminga yuborildi (#${ticket.id})!</b>\nAdmin javob berishi bilan shu yerda xabar olasiz.`,
+            {
+              parse_mode: 'HTML',
+              reply_markup: {
+                inline_keyboard: [[{ text: lang === 'pt' ? '❌ Fechar ajuda' : '❌ Yordamni yopish', callback_data: 'support_close' }]]
+              }
+            }
+          );
+          return;
+        }
+
+        // Ask Support AI (with 20/day limit)
+        ctx.sendChatAction('typing').catch(() => {});
+        const aiRes = await askSupportAi(fromId, text, ctx.from);
+        sSess.lastUserMessage = text;
+        sSess.lastAiSummary = aiRes.summary || text.slice(0, 180);
+        sSess.escalatedTicketId = null;
+
+        let replyBody = `🤖 ${escapeHtml(aiRes.reply)}`;
+        if (!aiRes.limitReached) {
+          const quotaNote = lang === 'pt'
+            ? `\n\n<i>Uso diário de IA: ${aiRes.used}/${aiRes.limit}</i>`
+            : `\n\n<i>Bugungi AI savollar: ${aiRes.used}/${aiRes.limit}</i>`;
+          replyBody += quotaNote;
+        }
+
+        // Auto-escalate if AI flagged ESCALATE: true
+        if (aiRes.escalate) {
+          const ticket = await escalateToLiveAdmins(ctx, {
+            user: ctx.from,
+            userMessage: text,
+            aiSummary: aiRes.summary || text.slice(0, 180)
+          });
+          sSess.escalatedTicketId = ticket.id;
+          replyBody += lang === 'pt'
+            ? `\n\n🚨 <b>Notificamos o Admin ao vivo (#${ticket.id}).</b> Aguarde a resposta aqui mesmo.`
+            : `\n\n🚨 <b>Jonli admin xabardor qilindi (#${ticket.id}).</b> Tez orada shu yerda javob olasiz.`;
+        }
+
+        supportSessions.set(fromId, sSess);
+        await ctx.reply(replyBody, {
+          parse_mode: 'HTML',
+          reply_markup: getSupportReplyMarkup(lang)
+        });
+        return;
+      }
     } catch (err) {
-      console.error('Broadcast message capture xatoligi:', err.message);
+      console.error('Bot message middleware xatoligi:', err.message);
+      if (typeof db.logSystemError === 'function') {
+        db.logSystemError('bot', 'message_middleware', err.message, err.stack || '');
+      }
     }
     return typeof next === 'function' ? next() : undefined;
   });

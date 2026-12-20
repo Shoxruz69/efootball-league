@@ -114,7 +114,9 @@ router.get('/info', requireAuth, (req, res) => {
       LIMIT 15
     `).all(telegramId);
 
-    const effectiveVipType = vipInfo.isVip ? vipInfo.vipType : (req.isAdmin ? 'permanent' : 'none');
+    const isPreviewPlayer = String(req.query?.preview_player || '') === '1';
+    const effectiveAdminVip = Boolean(req.isAdmin && !isPreviewPlayer);
+    const effectiveVipType = vipInfo.isVip ? vipInfo.vipType : (effectiveAdminVip ? 'permanent' : 'none');
     const postponeQuota = getVipPostponeQuota(telegramId, effectiveVipType, participant?.league_id || null);
     const reigningTitles = getTitlesForParticipant(telegramId, participant?.id || null);
     const reqLang = req.query?.lang ? normalizeLang(req.query.lang) : getUserLang(db, telegramId);
@@ -123,7 +125,7 @@ router.get('/info', requireAuth, (req, res) => {
     res.json({
       success: true,
       hidePrices: true,
-      isVip: vipInfo.isVip || req.isAdmin,
+      isVip: vipInfo.isVip || effectiveAdminVip,
       vipType: effectiveVipType,
       vipExpiresAt: vipInfo.vipExpiresAt,
       postponeQuota,

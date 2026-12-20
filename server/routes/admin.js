@@ -28,6 +28,7 @@ const { getClubById, resolveClub, CLUBS, CLUB_CATEGORIES } = require('../../data
 const { buildGroupTables, enrichCupMatch } = require('./cups');
 const { generatePlayoffBracket, advancePlayoffMatch } = require('../services/playoffService');
 const { listReigningTitles, awardReigningTitle } = require('../services/titlesService');
+const { runAiHealthCheck, collectHealthSnapshot } = require('../services/healthMonitorService');
 const {
   getLeagueSlotDiagnostics,
   replaceLeagueSlot,
@@ -3469,6 +3470,34 @@ router.post('/award-title', async (req, res) => {
     const status = err.status || 500;
     if (status >= 500) console.error('G‘olibni taqdirlashda xatolik:', err);
     res.status(status).json({ success: false, message: err.message || "G'olibni taqdirlashda xatolik." });
+  }
+});
+
+// 16. AI System Health Monitor (Manual trigger + diagnostics summary, Admin-only)
+router.get('/health/summary', (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmagan.' });
+    }
+    const hours = parseInt(req.query?.hours, 10) || 12;
+    const snapshot = collectHealthSnapshot(hours);
+    res.json({ success: true, snapshot });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/health/ai-check', async (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Ruxsat berilmagan.' });
+    }
+    const hours = parseInt(req.body?.hours, 10) || 12;
+    const result = await runAiHealthCheck({ trigger: 'manual', hoursBack: hours, notifyAdmins: true });
+    res.json(result);
+  } catch (err) {
+    console.error('AI Health Check xatoligi:', err);
+    res.status(500).json({ success: false, message: err.message || 'AI tekshiruvda xatolik yuz berdi.' });
   }
 });
 

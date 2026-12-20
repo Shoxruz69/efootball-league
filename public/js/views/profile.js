@@ -91,10 +91,12 @@ const ProfileView = {
         vipExpiresAt: data.vipExpiresAt || null,
         postponeQuota: data.postponeQuota || { used: 0, limit: 0, remaining: 0 }
       };
-      const isVip = Boolean(vip.isVip || data.isVip || data.isAdmin);
+      const inPreview = Boolean(window.App?.playerPreviewMode);
+      const effectiveIsAdmin = Boolean(data.isAdmin && !inPreview);
+      const isVip = Boolean(vip.isVip || data.isVip || effectiveIsAdmin);
       const effectiveVipType = (vip.vipType && vip.vipType !== 'none')
         ? vip.vipType
-        : ((data.vipType && data.vipType !== 'none') ? data.vipType : (data.isAdmin ? 'permanent' : 'none'));
+        : ((data.vipType && data.vipType !== 'none') ? data.vipType : (effectiveIsAdmin ? 'permanent' : 'none'));
       const postponeQuota = data.postponeQuota || vip.postponeQuota || {
         used: 0,
         limit: effectiveVipType === 'permanent' ? 4 : (effectiveVipType === 'tournament' ? 2 : 0),
@@ -147,7 +149,7 @@ const ProfileView = {
         </div>
       `;
 
-      const adminEntryCardHtml = data.isAdmin ? `
+      const adminEntryCardHtml = effectiveIsAdmin ? `
         <!-- Admin Panel Navigation Card (Visible ONLY to verified admins) -->
         <div class="white-card admin-entry-card" id="profileAdminCard">
           <div>

@@ -573,6 +573,9 @@ const ExtrasView = {
     }
 
     this.revokePuskasUrl();
+    this._puskasVideoFile = null;
+    this._puskasVideoDuration = 0;
+
     const url = URL.createObjectURL(file);
     this._puskasVideoUrl = url;
     const statusEl = document.getElementById('puskasVideoStatus');
@@ -580,35 +583,78 @@ const ExtrasView = {
       statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--cyan);">${this.escape(this.tr('ui.puskas.checkingVideo', 'Video tekshirilmoqda...'))}</div>`;
     }
 
+    let settled = false;
     const tempVid = document.createElement('video');
     tempVid.preload = 'metadata';
-    tempVid.onloadedmetadata = () => {
-      const dur = Math.ceil(tempVid.duration || 0);
+    tempVid.muted = true;
+    tempVid.playsInline = true;
+
+    const rejectInvalid = (msgText) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(metaTimeout);
       this.revokePuskasUrl();
-      if (dur > 20) {
+      this._puskasVideoFile = null;
+      this._puskasVideoDuration = 0;
+      if (event?.target) event.target.value = '';
+      if (statusEl) {
+        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--loss);display:inline-flex;align-items:center;gap:5px;">${UI.icon('alert-circle', 14)} <span>${this.escape(msgText)}</span></div>`;
+      }
+      UI.toast(msgText, 'error', 4500);
+    };
+
+    const metaTimeout = setTimeout(() => {
+      rejectInvalid(this.tr('ui.puskas.metadataError', "Video davomiyligini aniqlab bo'lmadi. Iltimos, boshqa MP4/WebM fayl tanlang."));
+    }, 8000);
+
+    tempVid.onloadedmetadata = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(metaTimeout);
+      const rawDuration = Number(tempVid.duration);
+      this.revokePuskasUrl();
+
+      if (!Number.isFinite(rawDuration) || rawDuration <= 0) {
         this._puskasVideoFile = null;
         this._puskasVideoDuration = 0;
-        event.target.value = '';
+        if (event?.target) event.target.value = '';
+        const errMsg = this.tr('ui.puskas.metadataError', "Video davomiyligini aniqlab bo'lmadi. Iltimos, boshqa MP4/WebM fayl tanlang.");
         if (statusEl) {
-          statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--loss);">${this.escape(this.tr('ui.puskas.tooLongInline', `Video ${dur} soniya — maksimal 20 soniya ruxsat etiladi!`, { dur }))}</div>`;
+          statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--loss);display:inline-flex;align-items:center;gap:5px;">${UI.icon('alert-circle', 14)} <span>${this.escape(errMsg)}</span></div>`;
         }
-        UI.toast(this.tr('ui.puskas.tooLongToast', `Video ${dur} soniya! Maksimal 20 soniyalik gol yuklash mumkin.`, { dur }), 'error', 4000);
+        UI.toast(errMsg, 'error', 4200);
         return;
       }
+
+      if (rawDuration > 20.5) {
+        this._puskasVideoFile = null;
+        this._puskasVideoDuration = 0;
+        if (event?.target) event.target.value = '';
+        const sec = Math.round(rawDuration);
+        const errMsg = this.tr(
+          'ui.puskas.tooLongToast',
+          `Gol videosi 20 soniyadan oshmasligi shart! Sizning videongiz ${sec} soniya — qisqartirib qayta yuklang.`,
+          { sec, dur: sec }
+        );
+        if (statusEl) {
+          statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--loss);display:inline-flex;align-items:center;gap:5px;">${UI.icon('alert-circle', 14)} <span>${this.escape(errMsg)}</span></div>`;
+        }
+        UI.toast(errMsg, 'error', 4800);
+        return;
+      }
+
+      const measuredSec = Math.min(20, Math.max(1, Math.ceil(rawDuration)));
       this._puskasVideoFile = file;
-      this._puskasVideoDuration = Math.max(1, dur || 15);
+      this._puskasVideoDuration = measuredSec;
       if (statusEl) {
-        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--win);font-weight:600;display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>${this.escape(file.name)} (${this._puskasVideoDuration}s)</span></div>`;
+        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--win);font-weight:600;display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>${this.escape(file.name)} (${measuredSec}s)</span></div>`;
       }
     };
+
     tempVid.onerror = () => {
-      this.revokePuskasUrl();
-      this._puskasVideoFile = file;
-      this._puskasVideoDuration = 15;
-      if (statusEl) {
-        statusEl.innerHTML = `<div style="font-size:12.5px;color:var(--win);font-weight:600;display:inline-flex;align-items:center;gap:5px;">${UI.icon('check-circle', 14)} <span>${this.escape(this.tr('ui.puskas.videoReady', `${file.name} (tayyor)`, { name: file.name }))}</span></div>`;
-      }
+      rejectInvalid(this.tr('ui.puskas.metadataError', "Video davomiyligini aniqlab bo'lmadi. Iltimos, boshqa MP4/WebM fayl tanlang."));
     };
+
     tempVid.src = url;
   },
 
@@ -619,7 +665,7 @@ const ExtrasView = {
       UI.toast(this.tr('ui.puskas.titleTooShort', "Sarlavha kamida 3 ta belgidan iborat bo'lishi kerak."), 'warning');
       return;
     }
-    if (!this._puskasVideoFile) {
+    if (!this._puskasVideoFile || !this._puskasVideoDuration || this._puskasVideoDuration > 20) {
       UI.toast(this.tr('ui.puskas.pickVideoFirst', "Iltimos, avval 20 soniyagacha bo'lgan gol videosini tanlang."), 'warning');
       return;
     }
@@ -629,7 +675,7 @@ const ExtrasView = {
     try {
       const fd = new FormData();
       fd.append('title', title);
-      fd.append('duration_sec', String(this._puskasVideoDuration || 15));
+      fd.append('duration_sec', String(this._puskasVideoDuration));
       fd.append('video', this._puskasVideoFile);
       const res = await API.submitPuskas(fd);
       UI.toast(this.tr('ui.puskas.uploadedToast', res.message || 'Puskas goli yuklandi!'), 'success', 4200);

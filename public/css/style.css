@@ -8888,6 +8888,131 @@ select.form-control option {
 }
 
 /* --------------------------------------------------------------------------
+   Admin Player Preview Mode Floating Banner & Quick Tools
+   -------------------------------------------------------------------------- */
+.player-preview-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9950;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(env(safe-area-inset-top, 0px) + 7px) 12px 7px;
+  background: linear-gradient(90deg, rgba(16, 22, 42, 0.97) 0%, rgba(12, 34, 62, 0.97) 100%);
+  border-bottom: 1px solid rgba(25, 201, 255, 0.42);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+}
+
+.player-preview-banner-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #7dd3fc;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-preview-exit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(25, 201, 255, 0.45);
+  background: linear-gradient(135deg, #1569ff 0%, #19c9ff 100%);
+  color: #ffffff;
+  font-family: var(--font-family);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.player-preview-exit-btn:active {
+  transform: scale(0.97);
+}
+
+body.has-preview-banner .app-container {
+  padding-top: 44px;
+}
+
+.admin-preview-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(25, 201, 255, 0.35);
+  background: rgba(25, 201, 255, 0.12);
+  color: #7dd3fc;
+  font-family: var(--font-family);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.admin-preview-pill-btn:active {
+  transform: scale(0.96);
+}
+
+.admin-quick-tools-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.admin-quick-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #10131e;
+  color: #e2e8f0;
+  font-family: var(--font-family);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 140ms ease, transform 120ms ease;
+}
+
+.admin-quick-tool-btn.is-preview {
+  border-color: rgba(25, 201, 255, 0.32);
+  color: #7dd3fc;
+  background: linear-gradient(135deg, rgba(21, 105, 255, 0.14), rgba(16, 19, 30, 0.96));
+}
+
+.admin-quick-tool-btn.is-ai {
+  border-color: rgba(45, 224, 138, 0.3);
+  color: #6ee7b7;
+  background: linear-gradient(135deg, rgba(45, 224, 138, 0.12), rgba(16, 19, 30, 0.96));
+}
+
+.admin-quick-tool-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.admin-quick-tool-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+/* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {

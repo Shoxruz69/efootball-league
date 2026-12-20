@@ -119,6 +119,16 @@ const AdminView = {
           </div>
 
           <div class="admin-topbar-right">
+            <button
+              class="admin-preview-pill-btn"
+              id="adminPlayerPreviewTopBtn"
+              onclick="App.enterPlayerPreview()"
+              title="O'yinchilar oynasi"
+              type="button"
+            >
+              ${UI.icon('eye', 14)}
+              <span>O'yinchilar</span>
+            </button>
             <select
               id="adminLeagueDropdown"
               class="admin-league-select"
@@ -447,6 +457,18 @@ const AdminView = {
             </div>
           </div>
           <div class="admin-hub-letter" aria-hidden="true">${this.escape(code)}</div>
+        </div>
+
+        <!-- 1.5 Quick Admin Tools: Player View Preview + Manual AI Health Check -->
+        <div class="admin-quick-tools-row">
+          <button type="button" class="admin-quick-tool-btn is-preview" onclick="App.enterPlayerPreview()">
+            ${UI.icon('eye', 15)}
+            <span>O'yinchilar oynasi</span>
+          </button>
+          <button type="button" class="admin-quick-tool-btn is-ai" id="adminHubAiCheckBtn" onclick="AdminView.triggerAiHealthCheck(this)">
+            ${UI.icon('activity', 15)}
+            <span>AI Tekshiruvni boshlash</span>
+          </button>
         </div>
 
         <!-- 2. 2-Column Bento Menu Grid (6 Cards, 0 Scroll) -->
@@ -3650,6 +3672,25 @@ const AdminView = {
         </form>
       </div>
 
+      <!-- AI System Health Monitor Card (09:00 & 21:00 Asia/Tashkent) -->
+      <div class="admin-card">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">AI TIZIM MONITORINGI (09:00 / 21:00)</span>
+            <h3>Avtomatik AI Tizim Analizi</h3>
+          </div>
+          <span class="admin-badge badge-cyan">${UI.icon('activity', 12)} <span>2x / kun</span></span>
+        </div>
+        <p style="font-size: 12.5px; color: var(--text-secondary); margin: 0 0 12px; line-height: 1.5;">
+          Toshkent vaqti bilan kuniga 2 marta (09:00 va 21:00) Frontend, Backend, Bot xatolari, DB/Neon va qolib ketgan o'yinlarni Gemini AI tahlil qilib Telegramga yuboradi.
+        </p>
+        <button type="button" id="btnRunAiHealthCheck" class="pill on" style="width: 100%; min-height: 42px;" onclick="AdminView.triggerAiHealthCheck(this)">
+          ${UI.icon('cpu', 15)}
+          <span>AI Tekshiruvni boshlash</span>
+        </button>
+        <div id="adminAiHealthResultBox" style="margin-top: 10px;"></div>
+      </div>
+
       <!-- Season Lifecycle Card -->
       <div class="admin-card">
         <div class="admin-card-head">
@@ -3848,6 +3889,48 @@ const AdminView = {
     if (modal) {
       modal.classList.add('closing');
       setTimeout(() => modal.remove(), 180);
+    }
+  },
+
+  async triggerAiHealthCheck(btnEl = null) {
+    const btn = btnEl || document.getElementById('btnRunAiHealthCheck') || document.getElementById('adminHubAiCheckBtn');
+    const prevHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = `${UI.icon('refresh-cw', 14)} <span>Tahlil qilinmoqda...</span>`;
+    }
+    try {
+      const res = await API.adminRunAiHealthCheck(12);
+      if (!res || res.success === false) {
+        UI.toast(res?.message || 'AI tekshiruvni bajarib bo‘lmadi.', 'warning');
+      } else {
+        UI.toast(res.message || 'AI tekshiruv hisoboti Telegramga yuborildi!', res.hasIssues ? 'warning' : 'success', 4500);
+        const box = document.getElementById('adminAiHealthResultBox');
+        if (box) {
+          const badgeCls = res.hasIssues ? 'badge-loss' : 'badge-win';
+          const statusTxt = res.hasIssues
+            ? `${res.errorTotal || 0} ta xato / ${(res.systemIssues || []).length} ta ogohlantirish`
+            : 'Muammo topilmadi';
+          box.innerHTML = `
+            <div style="padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); font-size: 12px; line-height: 1.5;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+                <span class="admin-badge ${badgeCls}">${this.escape(statusTxt)}</span>
+                <span style="color:var(--text-secondary);">RAM: ${res.memory?.rssMb || 0} MB • ${this.escape(res.uptimeHuman || '')}</span>
+              </div>
+              <div style="color:var(--text-secondary);">
+                Frontend: ${res.errorCountsBySource?.frontend || 0} • Backend: ${res.errorCountsBySource?.backend || 0} • Bot: ${res.errorCountsBySource?.bot || 0}
+              </div>
+            </div>
+          `;
+        }
+      }
+    } catch (err) {
+      UI.toast(err.message || 'AI tekshiruvda xatolik yuz berdi.', 'error');
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = prevHtml;
+      }
     }
   },
 

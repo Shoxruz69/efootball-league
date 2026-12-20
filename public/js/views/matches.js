@@ -225,7 +225,7 @@ const MatchesView = {
 
   async render(container) {
     const code = (window.App && App.activeLeagueCode) ? App.activeLeagueCode : 'A';
-    const isAdmin = Boolean(window.App?.isAdmin);
+    const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
     container.innerHTML = `
       <section class="view-section">
         <div class="view-header">
@@ -280,7 +280,7 @@ const MatchesView = {
     const subEl = document.getElementById('matchesSubtitle');
 
     const myLeagueCode = window.App?.currentUser?.league_code;
-    const isAdmin = Boolean(window.App?.isAdmin);
+    const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
     const activeCode = isAdmin
       ? (window.App?.activeLeagueCode || 'A')
       : (myLeagueCode || window.App?.activeLeagueCode || 'A');
@@ -792,9 +792,10 @@ const MatchesView = {
       const rInfo = this.roundsInfoMap?.get(parseInt(match.round, 10));
       const isRoundLocked = match.status !== 'finished' && (rInfo ? Boolean(rInfo.isLocked) : parseInt(match.round, 10) > activeRound);
 
-      // Cryptographically and session-verified admin check
-      let isAdmin = Boolean(window.App?.isAdmin);
-      if (!isAdmin) {
+      // Cryptographically and session-verified admin check (disabled during Player Preview Mode)
+      const inPreview = Boolean(window.App?.playerPreviewMode);
+      let isAdmin = inPreview ? false : Boolean(window.App?.isAdmin);
+      if (!isAdmin && !inPreview) {
         try {
           const auth = await API.checkAdminAuth();
           if (auth && auth.isAdmin) {

@@ -141,7 +141,7 @@ const PlayoffBracketView = {
 
     this.closeFullScreenOverlay(true);
     const isChallenge = norm === 'CHALLENGE';
-    const isAdmin = Boolean(window.App?.isAdmin);
+    const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
 
     document.body.insertAdjacentHTML('beforeend', `
       <div class="ucl-fullscreen-overlay" id="playoffFullscreenOverlay" role="dialog" aria-modal="true" aria-label="${this.escape(this.tr('ui.playoff.tabBracket', 'Pley-off setkasi'))}">
@@ -355,7 +355,7 @@ const PlayoffBracketView = {
 
   renderArena(container, data) {
     const isChallenge = data.type === 'CHALLENGE';
-    const isAdmin = Boolean(window.App?.isAdmin);
+    const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
     const m = data.matchesById || {};
     const finalMatch = m.FINAL_1 || data.FINAL || {};
     const champion = data.champion || null;
@@ -544,7 +544,7 @@ const PlayoffBracketView = {
     if (!m) return;
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
 
-    const isAdmin = Boolean(window.App?.isAdmin);
+    const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
     const home = m.home;
     const away = m.away;
 

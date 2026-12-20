@@ -13,6 +13,7 @@ const App = {
   currentUser: null,
   isAdmin: false,
   _adminVerifiedByServer: false,
+  playerPreviewMode: false,
   paidEntryEnabled: false,
   spectatorMode: false,
   paymentStatus: 'none',
@@ -24,12 +25,16 @@ const App = {
   wsReconnectTimer: null,
   wsManualClose: false,
   _visibilityBound: false,
+  _errorTelemetryBound: false,
+  _errorRecentMap: {},
+  _errorWindowTimestamps: [],
   _subGateActive: false,
   _lastSubStatus: null,
   _pendingBoot: null,
 
   async init() {
     this.initialized = true;
+    this.bindGlobalErrorTelemetry();
 
     try {
       window.TelegramService?.init();
@@ -42,7 +47,7 @@ const App = {
       if (window.I18n) {
         await I18n.init();
       }
-    } catch (e) {}
+    } catch (e) { }
 
     // Remove legacy insecure URL-secret if any existed previously
     try {
@@ -108,7 +113,7 @@ const App = {
           this.isAdmin = true;
           this._adminVerifiedByServer = true;
           canOpenAdmin = true;
-          try { localStorage.setItem('efootball_is_admin', '1'); } catch (e) {}
+          try { localStorage.setItem('efootball_is_admin', '1'); } catch (e) { }
         }
       } catch (e) {
         canOpenAdmin = false;
@@ -119,17 +124,38 @@ const App = {
     if (requestedAdmin) {
       // Admin opens Bento Admin Panel directly; non-admin silently lands on normal home screen
       initialView = canOpenAdmin ? 'admin' : 'standings';
-      if (!canOpenAdmin) {
+      if (canOpenAdmin) {
+        this.playerPreviewMode = false;
+        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+      } else {
         try {
           if (savedView === 'admin') sessionStorage.removeItem('efootball_active_view');
-        } catch (e) {}
+        } catch (e) { }
       }
-    } else if (requestedParam && ['standings', 'matches', 'profile'].includes(requestedParam)) {
-      initialView = requestedParam;
-    } else if (savedView && ['standings', 'matches', 'profile'].includes(savedView)) {
-      initialView = savedView;
-    } else if (savedView === 'admin' && canOpenAdmin) {
-      initialView = 'admin';
+    } else {
+      // Restore Admin's Player Preview Mode across reloads (only for verified admins)
+      let savedPreview = false;
+      try { savedPreview = sessionStorage.getItem('efootball_player_preview') === '1'; } catch (e) {}
+      if (canOpenAdmin && savedPreview) {
+        this.playerPreviewMode = true;
+      } else {
+        this.playerPreviewMode = false;
+        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+      }
+
+      if (requestedParam && ['standings', 'matches', 'profile'].includes(requestedParam)) {
+        initialView = requestedParam;
+      } else if (savedView && ['standings', 'matches', 'profile'].includes(savedView)) {
+        initialView = savedView;
+      } else if (savedView === 'admin' && canOpenAdmin && !this.playerPreviewMode) {
+        initialView = 'admin';
+      }
+    }
+
+    if (this.playerPreviewMode) {
+      this.renderPlayerPreviewBanner();
+    } else {
+      this.removePlayerPreviewBanner();
     }
 
     // 2.5 Mandatory Subscription Check (Official Channel + Group) — Admins bypass automatically
@@ -161,7 +187,7 @@ const App = {
     if (
       this.paidEntryEnabled &&
       !this.currentUser &&
-      !this.isAdmin &&
+      !this.isEffectiveAdmin() &&
       !this.spectatorMode &&
       initialView !== 'admin' &&
       window.PaymentGateView
@@ -187,13 +213,139 @@ const App = {
     }
   },
 
+  isRealAdmin() {
+    return Boolean(this.isAdmin);
+  },
+
+  isEffectiveAdmin() {
+    return Boolean(this.isAdmin && !this.playerPreviewMode);
+  },
+
+  enterPlayerPreview() {
+    if (!this.isRealAdmin()) return;
+    this.playerPreviewMode = true;
+    try {
+      sessionStorage.setItem('efootball_player_preview', '1');
+    } catch (e) {}
+    this.renderPlayerPreviewBanner();
+    this.renderHeaderUser();
+    this.navigateTo('standings');
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    if (window.UI) {
+      UI.toast("O'yinchi ko'rinishiga o'tildi", 'info', 2200);
+    }
+  },
+
+  exitPlayerPreview() {
+    this.playerPreviewMode = false;
+    try {
+      sessionStorage.removeItem('efootball_player_preview');
+    } catch (e) {}
+    this.removePlayerPreviewBanner();
+    this.renderHeaderUser();
+    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    this.navigateTo('admin');
+  },
+
+  renderPlayerPreviewBanner() {
+    if (!this.playerPreviewMode || !this.isRealAdmin()) {
+      this.removePlayerPreviewBanner();
+      return;
+    }
+    let bar = document.getElementById('adminPlayerPreviewBanner');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'adminPlayerPreviewBanner';
+      bar.className = 'player-preview-banner';
+      bar.innerHTML = `
+        <div class="player-preview-banner-left">
+          ${window.UI ? UI.icon('eye', 15) : ''}
+          <span>O'yinchi ko'rinishidasiz</span>
+        </div>
+        <button type="button" class="player-preview-exit-btn" onclick="App.exitPlayerPreview()">
+          ${window.UI ? UI.icon('settings', 13) : ''}
+          <span>Admin panelga qaytish</span>
+        </button>
+      `;
+      document.body.prepend(bar);
+    }
+    document.body.classList.add('has-preview-banner');
+  },
+
+  removePlayerPreviewBanner() {
+    const bar = document.getElementById('adminPlayerPreviewBanner');
+    if (bar) bar.remove();
+    document.body.classList.remove('has-preview-banner');
+  },
+
+  bindGlobalErrorTelemetry() {
+    if (this._errorTelemetryBound) return;
+    this._errorTelemetryBound = true;
+
+    const reportError = (rawMessage, rawStack, routeHint) => {
+      try {
+        const msg = String(rawMessage || '').trim();
+        if (!msg) return;
+        // Ignore benign browser/WebView resize noise
+        if (/ResizeObserver loop|Script error\.?$/i.test(msg)) return;
+
+        const now = Date.now();
+        // Max 5 reports per 60s
+        this._errorWindowTimestamps = (this._errorWindowTimestamps || []).filter(ts => now - ts < 60000);
+        if (this._errorWindowTimestamps.length >= 5) return;
+
+        // Deduplicate identical messages within 60s
+        const dedupeKey = msg.slice(0, 120);
+        if (this._errorRecentMap[dedupeKey] && now - this._errorRecentMap[dedupeKey] < 60000) {
+          return;
+        }
+        this._errorRecentMap[dedupeKey] = now;
+        this._errorWindowTimestamps.push(now);
+
+        const payload = {
+          route_or_view: String(routeHint || this.currentView || window.location.pathname || 'app').slice(0, 160),
+          message: msg.slice(0, 500),
+          stack_preview: String(rawStack || '').slice(0, 1000)
+        };
+
+        const headers = { 'Content-Type': 'application/json' };
+        const initData = window.TelegramService?.getInitData?.();
+        if (initData) headers['x-telegram-init-data'] = initData;
+
+        fetch('/api/client-error', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+          keepalive: true
+        }).catch(() => {});
+      } catch (e) {}
+    };
+
+    window.addEventListener('error', (event) => {
+      const err = event?.error;
+      const msg = err?.message || event?.message || 'Window runtime error';
+      const loc = event?.filename ? `${event.filename}:${event.lineno || 0}:${event.colno || 0}` : '';
+      const stack = err?.stack || loc;
+      reportError(msg, stack, `${this.currentView || 'app'}${loc ? ' @ ' + loc : ''}`);
+    });
+
+    window.addEventListener('unhandledrejection', (event) => {
+      const reason = event?.reason;
+      const msg = (reason && typeof reason === 'object' && reason.message)
+        ? reason.message
+        : String(reason || 'Unhandled promise rejection');
+      const stack = (reason && typeof reason === 'object' && reason.stack) ? reason.stack : '';
+      reportError(`UnhandledRejection: ${msg}`, stack, this.currentView || 'app');
+    });
+  },
+
   setActiveLeague(code, isManual = true) {
     if (!['A', 'B', 'C', 'D'].includes(code)) return;
     this.activeLeagueCode = code;
     if (isManual) this._userManuallyPickedLeague = true;
     try {
       sessionStorage.setItem('efootball_league_code', code);
-    } catch (e) {}
+    } catch (e) { }
   },
 
   getOwnLeagueCode() {
@@ -251,6 +403,12 @@ const App = {
     }
 
     if (viewName === 'admin') {
+      // Opening Admin Panel always exits Player Preview Mode
+      if (this.playerPreviewMode) {
+        this.playerPreviewMode = false;
+        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+        this.removePlayerPreviewBanner();
+      }
       if (appContainer) {
         appContainer.classList.add('admin-mode');
         appContainer.classList.remove('payment-gate-mode');
@@ -290,7 +448,7 @@ const App = {
     this.spectatorMode = true;
     try {
       sessionStorage.setItem('efootball_spectator', '1');
-    } catch (e) {}
+    } catch (e) { }
     this.renderHeaderUser();
     this.navigateTo('standings');
   },
@@ -304,7 +462,7 @@ const App = {
       if (viewName !== 'playoffs') {
         sessionStorage.setItem('efootball_active_view', viewName);
       }
-    } catch (e) {}
+    } catch (e) { }
 
     // Toggle main 3-tab bottom nav vs dedicated Admin Panel chrome
     this.updateChrome(viewName);
@@ -393,7 +551,7 @@ const App = {
         const lgs = await API.getLeagues();
         const aLg = (lgs?.leagues || []).find(l => l.code === 'A');
         if (aLg) this.paidEntryEnabled = Boolean(aLg.paid_entry_enabled);
-      } catch (e) {}
+      } catch (e) { }
       this.renderHeaderUser();
       return null;
     }
@@ -573,7 +731,7 @@ const App = {
   },
 
   showRegisterModal(leagueCode = null) {
-    if (this.paidEntryEnabled && !this.isAdmin && window.PaymentGateView) {
+    if (this.paidEntryEnabled && !this.isEffectiveAdmin() && window.PaymentGateView) {
       if (leagueCode && ['A', 'B', 'C', 'D'].includes(leagueCode)) {
         PaymentGateView.state.leagueCode = leagueCode;
       }

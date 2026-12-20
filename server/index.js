@@ -11,6 +11,7 @@ const { initBot, getBot } = require('./bot');
 const { startPublicTunnel } = require('./services/tunnelService');
 const { startKeepAlive, getKeepAliveStatus, pingTarget } = require('./services/keepAlive');
 const { startReminderScheduler } = require('./services/reminderService');
+const { startHealthMonitorScheduler } = require('./services/healthMonitorService');
 const { initNeonSync, scheduleNeonSync, closeNeonPool, getNeonStatus } = require('./services/neonSync');
 const { getArchiveInfo } = require('./services/telegramMedia');
 
@@ -28,6 +29,11 @@ process.on('uncaughtException', (err) => {
   try {
     fs.appendFileSync(path.join(logsDir, 'error.log'), logMessage);
   } catch (e) {}
+  try {
+    if (typeof db.logSystemError === 'function') {
+      db.logSystemError('backend', 'process:uncaughtException', err.message, err.stack || '');
+    }
+  } catch (e) {}
 });
 
 process.on('unhandledRejection', (reason, promise) => {
@@ -36,6 +42,13 @@ process.on('unhandledRejection', (reason, promise) => {
   console.error('⚠️ [24/7 Watchdog] Unhandled Rejection:', reason);
   try {
     fs.appendFileSync(path.join(logsDir, 'error.log'), logMessage);
+  } catch (e) {}
+  try {
+    if (typeof db.logSystemError === 'function') {
+      const msg = reason instanceof Error ? reason.message : String(reason);
+      const stack = reason instanceof Error ? (reason.stack || '') : '';
+      db.logSystemError('backend', 'process:unhandledRejection', msg, stack);
+    }
   } catch (e) {}
 });
 
@@ -187,6 +200,38 @@ app.use('/api/waitlist', require('./routes/waitlist'));
 app.use('/api/user', require('./routes/user'));
 app.use('/api/admin', require('./routes/admin'));
 
+// Client-side JS error telemetry (rate-limited: max 10 reports/min per caller)
+const clientErrorBuckets = new Map();
+app.post('/api/client-error', (req, res) => {
+  try {
+    const key = String(req.telegramUser?.id || req.ip || 'anon');
+    const now = Date.now();
+    const recent = (clientErrorBuckets.get(key) || []).filter(ts => now - ts < 60000);
+    if (recent.length >= 10) {
+      return res.status(429).json({ success: false, message: 'Rate limit exceeded' });
+    }
+    recent.push(now);
+    clientErrorBuckets.set(key, recent);
+    if (clientErrorBuckets.size > 500) {
+      clientErrorBuckets.clear();
+    }
+
+    const message = String(req.body?.message || '').trim().slice(0, 600);
+    const routeOrView = String(req.body?.route_or_view || 'frontend').trim().slice(0, 180);
+    const stackPreview = String(req.body?.stack_preview || '').trim().slice(0, 1200);
+    if (!message) {
+      return res.status(400).json({ success: false, message: 'Missing error message' });
+    }
+
+    if (typeof db.logSystemError === 'function') {
+      db.logSystemError('frontend', routeOrView, message, stackPreview);
+    }
+    return res.json({ success: true });
+  } catch (e) {
+    return res.status(500).json({ success: false });
+  }
+});
+
 // Route Aliases
 app.get('/api/standings', (req, res, next) => {
   req.url = '/table/standings';
@@ -325,6 +370,24 @@ app.use((req, res) => {
   res.sendFile(path.join(__dirname, '..', 'public', 'index.html'));
 });
 
+// Global Express Error Handler -> logs uncaught route errors into system_error_logs
+app.use((err, req, res, next) => {
+  const routeLabel = `${req.method || 'GET'} ${req.originalUrl || req.path || '/'}`;
+  console.error(`⚠️ [Express Error] ${routeLabel}:`, err?.message || err);
+  try {
+    if (typeof db.logSystemError === 'function') {
+      db.logSystemError('backend', routeLabel, err?.message || String(err), err?.stack || '');
+      scheduleNeonSync('backend_error_log');
+    }
+  } catch (e) {}
+  if (res.headersSent) return next(err);
+  const status = err?.status || err?.statusCode || 500;
+  return res.status(status).json({
+    success: false,
+    error: status >= 500 ? 'Ichki server xatoligi yuz berdi.' : (err?.message || 'Xatolik')
+  });
+});
+
 // Start server (hydrates from Neon Lakebase Postgres FIRST before accepting traffic!)
 async function startServer() {
   await initNeonSync(db);
@@ -339,9 +402,10 @@ async function startServer() {
     console.log(`📱 Mini App URL: ${config.miniAppUrl}`);
     console.log(`======================================================\n`);
 
-    // Start 24/7 Keep-Alive watchdog and private DM deadline reminder scheduler
+    // Start 24/7 Keep-Alive watchdog, private DM deadline reminder scheduler, and 2x daily AI Health Monitor
     startKeepAlive();
     startReminderScheduler();
+    startHealthMonitorScheduler();
 
     // Start Telegram Bot
     const bot = initBot();
