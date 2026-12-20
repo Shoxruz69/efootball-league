@@ -17,6 +17,7 @@ const { getNeonStatus, scheduleNeonSync } = require('./neonSync');
 
 let healthSchedulerTimer = null;
 let checkInFlight = false;
+const GEMINI_MODEL_CHAIN = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
 
 function getTashkentNow(now = new Date()) {
   const shifted = new Date(now.getTime() + 5 * 60 * 60 * 1000);
@@ -194,86 +195,96 @@ function collectHealthSnapshot(hoursBack = 12) {
 }
 
 /**
- * Ask Gemini 2.5 Flash to analyze detected errors/issues and produce a concise
- * Uzbek admin report + ready-to-paste Antigravity IDE prompt.
+ * Ask Gemini (primary: gemini-helium -> fallback: gemini-4-hydrogen -> gemini-2.5-flash)
+ * to analyze detected errors/issues and produce a concise Uzbek admin report + ready Antigravity prompt.
  */
 async function analyzeWithGemini(snapshot, label) {
   if (!config.geminiApiKey) return null;
 
-  try {
-    const diagnosticsPayload = {
-      period_hours: snapshot.hoursBack,
-      slot: label,
-      error_counts: snapshot.errorCountsBySource,
-      system_issues: snapshot.systemIssues,
-      memory_mb: snapshot.memory,
-      uptime: snapshot.uptimeHuman,
-      neon: { enabled: snapshot.neon.enabled, connected: snapshot.neon.connected, lastError: snapshot.neon.lastError },
-      stats: snapshot.stats,
-      grouped_errors: snapshot.groupedErrors.slice(0, 12),
-      stuck_matches: snapshot.stuckSamples
-    };
+  const diagnosticsPayload = {
+    period_hours: snapshot.hoursBack,
+    slot: label,
+    error_counts: snapshot.errorCountsBySource,
+    system_issues: snapshot.systemIssues,
+    memory_mb: snapshot.memory,
+    uptime: snapshot.uptimeHuman,
+    neon: { enabled: snapshot.neon.enabled, connected: snapshot.neon.connected, lastError: snapshot.neon.lastError },
+    stats: snapshot.stats,
+    grouped_errors: snapshot.groupedErrors.slice(0, 12),
+    stuck_matches: snapshot.stuckSamples
+  };
 
-    const prompt = [
-      `Sen EFOOTBALL SUPERLIGA (Node.js Express + better-sqlite3 + Neon Postgres + Telegraf Bot + Vanilla JS Mini App) loyihasining Senior SRE / DevOps AI tahlilchisisan.`,
-      `Quyidagi oxirgi ${snapshot.hoursBack} soatlik tizim diagnostikasi va xatolar logini tahlil qil.`,
-      `FAQAT quyidagi JSON formatda javob qaytar (markdownsiz):`,
-      `{`,
-      `  "summary": "1-2 jumlalik umumiy xulosa (o'zbek tilida)",`,
-      `  "findings": [`,
-      `    { "layer": "Frontend|Backend|Bot|DB", "location": "aniq fayl yoki route nomi", "cause": "qisqa sababi (o'zbekcha)" }`,
-      `  ],`,
-      `  "antigravity_prompt": "Antigravity IDE ga to'g'ridan-to'g'ri copy-paste qilib ishlatiladigan aniq, qisqa tuzatish prompti (o'zbek tilida, qaysi fayl/funksiyani qanday tuzatishni aniq ko'rsatib)"`,
-      `}`,
-      ``,
-      `DIAGNOSTIKA JSON:`,
-      JSON.stringify(diagnosticsPayload)
-    ].join('\n');
+  const prompt = [
+    `Sen EFOOTBALL SUPERLIGA (Node.js Express + better-sqlite3 + Neon Postgres + Telegraf Bot + Vanilla JS Mini App) loyihasining Senior SRE / DevOps AI tahlilchisisan.`,
+    `Quyidagi oxirgi ${snapshot.hoursBack} soatlik tizim diagnostikasi va xatolar logini tahlil qil.`,
+    `FAQAT quyidagi JSON formatda javob qaytar (markdownsiz):`,
+    `{`,
+    `  "summary": "1-2 jumlalik umumiy xulosa (o'zbek tilida)",`,
+    `  "findings": [`,
+    `    { "layer": "Frontend|Backend|Bot|DB", "location": "aniq fayl yoki route nomi", "cause": "qisqa sababi (o'zbekcha)" }`,
+    `  ],`,
+    `  "antigravity_prompt": "Antigravity IDE ga to'g'ridan-to'g'ri copy-paste qilib ishlatiladigan aniq, qisqa tuzatish prompti (o'zbek tilida, qaysi fayl/funksiyani qanday tuzatishni aniq ko'rsatib)"`,
+    `}`,
+    ``,
+    `DIAGNOSTIKA JSON:`,
+    JSON.stringify(diagnosticsPayload)
+  ].join('\n');
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+  const payloadBody = JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.2,
+      maxOutputTokens: 1100,
+      responseMimeType: 'application/json'
+    }
+  });
+
+  let lastErr = null;
+  for (const modelName of GEMINI_MODEL_CHAIN) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 22000);
-
-    let res;
+    const timer = setTimeout(() => controller.abort(), 16000);
     try {
-      res = await fetch(url, {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+      const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 1100,
-            responseMimeType: 'application/json'
-          }
-        })
+        body: payloadBody
       });
+
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        throw new Error(`${modelName} HTTP ${res.status}: ${txt.slice(0, 180)}`);
+      }
+
+      const data = await res.json();
+      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      if (!raw) throw new Error(`${modelName} returned empty text`);
+
+      let parsed = null;
+      try {
+        parsed = JSON.parse(raw.trim());
+      } catch (e) {
+        const m = raw.match(/\{[\s\S]*\}/);
+        if (m) parsed = JSON.parse(m[0]);
+      }
+      if (parsed && typeof parsed === 'object') {
+        parsed.modelUsed = modelName;
+        return parsed;
+      }
+      throw new Error(`${modelName} returned non-JSON output`);
+    } catch (err) {
+      lastErr = err;
+      console.warn(`⚠️ [HealthMonitor] Model ${modelName} failed, trying fallback:`, err.message);
     } finally {
       clearTimeout(timer);
     }
-
-    if (!res.ok) {
-      const txt = await res.text().catch(() => '');
-      throw new Error(`Gemini HTTP ${res.status}: ${txt.slice(0, 180)}`);
-    }
-
-    const data = await res.json();
-    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    if (!raw) return null;
-
-    let parsed = null;
-    try {
-      parsed = JSON.parse(raw.trim());
-    } catch (e) {
-      const m = raw.match(/\{[\s\S]*\}/);
-      if (m) parsed = JSON.parse(m[0]);
-    }
-    return parsed;
-  } catch (err) {
-    console.error('⚠️ [HealthMonitor] Gemini analysis error:', err.message);
-    return null;
   }
+
+  if (lastErr) {
+    console.error('⚠️ [HealthMonitor] All Gemini models failed:', lastErr.message);
+  }
+  return null;
 }
 
 function buildFallbackAnalysis(snapshot) {
@@ -369,6 +380,7 @@ async function runAiHealthCheck({ trigger = 'manual', slotLabel = null, hoursBac
       success: true,
       hasIssues: snapshot.hasIssues,
       label,
+      modelUsed: aiAnalysis?.modelUsed || null,
       errorTotal: snapshot.errorTotal,
       errorCountsBySource: snapshot.errorCountsBySource,
       systemIssues: snapshot.systemIssues,
@@ -435,8 +447,10 @@ function startHealthMonitorScheduler() {
 }
 
 module.exports = {
+  GEMINI_MODEL_CHAIN,
   getTashkentNow,
   collectHealthSnapshot,
+  analyzeWithGemini,
   runAiHealthCheck,
   checkScheduledHealthSlots,
   startHealthMonitorScheduler

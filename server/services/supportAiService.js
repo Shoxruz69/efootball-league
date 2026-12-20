@@ -20,6 +20,7 @@ const { scheduleNeonSync } = require('./neonSync');
 const DAILY_LIMIT = 20;
 const HISTORY_TTL_MS = 30 * 60 * 1000;
 const MAX_HISTORY_TURNS = 6;
+const GEMINI_MODEL_CHAIN = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
 
 // Lightweight per-user short conversation memory (non-persistent, auto-pruned)
 const conversationMemory = new Map();
@@ -247,90 +248,99 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
   // Increment usage count for this real question
   const usageAfter = incrementDailyUsage(tgId);
 
-  // 2. Call Gemini API if configured
+  // 2. Call Gemini API with automatic fallback chain: gemini-helium -> gemini-4-hydrogen -> gemini-2.5-flash
   let aiReply = '';
   let aiEscalate = keywordEscalate;
   let aiSummary = cleanMsg.slice(0, 140);
+  let modelUsed = null;
 
   if (config.geminiApiKey) {
-    try {
-      const systemInstruction = [
-        `Sen EFOOTBALL SUPERLIGA rasmiy Telegram botining AI yordamchisisan.`,
-        `QAT'IY QOIDALAR:`,
-        `1. Javobingni FAQAT foydalanuvchining tilida yoz: ${lang === 'pt' ? 'Português do Brasil (pt-BR)' : "O'zbek tili (lotin alifbosida)"}.`,
-        `2. Qisqa, aniq, samimiy va foydali bo'l (maksimal 5–7 qator).`,
-        `3. FAQAT EFOOTBALL SUPERLIGA (qoidalar, jadval, o'yinlar, dedlayn, Puskas, ChL, Chellenj Liga, bo'sh slotlar, VIP imkoniyatlari, bot/Mini App) haqida yordam ber. Begona mavzularda (she'r, matematika, uy ishi, kod yozish, tarix, ob-havo va h.k.) qat'iyan rad et va aynan shunday javob ber: "${lang === 'pt' ? 'Eu ajudo apenas com assuntos da EFOOTBALL SUPERLIGA.' : "Men faqat EFOOTBALL SUPERLIGA bo'yicha yordam beraman."}"`,
-        `4. VIP NARXLARINI HECH QACHON AYTMA (so'm, UZS, KGS, dollar, real narxi aytilmasin!). Agar foydalanuvchi VIP narxi yoki sotib olish haqida so'rasa, VIP imkoniyatlarini va chempionlarga bepul berilishini ayt, ulanish uchun jonli adminga yo'naltir va "escalate": true qil.`,
-        `5. HECH QACHON o'zboshimchalik bilan natija o'zgartirish, 3:0 texnik g'alaba yozish, jarimani olib tashlash yoki VIP yoqishga va'da berma — buni faqat jonli Admin amalga oshirishini tushuntir.`,
-        `6. Agar foydalanuvchi nizo (dispute), texnik mag'lubiyat/3:0, shikoyat, to'lov/VIP olish, skrinshot/texnik xato yoki jonli admin bilan bog'lanishni so'rasa, JSON da "escalate": true qil va "summary" maydoniga admin uchun o'zbekcha 1 jumlalik qisqa xulosa yoz.`,
-        `7. FAQAT quyidagi JSON formatda javob qaytar (markdownsiz):`,
-        `{"reply":"...","escalate":false,"summary":"..."}`,
-        ``,
-        `HOZIRGI REAL BAZA MA'LUMOTLARI:`,
-        ctxData.contextBlock
-      ].join('\n');
+    const systemInstruction = [
+      `Sen EFOOTBALL SUPERLIGA rasmiy Telegram botining AI yordamchisisan.`,
+      `QAT'IY QOIDALAR:`,
+      `1. Javobingni FAQAT foydalanuvchining tilida yoz: ${lang === 'pt' ? 'Português do Brasil (pt-BR)' : "O'zbek tili (lotin alifbosida)"}.`,
+      `2. Qisqa, aniq, samimiy va foydali bo'l (maksimal 5–7 qator).`,
+      `3. FAQAT EFOOTBALL SUPERLIGA (qoidalar, jadval, o'yinlar, dedlayn, Puskas, ChL, Chellenj Liga, bo'sh slotlar, VIP imkoniyatlari, bot/Mini App) haqida yordam ber. Begona mavzularda (she'r, matematika, uy ishi, kod yozish, tarix, ob-havo va h.k.) qat'iyan rad et va aynan shunday javob ber: "${lang === 'pt' ? 'Eu ajudo apenas com assuntos da EFOOTBALL SUPERLIGA.' : "Men faqat EFOOTBALL SUPERLIGA bo'yicha yordam beraman."}"`,
+      `4. VIP NARXLARINI HECH QACHON AYTMA (so'm, UZS, KGS, dollar, real narxi aytilmasin!). Agar foydalanuvchi VIP narxi yoki sotib olish haqida so'rasa, VIP imkoniyatlarini va chempionlarga bepul berilishini ayt, ulanish uchun jonli adminga yo'naltir va "escalate": true qil.`,
+      `5. HECH QACHON o'zboshimchalik bilan natija o'zgartirish, 3:0 texnik g'alaba yozish, jarimani olib tashlash yoki VIP yoqishga va'da berma — buni faqat jonli Admin amalga oshirishini tushuntir.`,
+      `6. Agar foydalanuvchi nizo (dispute), texnik mag'lubiyat/3:0, shikoyat, to'lov/VIP olish, skrinshot/texnik xato yoki jonli admin bilan bog'lanishni so'rasa, JSON da "escalate": true qil va "summary" maydoniga admin uchun o'zbekcha 1 jumlalik qisqa xulosa yoz.`,
+      `7. FAQAT quyidagi JSON formatda javob qaytar (markdownsiz):`,
+      `{"reply":"...","escalate":false,"summary":"..."}`,
+      ``,
+      `HOZIRGI REAL BAZA MA'LUMOTLARI:`,
+      ctxData.contextBlock
+    ].join('\n');
 
-      const history = getHistory(tgId);
-      const contents = [
-        ...history.map(h => ({
-          role: h.role === 'model' ? 'model' : 'user',
-          parts: [{ text: h.text }]
-        })),
-        { role: 'user', parts: [{ text: cleanMsg }] }
-      ];
+    const history = getHistory(tgId);
+    const contents = [
+      ...history.map(h => ({
+        role: h.role === 'model' ? 'model' : 'user',
+        parts: [{ text: h.text }]
+      })),
+      { role: 'user', parts: [{ text: cleanMsg }] }
+    ];
 
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+    const payloadBody = JSON.stringify({
+      systemInstruction: { parts: [{ text: systemInstruction }] },
+      contents,
+      generationConfig: {
+        temperature: 0.35,
+        maxOutputTokens: 700,
+        responseMimeType: 'application/json'
+      }
+    });
+
+    let lastErr = null;
+    for (const modelName of GEMINI_MODEL_CHAIN) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 18000);
-
-      let response;
+      const timer = setTimeout(() => controller.abort(), 12000);
       try {
-        response = await fetch(url, {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+        const response = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemInstruction }] },
-            contents,
-            generationConfig: {
-              temperature: 0.35,
-              maxOutputTokens: 700,
-              responseMimeType: 'application/json'
-            }
-          })
+          body: payloadBody
         });
+
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => '');
+          throw new Error(`${modelName} HTTP ${response.status}: ${errBody.slice(0, 180)}`);
+        }
+
+        const data = await response.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        if (!rawText) throw new Error(`${modelName} returned empty text`);
+
+        let parsed = null;
+        try {
+          parsed = JSON.parse(rawText.trim());
+        } catch (parseErr) {
+          const match = rawText.match(/\{[\s\S]*\}/);
+          if (match) parsed = JSON.parse(match[0]);
+        }
+
+        if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
+          aiReply = sanitizeNoVipPrice(parsed.reply.trim(), lang);
+          aiEscalate = Boolean(parsed.escalate) || keywordEscalate;
+          aiSummary = String(parsed.summary || cleanMsg).trim().slice(0, 220);
+        } else {
+          aiReply = sanitizeNoVipPrice(rawText.trim(), lang);
+        }
+        modelUsed = modelName;
+        break;
+      } catch (err) {
+        lastErr = err;
+        console.warn(`⚠️ [SupportAI] Model ${modelName} failed, trying fallback:`, err.message);
       } finally {
         clearTimeout(timer);
       }
+    }
 
-      if (!response.ok) {
-        const errBody = await response.text().catch(() => '');
-        throw new Error(`Gemini HTTP ${response.status}: ${errBody.slice(0, 200)}`);
-      }
-
-      const data = await response.json();
-      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      if (!rawText) throw new Error('Gemini returned empty text');
-
-      let parsed = null;
-      try {
-        parsed = JSON.parse(rawText.trim());
-      } catch (parseErr) {
-        const match = rawText.match(/\{[\s\S]*\}/);
-        if (match) parsed = JSON.parse(match[0]);
-      }
-
-      if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
-        aiReply = sanitizeNoVipPrice(parsed.reply.trim(), lang);
-        aiEscalate = Boolean(parsed.escalate) || keywordEscalate;
-        aiSummary = String(parsed.summary || cleanMsg).trim().slice(0, 220);
-      } else {
-        aiReply = sanitizeNoVipPrice(rawText.trim(), lang);
-      }
-    } catch (err) {
-      console.error('⚠️ [SupportAI] Gemini error:', err.message);
+    if (!aiReply && lastErr) {
+      console.error('⚠️ [SupportAI] All Gemini models failed:', lastErr.message);
       if (typeof db.logSystemError === 'function') {
-        db.logSystemError('bot', 'supportAiService:gemini', err.message, err.stack || '');
+        db.logSystemError('bot', 'supportAiService:gemini', lastErr.message, lastErr.stack || '');
       }
     }
   }
@@ -356,6 +366,7 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
     reply: aiReply,
     escalate: aiEscalate,
     summary: aiSummary || cleanMsg.slice(0, 180),
+    modelUsed,
     used: usageAfter.count,
     limit: DAILY_LIMIT,
     remaining: usageAfter.remaining,
@@ -454,6 +465,7 @@ function markTicketAnswered(ticketId) {
 
 module.exports = {
   DAILY_LIMIT,
+  GEMINI_MODEL_CHAIN,
   getTashkentDateKey,
   getDailyUsage,
   incrementDailyUsage,
