@@ -16,6 +16,9 @@ const { findUserParticipant, getUserVipStatus } = require('./leagueHelper');
 const { listVacantSlots } = require('./slotService');
 const { VIP_REWARDS_TEXT, VIP_REWARDS_TEXT_PT } = require('./titlesService');
 const { scheduleNeonSync } = require('./neonSync');
+const { escapeHtml, notifyBothPlayersOfResult } = require('./botNotifier');
+const { isRoundLockedForLeague } = require('./roundManager');
+const { broadcast, broadcastMatchEvent } = require('./websocket');
 
 const DAILY_LIMIT = 20;
 const HISTORY_TTL_MS = 30 * 60 * 1000;
@@ -654,6 +657,633 @@ function markTicketAnswered(ticketId) {
   scheduleNeonSync('support_ticket_answered');
 }
 
+// ============================================================================
+// AI-ASSISTED MATCH SCORE SUBMISSION ENGINE (UZ & PT-BR, 3 STRICT RULES)
+// ============================================================================
+
+function formatSupportPlayerMention({ username, firstName, playerName, telegramId } = {}) {
+  const cleanU = username ? String(username).trim().replace(/^@+/, '') : '';
+  if (cleanU && cleanU.toLowerCase() !== 'undefined' && cleanU.toLowerCase() !== 'null') {
+    return `@${escapeHtml(cleanU)}`;
+  }
+  const safeName = escapeHtml(String(firstName || playerName || "O'yinchi").trim() || "O'yinchi");
+  const cleanId = telegramId !== undefined && telegramId !== null ? String(telegramId).trim() : '';
+  if (/^\d+$/.test(cleanId)) {
+    return `<a href="tg://user?id=${cleanId}">${safeName}</a>`;
+  }
+  return safeName;
+}
+
+/**
+ * Extract an explicit round number mentioned by the user (UZ & PT-BR).
+ * Examples: "9-tur", "8 turga", "15-tur natijasi", "rodada 9", "9ª rodada".
+ */
+function extractRequestedRound(text = '') {
+  const s = String(text || '');
+  const mUz = s.match(/(?:^|[^\d])(\d{1,2})\s*[-–]?\s*tur(?:da|ga|ni|ning|i)?\b/i);
+  if (mUz) {
+    const n = parseInt(mUz[1], 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 60) return n;
+  }
+  const mPt1 = s.match(/\brodada\s*#?\s*(\d{1,2})\b/i);
+  if (mPt1) {
+    const n = parseInt(mPt1[1], 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 60) return n;
+  }
+  const mPt2 = s.match(/(?:^|[^\d])(\d{1,2})\s*[ªa°]?\s*rodada\b/i);
+  if (mPt2) {
+    const n = parseInt(mPt2[1], 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 60) return n;
+  }
+  return null;
+}
+
+/**
+ * Detect whether a user's message is asking to submit a match score (UZ & PT-BR).
+ * Deliberately ignores W.O./technical win/dispute/complaint requests so those escalate to Live Admin.
+ */
+function detectScoreSubmissionIntent(text = '', inPendingFlow = false) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+
+  // Never intercept technical win / dispute / complaint / rule questions as score entry
+  const isDisputeOrWo = /\b(texnik|w\.?o\.?|wo\b|nizo|bahsli|shikoyat|rad\s*et|raqib\s*kirmadi|kirmayapti|aldamchi|disputa|reclama[çc][aã]o|derrota\s*t[eé]cnica|vit[oó]ria\s*t[eé]cnica|advers[aá]rio\s*n[aã]o\s*(entrou|apareceu))\b/i.test(s);
+  if (isDisputeOrWo) return false;
+
+  // If user is already inside Step 1 ("write your score"), check for score or affirmative/cancel
+  if (inPendingFlow) {
+    if (/(?:^|[^\d])(\d{1,2})\s*[:\-–xX]\s*(\d{1,2})(?:$|[^\d])/.test(s)) return true;
+    if (/^(ha|xa|yes|sim|to['’]?g['’]?ri|aynan|shunday)\b/i.test(s)) return true;
+    if (extractRequestedRound(s) !== null) return true;
+  }
+
+  // Question about HOW rules work (not requesting submission right now)
+  const isPureQuestion = /\b(qanday\s+(kirit|yoz|o['’]?yna)|qoidalar|reglament|como\s+(funciona|registrar|enviar)|quais\s+s[aã]o\s+as\s+regras)\b/i.test(s)
+    && !/(?:^|[^\d])(\d{1,2})\s*[:\-–xX]\s*(\d{1,2})(?:$|[^\d])/.test(s);
+  if (isPureQuestion) return false;
+
+  // Explicit score entry command phrases (UZ & PT-BR)
+  if (/\b(natija(?:ni|m|mni)?\s*(?:kirit|yoz|qo['’]?y|saqla)|hisob(?:ni|im|imni)?\s*(?:kirit|yoz|qo['’]?y|saqla)|o['’]?yin\s*natija(?:si|sini)?\s*(?:kirit|yoz)|kiritib\s*ber|yozib\s*qo['’]?y|yozib\s*ber|registrar\s*(?:o\s*)?(?:placar|resultado)|lan[çc]ar\s*(?:o\s*)?(?:placar|resultado)|colocar\s*(?:o\s*)?(?:placar|resultado)|enviar\s*(?:o\s*)?(?:placar|resultado)|inserir\s*(?:o\s*)?(?:placar|resultado))\b/i.test(s)) {
+    return true;
+  }
+
+  // Score pattern combined with match outcome or round mention (e.g., "3-1 yutdim", "2:2 durang", "9-tur 3-1", "ganhei 3-1")
+  const hasScorePair = /(?:^|[^\d])(\d{1,2})\s*[:\-–xX]\s*(\d{1,2})(?:$|[^\d])/.test(s);
+  if (hasScorePair) {
+    const looksLikeTimeOrRange = /\b(soat|gacha|o['’]?rin|lugar|colocado|daqiqa|min|tur\s*davom|toshkent|hor[aá]rio)\b/i.test(s);
+    if (!looksLikeTimeOrRange) {
+      if (/\b(yutdim|yutdik|yutqazdim|yutqazdik|durang|g['’]?alaba|mag['’]?lub|o['’]?ynadik|bo['’]?ldi|hisob|natija|ganhei|venci|perdi|empatei|empate|placar|resultado|jogo|partida)\b/i.test(s) || extractRequestedRound(s) !== null) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Parse (homeScore, awayScore) accurately from player text without confusing Home vs Away.
+ * Priority:
+ * 1. Explicit club name order around score (e.g. "Real Madrid 3-1 Arsenal" vs "Arsenal 1-3 Real Madrid")
+ * 2. Win/loss verb ("yutdim"/"ganhei" -> player has higher score; "yutqazdim"/"perdi" -> player has lower score)
+ * 3. Default: first number is the sender's goals, second is opponent's goals (matches Step 1 prompt)
+ */
+function extractMatchScores(text = '', match = null, isHome = true) {
+  const s = String(text || '');
+  // Strip explicit round tokens like "9-tur" so "9-tur" is never confused with a score
+  const cleaned = s
+    .replace(/\b\d{1,2}\s*[-–]?\s*tur(?:da|ga|ni|ning|i)?\b/gi, ' ')
+    .replace(/\b\d{1,2}\s*[ªa°]?\s*rodada\b/gi, ' ')
+    .replace(/\brodada\s*#?\s*\d{1,2}\b/gi, ' ')
+    .replace(/\b\d{1,2}\s*:\s*\d{2}\s*(?:gacha|da|soat|utc|h)\b/gi, ' ');
+
+  const scoreMatch = cleaned.match(/(?:^|[^\d])(\d{1,2})\s*[:\-–xX]\s*(\d{1,2})(?:$|[^\d])/);
+  if (!scoreMatch) return null;
+
+  const n1 = parseInt(scoreMatch[1], 10);
+  const n2 = parseInt(scoreMatch[2], 10);
+  if (!Number.isFinite(n1) || !Number.isFinite(n2) || n1 < 0 || n2 < 0 || n1 > 30 || n2 > 30) {
+    return null;
+  }
+
+  // Avoid mistaking clock times like 21:30 or 23:30 for scores
+  if (n2 >= 30 && scoreMatch[0].includes(':')) return null;
+
+  const scoreIdx = scoreMatch.index || 0;
+  const lower = cleaned.toLowerCase();
+
+  // Helper to locate a club/player name in text
+  const findNameIndex = (clubName, playerName) => {
+    const candidates = [clubName, playerName]
+      .filter(Boolean)
+      .map(v => String(v).trim().toLowerCase())
+      .filter(v => v.length >= 3);
+    // Also add distinctive single words >= 4 chars (e.g., "real", "arsenal", "milan", "inter", "barca")
+    for (const c of [...candidates]) {
+      c.split(/\s+/).forEach(w => {
+        if (w.length >= 4 && !['club', 'real', 'city', 'united', 'sporting', 'atletico', 'borussia'].includes(w)) {
+          candidates.push(w);
+        }
+      });
+    }
+    let best = -1;
+    for (const cand of candidates) {
+      const idx = lower.indexOf(cand);
+      if (idx !== -1 && (best === -1 || idx < best)) {
+        best = idx;
+      }
+    }
+    return best;
+  };
+
+  if (match) {
+    const homeIdx = findNameIndex(match.home_club, match.home_name);
+    const awayIdx = findNameIndex(match.away_club, match.away_name);
+
+    // 1. Both clubs mentioned -> follow exact order in user's message
+    if (homeIdx !== -1 && awayIdx !== -1 && homeIdx !== awayIdx) {
+      return homeIdx < awayIdx
+        ? { homeScore: n1, awayScore: n2 }
+        : { homeScore: n2, awayScore: n1 };
+    }
+    // 1b. Only one club mentioned BEFORE the score -> n1 belongs to that club
+    if (homeIdx !== -1 && homeIdx < scoreIdx && awayIdx === -1) {
+      return { homeScore: n1, awayScore: n2 };
+    }
+    if (awayIdx !== -1 && awayIdx < scoreIdx && homeIdx === -1) {
+      return { homeScore: n2, awayScore: n1 };
+    }
+  }
+
+  // 2. Win/Loss verbs
+  const saidWon = /\b(yutdim|yutdik|g['’]?alaba|ganhei|venci)\b/i.test(lower);
+  const saidLost = /\b(yutqazdim|yutqazdik|mag['’]?lub|perdi)\b/i.test(lower);
+
+  let myScore = n1;
+  let oppScore = n2;
+  if (saidWon && !saidLost) {
+    myScore = Math.max(n1, n2);
+    oppScore = Math.min(n1, n2);
+  } else if (saidLost && !saidWon) {
+    myScore = Math.min(n1, n2);
+    oppScore = Math.max(n1, n2);
+  }
+
+  return isHome
+    ? { homeScore: myScore, awayScore: oppScore }
+    : { homeScore: oppScore, awayScore: myScore };
+}
+
+function getLeagueAndParticipantForSupport(database, telegramId) {
+  const tgId = String(telegramId || '').trim();
+  const participant = database.prepare(`
+    SELECT p.*, l.code as league_code, l.name as league_name, l.status as league_status,
+           l.current_round as league_current_round, l.total_rounds as league_total_rounds,
+           l.round_completed as league_round_completed, l.round_locks_json as league_round_locks_json
+    FROM participants p
+    JOIN leagues l ON p.league_id = l.id
+    WHERE p.telegram_id = ? AND p.status = 'active' AND l.status != 'completed'
+    ORDER BY CASE WHEN l.status = 'active' THEN 0 ELSE 1 END, p.id DESC
+    LIMIT 1
+  `).get(tgId);
+  return participant || null;
+}
+
+/**
+ * Evaluate a player's AI match submission request against the 3 STRICT RULES:
+ *  A) Closed / unopened round (requestedRound > current_round OR round_completed === 1 OR locked) -> REJECT
+ *  B) Already finished or submitted -> REJECT with existing score
+ *  C) Open current round scheduled match -> Step 1 (ask score) or Step 2 (inline confirmation buttons)
+ */
+function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = null, lang = null, screenshotUrl = null, dbRef = null } = {}) {
+  const database = dbRef || db;
+  const tgId = String(telegramId || '').trim();
+  const userLang = lang || (dbRef ? 'uz' : getUserLang(database, tgId));
+  const isPt = userLang === 'pt';
+
+  const part = getLeagueAndParticipantForSupport(database, tgId);
+  if (!part) {
+    return {
+      ok: false,
+      code: 'NOT_REGISTERED',
+      stage: 'rejected',
+      htmlReply: isPt
+        ? `❌ <b>Você ainda não está inscrito em nenhuma liga ativa.</b>\n\nPara registrar resultados, entre primeiro em uma liga pelo Mini App.`
+        : `❌ <b>Siz hali faol ligada ro'yxatdan o'tmagansiz.</b>\n\nNatija kiritish uchun avval Mini App orqali ligaga qo'shiling.`
+    };
+  }
+
+  const leagueCode = String(part.league_code || 'A').toUpperCase();
+  const currentRound = Number(part.league_current_round) || 1;
+  const roundCompleted = Number(part.league_round_completed) === 1;
+  const parsedRound = requestedRound !== null ? Number(requestedRound) : extractRequestedRound(rawText);
+  const targetRound = Number.isFinite(parsedRound) && parsedRound >= 1 ? parsedRound : currentRound;
+
+  const leagueMeta = {
+    status: part.league_status,
+    current_round: currentRound,
+    round_locks_json: part.league_round_locks_json
+  };
+
+  // =====================================================================
+  // RULE A: Closed / Unopened Round -> STRICTLY REJECT, WRITE NOTHING!
+  // =====================================================================
+  if (targetRound > currentRound) {
+    return {
+      ok: false,
+      code: 'ROUND_NOT_OPEN',
+      stage: 'rejected',
+      requestedRound: targetRound,
+      currentRound,
+      htmlReply: isPt
+        ? `❌ <b>A ${targetRound}ª rodada ainda não foi aberta (fechada).</b>\n\nNão é possível registrar resultado em rodada fechada! No momento apenas a <b>${currentRound}ª rodada</b> está aberta.`
+        : `❌ <b>${targetRound}-tur hali ochilmagan (yopiq).</b>\n\nYopiq turga natija kiritish mumkin emas! Hozir faqat <b>${currentRound}-tur</b> ochiq.`
+    };
+  }
+
+  if (part.league_status !== 'active' || roundCompleted || isRoundLockedForLeague(leagueMeta, targetRound)) {
+    return {
+      ok: false,
+      code: 'ROUND_CLOSED',
+      stage: 'rejected',
+      requestedRound: targetRound,
+      currentRound,
+      htmlReply: isPt
+        ? `❌ <b>A ${targetRound}ª rodada está fechada no momento.</b>\n\nNão é possível registrar resultado em rodada fechada! Aguarde o admin abrir a próxima rodada (rodada atual: <b>${currentRound}ª rodada</b>).`
+        : `❌ <b>${targetRound}-tur hali ochilmagan (yopiq).</b>\n\nYopiq turga natija kiritish mumkin emas! Hozirgi holatda faqat faol ochiq turga natija kiritiladi (joriy tur: <b>${currentRound}-tur</b>).`
+    };
+  }
+
+  // Lookup player's match for targetRound
+  const match = database.prepare(`
+    SELECT m.*,
+      h.player_name as home_name, h.first_name as home_first_name, h.username as home_username,
+      h.club_name as home_club, h.telegram_id as home_tg, h.status as home_status,
+      a.player_name as away_name, a.first_name as away_first_name, a.username as away_username,
+      a.club_name as away_club, a.telegram_id as away_tg, a.status as away_status,
+      l.code as league_code, l.name as league_name, l.status as league_status,
+      l.current_round as league_current_round, l.round_completed as league_round_completed,
+      l.round_locks_json as league_round_locks_json
+    FROM matches m
+    JOIN leagues l ON m.league_id = l.id
+    JOIN participants h ON m.home_participant_id = h.id
+    JOIN participants a ON m.away_participant_id = a.id
+    WHERE m.league_id = ? AND m.round = ?
+      AND (m.home_participant_id = ? OR m.away_participant_id = ?)
+    ORDER BY m.id ASC
+    LIMIT 1
+  `).get(part.league_id, targetRound, part.id, part.id);
+
+  if (!match) {
+    return {
+      ok: false,
+      code: 'MATCH_NOT_FOUND',
+      stage: 'rejected',
+      requestedRound: targetRound,
+      currentRound,
+      htmlReply: isPt
+        ? `ℹ️ Na <b>${targetRound}ª rodada</b> você não tem partida agendada (ou está de folga nesta rodada).`
+        : `ℹ️ Sizda <b>${targetRound}-tur</b> uchun belgilangan uchrashuv topilmadi (yoki bu turda dam olasiz).`
+    };
+  }
+
+  const homeClub = escapeHtml(match.home_club || match.home_name || 'Mezbon');
+  const awayClub = escapeHtml(match.away_club || match.away_name || 'Mehmon');
+
+  // =====================================================================
+  // RULE B: Already Finished or Submitted -> STRICTLY REJECT WITH SCORE!
+  // =====================================================================
+  if (match.status === 'finished' || match.status === 'confirmed') {
+    return {
+      ok: false,
+      code: 'ALREADY_FINISHED',
+      stage: 'rejected',
+      match,
+      htmlReply: isPt
+        ? `✅ <b>O resultado da ${match.round}ª rodada já foi registrado e confirmado</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).\n\nNão é possível registrar novamente. Se houver algum erro no placar, toque no botão «👨‍💻 Falar com Admin ao vivo».`
+        : `✅ <b>${match.round}-tur natijangiz allaqachon kiritilgan va tasdiqlangan</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).\n\nQayta kiritib bo'lmaydi. Agar hisobda xatolik bo'lsa, «👨‍💻 Jonli adminga yozish» tugmasini bosing.`
+    };
+  }
+
+  if (match.status === 'submitted') {
+    return {
+      ok: false,
+      code: 'ALREADY_SUBMITTED',
+      stage: 'rejected',
+      match,
+      htmlReply: isPt
+        ? `⏳ <b>O resultado da ${match.round}ª rodada</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) já foi enviado e aguarda a confirmação do adversário.`
+        : `⏳ <b>${match.round}-tur natijasi</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) allaqachon kiritilgan va raqib tasdig'ini kutyapti.`
+    };
+  }
+
+  if (match.status === 'disputed') {
+    return {
+      ok: false,
+      code: 'MATCH_DISPUTED',
+      stage: 'rejected',
+      match,
+      escalateSuggested: true,
+      htmlReply: isPt
+        ? `⚠️ A partida da <b>${match.round}ª rodada</b> (<b>${homeClub} vs ${awayClub}</b>) está em <b>disputa</b>.\n\nAguarde a decisão do admin ou toque em «👨‍💻 Falar com Admin ao vivo».`
+        : `⚠️ <b>${match.round}-tur</b> uchrashuvi (<b>${homeClub} vs ${awayClub}</b>) hozir <b>bahsli (nizo)</b> holatda.\n\nYechim uchun «👨‍💻 Jonli adminga yozish» tugmasini bosing.`
+    };
+  }
+
+  if (match.status === 'cancelled') {
+    return {
+      ok: false,
+      code: 'MATCH_CANCELLED',
+      stage: 'rejected',
+      match,
+      htmlReply: isPt
+        ? `🚫 A partida da <b>${match.round}ª rodada</b> (<b>${homeClub} vs ${awayClub}</b>) foi cancelada.`
+        : `🚫 <b>${match.round}-tur</b> uchrashuvi (<b>${homeClub} vs ${awayClub}</b>) bekor qilingan.`
+    };
+  }
+
+  // Strictly enforce match.round === currentRound and match.status === 'scheduled'
+  if (match.round !== currentRound) {
+    return {
+      ok: false,
+      code: 'ROUND_NOT_CURRENT',
+      stage: 'rejected',
+      requestedRound: match.round,
+      currentRound,
+      htmlReply: isPt
+        ? `❌ <b>A ${match.round}ª rodada já foi encerrada (fechada).</b>\n\nNo momento apenas a <b>${currentRound}ª rodada</b> está aberta para envio de placar. Se precisar ajustar uma rodada anterior, toque em «👨‍💻 Falar com Admin ao vivo».`
+        : `❌ <b>${match.round}-tur yopilgan.</b>\n\nHozir faqat joriy <b>${currentRound}-tur</b> ochiq. Eski tur bo'yicha yordam kerak bo'lsa «👨‍💻 Jonli adminga yozish» tugmasini bosing.`
+    };
+  }
+
+  if (match.status !== 'scheduled') {
+    return {
+      ok: false,
+      code: 'MATCH_NOT_SCHEDULED',
+      stage: 'rejected',
+      match,
+      htmlReply: isPt
+        ? `ℹ️ Esta partida da <b>${match.round}ª rodada</b> está com status <b>${escapeHtml(match.status)}</b>. Para alterar, fale com o admin ao vivo.`
+        : `ℹ️ <b>${match.round}-tur</b> o'yiningiz hozir <b>${escapeHtml(match.status)}</b> holatida. Zarur bo'lsa «👨‍💻 Jonli adminga yozish» tugmasini bosing.`
+    };
+  }
+
+  // =====================================================================
+  // RULE C: Open current round scheduled match -> Step 1 or Step 2
+  // =====================================================================
+  const isHome = Number(match.home_participant_id) === Number(part.id);
+  const myClub = escapeHtml(isHome ? (match.home_club || match.home_name) : (match.away_club || match.away_name));
+  const oppClub = escapeHtml(isHome ? (match.away_club || match.away_name) : (match.home_club || match.home_name));
+  const oppMention = formatSupportPlayerMention(isHome
+    ? { username: match.away_username, firstName: match.away_first_name, playerName: match.away_name, telegramId: match.away_tg }
+    : { username: match.home_username, firstName: match.home_first_name, playerName: match.home_name, telegramId: match.home_tg }
+  );
+
+  const scores = extractMatchScores(rawText, match, isHome);
+
+  // Step 1: Ask player to confirm opponent & enter score
+  if (!scores) {
+    const screenshotLine = screenshotUrl
+      ? (isPt ? `\n\n📸 <i>Print recebido e salvo para esta partida!</i>` : `\n\n📸 <i>Skrinshot qabul qilindi va ushbu o'yinga biriktirildi!</i>`)
+      : '';
+    const htmlReply = isPt
+      ? `Siz <b>Liga ${escapeHtml(leagueCode)} — ${myClub}</b>.`
+          .replace('Siz ', 'Você joga pela ') +
+        `\n\nSeu adversário na <b>${match.round}ª rodada</b> atual: <b>${oppClub}</b> (${oppMention}).${screenshotLine}\n\n` +
+        `A partida foi mesmo contra esse adversário? Se <b>Sim</b>, escreva o placar (exemplo: <code>3-1</code> — primeiro os seus gols, ou <code>${homeClub} 3-1 ${awayClub}</code>).`
+      : `Siz <b>${escapeHtml(leagueCode)} Liga — ${myClub}</b> jamoasisiz.\n\n` +
+        `Joriy <b>${match.round}-tur</b>dagi raqibingiz: <b>${oppClub}</b> (${oppMention}).${screenshotLine}\n\n` +
+        `O'yin aynan shu raqib bilan bo'ldimi? Agar <b>Ha</b> bo'lsa, hisobni yozing (masalan: <code>3-1</code> — birinchi sizning golingiz, yoki <code>${homeClub} 3-1 ${awayClub}</code>).`;
+
+    return {
+      ok: true,
+      code: 'NEED_SCORE',
+      stage: 'need_score',
+      match,
+      isHome,
+      leagueCode,
+      htmlReply
+    };
+  }
+
+  // Step 2: Show Home vs Away scoreboard clearly with inline confirmation buttons!
+  const { homeScore, awayScore } = scores;
+  const screenshotTag = screenshotUrl
+    ? (isPt ? `\n📸 <i>Print anexado</i>\n` : `\n📸 <i>Skrinshot biriktirilgan</i>\n`)
+    : '';
+
+  const htmlReply = isPt
+    ? `📋 <b>Confira e confirme (${match.round}ª rodada):</b>\n\n` +
+      `<b>${homeClub}</b>  <b>${homeScore} : ${awayScore}</b>  <b>${awayClub}</b>\n${screenshotTag}\n` +
+      `Posso registrar este resultado no sistema?`
+    : `📋 <b>Tekshirib tasdiqlang (${match.round}-tur):</b>\n\n` +
+      `<b>${homeClub}</b>  <b>${homeScore} : ${awayScore}</b>  <b>${awayClub}</b>\n${screenshotTag}\n` +
+      `Natijani bazaga kiritaymi?`;
+
+  return {
+    ok: true,
+    code: 'CONFIRM_SCORE',
+    stage: 'confirm_score',
+    match,
+    isHome,
+    homeScore,
+    awayScore,
+    leagueCode,
+    callbackYes: `ai_submit_match_yes:${match.id}:${homeScore}:${awayScore}`,
+    callbackNo: `ai_submit_match_no:${match.id}`,
+    htmlReply
+  };
+}
+
+/**
+ * Step 3: Atomically re-validate and save the score as 'submitted' (NEVER 'finished' without opponent!).
+ * Sends official opponent confirmation DM, schedules Neon sync, and broadcasts WebSocket event.
+ */
+async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore, { lang = null, screenshotUrl = null, dbRef = null, skipSideEffects = false } = {}) {
+  const database = dbRef || db;
+  const tgId = String(telegramId || '').trim();
+  const userLang = lang || (dbRef ? 'uz' : getUserLang(database, tgId));
+  const isPt = userLang === 'pt';
+
+  const mId = parseInt(matchId, 10);
+  const hScore = parseInt(homeScore, 10);
+  const aScore = parseInt(awayScore, 10);
+
+  if (!Number.isFinite(mId) || !Number.isFinite(hScore) || !Number.isFinite(aScore) || hScore < 0 || aScore < 0 || hScore > 30 || aScore > 30) {
+    return {
+      ok: false,
+      code: 'INVALID_INPUT',
+      htmlReply: isPt
+        ? '❌ Placar ou partida inválidos.'
+        : "❌ Noto'g'ri hisob yoki uchrashuv raqami."
+    };
+  }
+
+  let committedMatch = null;
+  let finalScreenshot = screenshotUrl || null;
+
+  const txResult = database.transaction(() => {
+    const match = database.prepare(`
+      SELECT m.*,
+        h.player_name as home_name, h.first_name as home_first_name, h.username as home_username,
+        h.club_name as home_club, h.telegram_id as home_tg, h.status as home_status,
+        a.player_name as away_name, a.first_name as away_first_name, a.username as away_username,
+        a.club_name as away_club, a.telegram_id as away_tg, a.status as away_status,
+        l.code as league_code, l.name as league_name, l.status as league_status,
+        l.current_round as league_current_round, l.round_completed as league_round_completed,
+        l.round_locks_json as league_round_locks_json
+      FROM matches m
+      JOIN leagues l ON m.league_id = l.id
+      JOIN participants h ON m.home_participant_id = h.id
+      JOIN participants a ON m.away_participant_id = a.id
+      WHERE m.id = ?
+    `).get(mId);
+
+    if (!match) {
+      return {
+        ok: false,
+        code: 'MATCH_NOT_FOUND',
+        htmlReply: isPt ? '❌ Partida não encontrada.' : '❌ Uchrashuv topilmadi.'
+      };
+    }
+
+    const isHome = String(match.home_tg) === tgId && match.home_status === 'active';
+    const isAway = String(match.away_tg) === tgId && match.away_status === 'active';
+    if (!isHome && !isAway) {
+      return {
+        ok: false,
+        code: 'NOT_PARTICIPANT',
+        htmlReply: isPt
+          ? '⛔ Apenas os dois jogadores desta partida podem registrar o placar.'
+          : '⛔ Faqat shu uchrashuv ishtirokchilari natija kirita oladi.'
+      };
+    }
+
+    const homeClub = escapeHtml(match.home_club || match.home_name || 'Mezbon');
+    const awayClub = escapeHtml(match.away_club || match.away_name || 'Mehmon');
+    const curRound = Number(match.league_current_round) || 1;
+    const roundCompleted = Number(match.league_round_completed) === 1;
+    const leagueMeta = {
+      status: match.league_status,
+      current_round: curRound,
+      round_locks_json: match.league_round_locks_json
+    };
+
+    // Race-condition re-check: Round must still be active & open and equal to current_round
+    if (match.league_status !== 'active' || roundCompleted || match.round !== curRound || isRoundLockedForLeague(leagueMeta, match.round)) {
+      return {
+        ok: false,
+        code: 'ROUND_NOT_OPEN',
+        htmlReply: isPt
+          ? `❌ <b>A ${match.round}ª rodada está fechada.</b>\n\nNão é possível registrar resultado em rodada fechada! Rodada aberta atual: <b>${curRound}ª rodada</b>.`
+          : `❌ <b>${match.round}-tur hali ochilmagan (yopiq).</b>\n\nYopiq turga natija kiritish mumkin emas! Hozir faqat <b>${curRound}-tur</b> ochiq.`
+      };
+    }
+
+    // Race-condition re-check: Match must still be 'scheduled'
+    if (match.status === 'finished' || match.status === 'confirmed') {
+      return {
+        ok: false,
+        code: 'ALREADY_FINISHED',
+        htmlReply: isPt
+          ? `✅ <b>O resultado da ${match.round}ª rodada já foi confirmado</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).`
+          : `✅ <b>${match.round}-tur natijangiz allaqachon kiritilgan va tasdiqlangan</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).`
+      };
+    }
+
+    if (match.status === 'submitted') {
+      return {
+        ok: false,
+        code: 'ALREADY_SUBMITTED',
+        htmlReply: isPt
+          ? `⏳ <b>O resultado da ${match.round}ª rodada</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) já foi enviado e aguarda a confirmação do adversário.`
+          : `⏳ <b>${match.round}-tur natijasi</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) allaqachon kiritilgan va raqib tasdig'ini kutyapti.`
+      };
+    }
+
+    if (match.status !== 'scheduled') {
+      return {
+        ok: false,
+        code: 'MATCH_NOT_SCHEDULED',
+        htmlReply: isPt
+          ? `❌ Esta partida não está mais disponível para envio (status: ${escapeHtml(match.status)}).`
+          : `❌ Bu uchrashuvga natija kiritib bo'lmaydi (holat: ${escapeHtml(match.status)}).`
+      };
+    }
+
+    const uploaderParticipantId = isHome ? match.home_participant_id : match.away_participant_id;
+    finalScreenshot = screenshotUrl || match.screenshot_url || null;
+
+    database.prepare(`
+      UPDATE matches
+      SET home_score = ?,
+          away_score = ?,
+          screenshot_url = ?,
+          uploader_participant_id = ?,
+          status = 'submitted',
+          home_confirmed = ?,
+          away_confirmed = ?,
+          home_postpone_req = 0,
+          away_postpone_req = 0,
+          dispute_reason = NULL,
+          updated_at = CURRENT_TIMESTAMP
+      WHERE id = ?
+    `).run(
+      hScore,
+      aScore,
+      finalScreenshot,
+      uploaderParticipantId,
+      isHome ? 1 : 0,
+      isAway ? 1 : 0,
+      mId
+    );
+
+    committedMatch = match;
+    return {
+      ok: true,
+      code: 'SUBMITTED',
+      matchId: mId,
+      round: match.round,
+      homeScore: hScore,
+      awayScore: aScore,
+      status: 'submitted',
+      screenshotUrl: finalScreenshot,
+      htmlReply: isPt
+        ? `✅ <b>Resultado da ${match.round}ª rodada</b> (<b>${homeClub} ${hScore}:${aScore} ${awayClub}</b>) registrado!\n\nAssim que seu adversário confirmar, o placar entrará automaticamente na tabela.`
+        : `✅ <b>${match.round}-tur natijasi</b> (<b>${homeClub} ${hScore}:${aScore} ${awayClub}</b>) kiritildi!\n\nRaqibingiz tasdiqlashi bilan turnir jadvaliga tushadi.`
+    };
+  })();
+
+  if (!txResult.ok) {
+    return txResult;
+  }
+
+  // Official side effects: opponent Telegram confirmation DM + Neon sync + WebSocket broadcast
+  if (!skipSideEffects && committedMatch) {
+    try {
+      await notifyBothPlayersOfResult(committedMatch, tgId, `${hScore}:${aScore}`, finalScreenshot);
+    } catch (e) {
+      console.warn('⚠️ [SupportAI] Opponent notify warning:', e.message);
+    }
+    try {
+      scheduleNeonSync('ai_support_submit_match');
+    } catch (e) {}
+    try {
+      broadcast({ type: 'match_event', leagueId: committedMatch.league_id, matchId: committedMatch.id, reason: 'ai_support_submitted' });
+      if (typeof broadcastMatchEvent === 'function') {
+        broadcastMatchEvent(committedMatch.id, {
+          status: 'submitted',
+          home_score: hScore,
+          away_score: aScore,
+          screenshot_url: finalScreenshot
+        });
+      }
+    } catch (e) {}
+  }
+
+  return txResult;
+}
+
 module.exports = {
   DAILY_LIMIT,
   GEMINI_MODEL_CHAIN,
@@ -662,6 +1292,11 @@ module.exports = {
   incrementDailyUsage,
   buildPlayerContext,
   detectEscalationKeyword,
+  detectScoreSubmissionIntent,
+  extractRequestedRound,
+  extractMatchScores,
+  evaluateAiMatchSubmission,
+  commitAiMatchSubmission,
   parseSupportAiJson,
   cleanLeakedJsonArtifacts,
   formatSafeTelegramHtml,

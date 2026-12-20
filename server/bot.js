@@ -7,7 +7,7 @@ const { checkUserSubscription } = require('./services/subscriptionService');
 const { approvePaymentRequest, rejectPaymentRequest, formatCurrencyAmount } = require('./services/paymentService');
 const { analyzeMatchScreenshot } = require('./services/ocrService');
 const { scheduleNeonSync } = require('./services/neonSync');
-const { setArchiveChatId, getArchiveInfo } = require('./services/telegramMedia');
+const { setArchiveChatId, getArchiveInfo, archiveMediaToTelegram } = require('./services/telegramMedia');
 const { autoLinkParticipantByUsername, syncParticipantTelegramProfile } = require('./middleware/auth');
 const { listVacantSlots } = require('./services/slotService');
 const { findUserParticipant } = require('./services/leagueHelper');
@@ -22,6 +22,9 @@ const {
   DAILY_LIMIT: SUPPORT_DAILY_LIMIT,
   getDailyUsage: getSupportUsage,
   formatSafeTelegramHtml,
+  detectScoreSubmissionIntent,
+  evaluateAiMatchSubmission,
+  commitAiMatchSubmission,
   askSupportAi,
   clearHistory: clearSupportHistory,
   createSupportTicket,
@@ -461,6 +464,116 @@ function initBot() {
       ]
     };
   }
+
+  // Helper: Send AI Match Score Evaluation (Step 1 prompt / Step 2 confirmation buttons / Rule A-B rejection)
+  async function sendAiScoreEvaluation(ctx, sSess, evalRes, lang = 'uz') {
+    const isPt = lang === 'pt';
+    if (evalRes.stage === 'need_score') {
+      sSess.pendingScoreFlow = { matchId: evalRes.match.id, round: evalRes.match.round, updatedAt: Date.now() };
+      await ctx.reply(evalRes.htmlReply, {
+        parse_mode: 'HTML',
+        reply_markup: getSupportReplyMarkup(lang)
+      });
+      return;
+    }
+
+    if (evalRes.stage === 'confirm_score') {
+      sSess.pendingScoreFlow = { matchId: evalRes.match.id, round: evalRes.match.round, updatedAt: Date.now() };
+      await ctx.reply(evalRes.htmlReply, {
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [
+            [
+              { text: isPt ? '✅ Sim, registrar' : '✅ Ha, kiritish', callback_data: evalRes.callbackYes },
+              { text: isPt ? '❌ Cancelar' : '❌ Bekor qilish', callback_data: evalRes.callbackNo }
+            ]
+          ]
+        }
+      });
+      return;
+    }
+
+    // Rejected by Rule A / Rule B / other guard
+    sSess.pendingScoreFlow = null;
+    await ctx.reply(evalRes.htmlReply, {
+      parse_mode: 'HTML',
+      reply_markup: getSupportReplyMarkup(lang)
+    });
+  }
+
+  // Callbacks: AI Match Score Submission Confirmation (Step 3)
+  bot.action(/^ai_submit_match_yes:(\d+):(\d+):(\d+)$/, async (ctx) => {
+    try {
+      const fromId = String(ctx.from?.id || '');
+      const lang = getUserLang(db, fromId);
+      const isPt = lang === 'pt';
+      const matchId = parseInt(ctx.match[1], 10);
+      const hScore = parseInt(ctx.match[2], 10);
+      const aScore = parseInt(ctx.match[3], 10);
+
+      const sSess = supportSessions.get(fromId);
+      const attachedScreenshot = sSess?.pendingScreenshotUrl || null;
+
+      const result = await commitAiMatchSubmission(fromId, matchId, hScore, aScore, {
+        lang,
+        screenshotUrl: attachedScreenshot
+      });
+
+      if (sSess) {
+        sSess.pendingScoreFlow = null;
+        sSess.pendingScreenshotUrl = null;
+        supportSessions.set(fromId, sSess);
+      }
+
+      await ctx.answerCbQuery(result.ok
+        ? (isPt ? '✅ Resultado registrado!' : '✅ Natija kiritildi!')
+        : (isPt ? '❌ Não foi possível registrar' : '❌ Kiritib bo‘lmadi')
+      ).catch(() => {});
+
+      const replyMarkup = result.ok
+        ? {
+            inline_keyboard: [
+              [createAppButton(t(lang, 'bot.openMatchesBtn'), `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]
+            ]
+          }
+        : getSupportReplyMarkup(lang);
+
+      await ctx.editMessageText(result.htmlReply, {
+        parse_mode: 'HTML',
+        reply_markup: replyMarkup
+      }).catch(() => ctx.reply(result.htmlReply, { parse_mode: 'HTML', reply_markup: replyMarkup }));
+    } catch (err) {
+      console.error('ai_submit_match_yes callback xatoligi:', err);
+      if (typeof db.logSystemError === 'function') {
+        db.logSystemError('bot', 'ai_submit_match_yes', err.message, err.stack || '');
+      }
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+    }
+  });
+
+  bot.action(/^ai_submit_match_no:(\d+)$/, async (ctx) => {
+    try {
+      const fromId = String(ctx.from?.id || '');
+      const lang = getUserLang(db, fromId);
+      const isPt = lang === 'pt';
+      const sSess = supportSessions.get(fromId);
+      if (sSess) {
+        sSess.pendingScoreFlow = null;
+        sSess.pendingScreenshotUrl = null;
+        supportSessions.set(fromId, sSess);
+      }
+      await ctx.answerCbQuery(isPt ? 'Cancelado' : 'Bekor qilindi').catch(() => {});
+      const cancelMsg = isPt
+        ? '❌ <b>Envio de resultado cancelado.</b>\n\nVocê pode escrever outro placar ou fazer outra pergunta.'
+        : '❌ <b>Natija kiritish bekor qilindi.</b>\n\nHisobni qaytadan yozishingiz yoki boshqa savol berishingiz mumkin.';
+      await ctx.editMessageText(cancelMsg, {
+        parse_mode: 'HTML',
+        reply_markup: getSupportReplyMarkup(lang)
+      }).catch(() => ctx.reply(cancelMsg, { parse_mode: 'HTML', reply_markup: getSupportReplyMarkup(lang) }));
+    } catch (err) {
+      ctx.answerCbQuery('❌ Xatolik.', { show_alert: true }).catch(() => {});
+    }
+  });
 
   // Helper: Open Support AI mode
   async function openSupportMode(ctx) {
@@ -1080,6 +1193,29 @@ function initBot() {
           return;
         }
 
+        // AI-Assisted Match Score Submission Flow (strict 3 rules enforced deterministically!)
+        const inPendingScore = Boolean(
+          sSess.pendingScoreFlow &&
+          Date.now() - (sSess.pendingScoreFlow.updatedAt || 0) < 20 * 60 * 1000
+        );
+        if (!inPendingScore && sSess.pendingScoreFlow) {
+          sSess.pendingScoreFlow = null;
+        }
+
+        if (detectScoreSubmissionIntent(text, inPendingScore)) {
+          autoLinkParticipantByUsername(ctx.from);
+          const evalRes = evaluateAiMatchSubmission(fromId, {
+            rawText: text,
+            lang,
+            screenshotUrl: sSess.pendingScreenshotUrl || null
+          });
+          sSess.lastUserMessage = text;
+          sSess.lastAiSummary = `Natija kiritish (${evalRes.code}): ${text.slice(0, 120)}`;
+          supportSessions.set(fromId, sSess);
+          await sendAiScoreEvaluation(ctx, sSess, evalRes, lang);
+          return;
+        }
+
         // Ask Support AI (with 20/day limit)
         ctx.sendChatAction('typing').catch(() => {});
         const aiRes = await askSupportAi(fromId, text, ctx.from);
@@ -1604,6 +1740,66 @@ function initBot() {
   // Listen to photo uploads sent directly to the bot
   bot.on('photo', async (ctx) => {
     const telegramId = String(ctx.from.id);
+
+    // If user is inside Support AI mode and uploads a match screenshot (with or without score caption),
+    // archive it via telegramMedia and attach it to the AI score submission flow!
+    if (ctx.chat?.type === 'private' && supportSessions.has(telegramId)) {
+      const sSess = supportSessions.get(telegramId);
+      const lang = getUserLang(db, telegramId);
+      const caption = String(ctx.message?.caption || '').trim();
+
+      try {
+        autoLinkParticipantByUsername(ctx.from);
+        const photos = ctx.message.photo || [];
+        const highestPhoto = photos[photos.length - 1];
+        const fileLink = await ctx.telegram.getFileLink(highestPhoto.file_id);
+
+        if (!fs.existsSync(config.uploadDir)) {
+          fs.mkdirSync(config.uploadDir, { recursive: true });
+        }
+        const fileName = `ai_support_${telegramId}_${Date.now()}.jpg`;
+        const localFilePath = path.join(config.uploadDir, fileName);
+
+        await new Promise((resolve, reject) => {
+          const fileStream = fs.createWriteStream(localFilePath);
+          https.get(fileLink.href, (response) => {
+            response.pipe(fileStream);
+            fileStream.on('finish', () => { fileStream.close(); resolve(); });
+          }).on('error', reject);
+        });
+
+        const archived = await archiveMediaToTelegram(localFilePath, {
+          type: 'photo',
+          caption: `📸 <b>AI Support Skrinshot</b>\n👤 ${escapeHtml(ctx.from?.first_name || telegramId)}${caption ? `\n💬 ${escapeHtml(caption)}` : ''}`,
+          fallbackUrl: `/uploads/${fileName}`
+        });
+
+        sSess.pendingScreenshotUrl = archived.url;
+        sSess.updatedAt = Date.now();
+
+        const evalRes = evaluateAiMatchSubmission(telegramId, {
+          rawText: caption,
+          lang,
+          screenshotUrl: archived.url
+        });
+        supportSessions.set(telegramId, sSess);
+        await sendAiScoreEvaluation(ctx, sSess, evalRes, lang);
+        return;
+      } catch (photoErr) {
+        console.error('Support mode skrinshot yuklash xatosi:', photoErr.message);
+        if (typeof db.logSystemError === 'function') {
+          db.logSystemError('bot', 'support_photo_upload', photoErr.message, photoErr.stack || '');
+        }
+        await ctx.reply(
+          lang === 'pt'
+            ? '❌ Erro ao processar o print. Tente enviar novamente ou informe o placar por texto.'
+            : "❌ Skrinshotni qayta ishlashda xatolik yuz berdi. Qayta yuboring yoki hisobni matn bilan yozing.",
+          { reply_markup: getSupportReplyMarkup(lang) }
+        );
+        return;
+      }
+    }
+
     const participant = db.prepare("SELECT * FROM participants WHERE telegram_id = ? AND status = 'active' LIMIT 1").get(telegramId);
 
     if (!participant) {

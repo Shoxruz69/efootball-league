@@ -4,6 +4,11 @@ const fs = require('fs');
 const Database = require('better-sqlite3');
 const { generateRoundRobinFixtures, calculateStandings } = require('../server/services/fixtureGenerator');
 const { analyzeMatchScreenshot } = require('../server/services/ocrService');
+const {
+  detectScoreSubmissionIntent,
+  evaluateAiMatchSubmission,
+  commitAiMatchSubmission
+} = require('../server/services/supportAiService');
 
 // Create isolated in-memory test database so production DB is never modified
 const db = new Database(':memory:');
@@ -11,6 +16,7 @@ const db = new Database(':memory:');
 db.exec(`
   CREATE TABLE IF NOT EXISTS leagues (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT DEFAULT 'A',
     name TEXT NOT NULL,
     season TEXT NOT NULL,
     participant_limit INTEGER NOT NULL DEFAULT 12,
@@ -19,6 +25,8 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'registration',
     current_round INTEGER NOT NULL DEFAULT 1,
     total_rounds INTEGER NOT NULL DEFAULT 1,
+    round_completed INTEGER NOT NULL DEFAULT 0,
+    round_locks_json TEXT DEFAULT '{}',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
@@ -56,6 +64,8 @@ db.exec(`
     ai_summary TEXT DEFAULT NULL,
     home_confirmed INTEGER NOT NULL DEFAULT 0,
     away_confirmed INTEGER NOT NULL DEFAULT 0,
+    home_postpone_req INTEGER NOT NULL DEFAULT 0,
+    away_postpone_req INTEGER NOT NULL DEFAULT 0,
     dispute_reason TEXT DEFAULT NULL,
     live_state_json TEXT DEFAULT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -267,6 +277,151 @@ async function runTests() {
   }
 
   console.log(`✅ ${initialPlayers.length} ta ishtirokchi, ${scheduleFixtures.length} ta uchrashuv va namunaviy tasdiqlangan o‘yin saqlandi`);
+
+  // Test 9: AI-Assisted Match Score Submission (Rule A, Rule B, Rule C + UZ/PT-BR + Screenshot)
+  console.log('\n▶ Test 9: AI orqali natija kiritish (3 ta qat\'iy qoida) tekshirilmoqda...');
+  assert.strictEqual(detectScoreSubmissionIntent('natijani kiritib ber'), true);
+  assert.strictEqual(detectScoreSubmissionIntent('3-1 yutdim'), true);
+  assert.strictEqual(detectScoreSubmissionIntent('registrar placar 2-1'), true);
+  assert.strictEqual(detectScoreSubmissionIntent('raqib kirmadi 3:0 texnik galaba bering'), false, 'Dispute/W.O. must NOT trigger normal score entry');
+
+  // Find a player whose round 1 match is finished and a player whose round 1 match is still scheduled
+  const finishedR1 = db.prepare(`
+    SELECT m.*, h.telegram_id as home_tg, a.telegram_id as away_tg
+    FROM matches m
+    JOIN participants h ON m.home_participant_id = h.id
+    JOIN participants a ON m.away_participant_id = a.id
+    WHERE m.round = 1 AND m.status = 'finished'
+    LIMIT 1
+  `).get();
+  const scheduledR1 = db.prepare(`
+    SELECT m.*, h.telegram_id as home_tg, h.club_name as home_club, a.telegram_id as away_tg, a.club_name as away_club
+    FROM matches m
+    JOIN participants h ON m.home_participant_id = h.id
+    JOIN participants a ON m.away_participant_id = a.id
+    WHERE m.round = 1 AND m.status = 'scheduled'
+    LIMIT 1
+  `).get();
+  assert(finishedR1 && scheduledR1, 'Test uchun finished va scheduled 1-tur o‘yinlari topilmadi');
+
+  // 9A. Closed / Unopened Future Round (e.g., Round 3 while current_round = 1) -> STRICT REJECT
+  const closedFutureUz = evaluateAiMatchSubmission(scheduledR1.home_tg, {
+    rawText: '3-tur natijani kirit 2-1',
+    lang: 'uz',
+    dbRef: db
+  });
+  assert.strictEqual(closedFutureUz.ok, false);
+  assert.strictEqual(closedFutureUz.code, 'ROUND_NOT_OPEN');
+  assert.ok(closedFutureUz.htmlReply.includes('3-tur hali ochilmagan'), 'UZ closed round message');
+  assert.ok(closedFutureUz.htmlReply.includes('1-tur'), 'UZ mentions open current round');
+
+  const closedFuturePt = evaluateAiMatchSubmission(scheduledR1.home_tg, {
+    rawText: 'rodada 3 placar 2-1',
+    lang: 'pt',
+    dbRef: db
+  });
+  assert.strictEqual(closedFuturePt.ok, false);
+  assert.strictEqual(closedFuturePt.code, 'ROUND_NOT_OPEN');
+  assert.ok(closedFuturePt.htmlReply.includes('3ª rodada ainda não foi aberta'), 'PT closed round message');
+
+  // Also test commitAiMatchSubmission rejects future round directly (race-condition guard)
+  const futureMatch = db.prepare("SELECT id FROM matches WHERE round = 3 AND (home_participant_id = ? OR away_participant_id = ?) LIMIT 1")
+    .get(scheduledR1.home_participant_id, scheduledR1.home_participant_id);
+  const closedCommit = await commitAiMatchSubmission(scheduledR1.home_tg, futureMatch.id, 2, 1, {
+    lang: 'uz',
+    dbRef: db,
+    skipSideEffects: true
+  });
+  assert.strictEqual(closedCommit.ok, false);
+  assert.strictEqual(closedCommit.code, 'ROUND_NOT_OPEN');
+  const futureCheck = db.prepare('SELECT status, home_score FROM matches WHERE id = ?').get(futureMatch.id);
+  assert.strictEqual(futureCheck.status, 'scheduled', 'Yopiq tur bazaga yozilmasligi shart');
+  assert.strictEqual(futureCheck.home_score, null);
+
+  // Also check league.round_completed = 1 blocks submission
+  db.prepare('UPDATE leagues SET round_completed = 1 WHERE id = ?').run(league.id);
+  const completedRoundRes = evaluateAiMatchSubmission(scheduledR1.home_tg, {
+    rawText: 'natijani kirit 2-0',
+    lang: 'uz',
+    dbRef: db
+  });
+  assert.strictEqual(completedRoundRes.ok, false);
+  assert.strictEqual(completedRoundRes.code, 'ROUND_CLOSED');
+  db.prepare('UPDATE leagues SET round_completed = 0 WHERE id = ?').run(league.id);
+
+  // 9B. Already Finished match -> STRICT REJECT with existing score
+  const alreadyFin = evaluateAiMatchSubmission(finishedR1.home_tg, {
+    rawText: 'natijani kirit 4-0',
+    lang: 'uz',
+    dbRef: db
+  });
+  assert.strictEqual(alreadyFin.ok, false);
+  assert.strictEqual(alreadyFin.code, 'ALREADY_FINISHED');
+  assert.ok(alreadyFin.htmlReply.includes('3:1') && alreadyFin.htmlReply.includes('allaqachon kiritilgan va tasdiqlangan'));
+
+  // 9C. Open Current Round Scheduled Match -> Step 1 (ask score) -> Step 2 (confirm card) -> Step 3 (submitted, NOT finished!)
+  const step1 = evaluateAiMatchSubmission(scheduledR1.away_tg, {
+    rawText: 'natijani kiritib ber',
+    lang: 'uz',
+    dbRef: db
+  });
+  assert.strictEqual(step1.ok, true);
+  assert.strictEqual(step1.stage, 'need_score');
+  assert.ok(step1.htmlReply.includes(scheduledR1.home_club), 'Step 1 names opponent club');
+
+  // Away player says "3-1 yutdim" -> awayScore=3, homeScore=1!
+  const step2 = evaluateAiMatchSubmission(scheduledR1.away_tg, {
+    rawText: '3-1 yutdim',
+    lang: 'uz',
+    screenshotUrl: '/api/media/test_file_id_123',
+    dbRef: db
+  });
+  assert.strictEqual(step2.ok, true);
+  assert.strictEqual(step2.stage, 'confirm_score');
+  assert.strictEqual(step2.homeScore, 1, 'Mezbon goli 1 bo\'lishi kerak');
+  assert.strictEqual(step2.awayScore, 3, 'Mehmon (yutgan) goli 3 bo\'lishi kerak');
+  assert.strictEqual(step2.callbackYes, `ai_submit_match_yes:${scheduledR1.id}:1:3`);
+
+  // Step 3: Commit to DB -> status = 'submitted', away_confirmed = 1, home_confirmed = 0, screenshot saved!
+  const step3 = await commitAiMatchSubmission(scheduledR1.away_tg, scheduledR1.id, step2.homeScore, step2.awayScore, {
+    lang: 'uz',
+    screenshotUrl: '/api/media/test_file_id_123',
+    dbRef: db,
+    skipSideEffects: true
+  });
+  assert.strictEqual(step3.ok, true);
+  assert.strictEqual(step3.status, 'submitted');
+  assert.ok(step3.htmlReply.includes('1:3') && step3.htmlReply.includes('Raqibingiz tasdiqlashi bilan'));
+
+  const savedRow = db.prepare('SELECT * FROM matches WHERE id = ?').get(scheduledR1.id);
+  assert.strictEqual(savedRow.status, 'submitted', 'Raqibsiz finished qilinmasligi shart!');
+  assert.strictEqual(savedRow.home_score, 1);
+  assert.strictEqual(savedRow.away_score, 3);
+  assert.strictEqual(savedRow.home_confirmed, 0);
+  assert.strictEqual(savedRow.away_confirmed, 1);
+  assert.strictEqual(savedRow.uploader_participant_id, scheduledR1.away_participant_id);
+  assert.strictEqual(savedRow.screenshot_url, '/api/media/test_file_id_123');
+
+  // 9D. Trying to re-submit now-submitted match -> RULE B STRICT REJECT!
+  const alreadySubUz = evaluateAiMatchSubmission(scheduledR1.home_tg, {
+    rawText: 'hisobni yoz 2-2',
+    lang: 'uz',
+    dbRef: db
+  });
+  assert.strictEqual(alreadySubUz.ok, false);
+  assert.strictEqual(alreadySubUz.code, 'ALREADY_SUBMITTED');
+  assert.ok(alreadySubUz.htmlReply.includes('1:3') && alreadySubUz.htmlReply.includes("raqib tasdig'ini kutyapti"));
+
+  const alreadySubPt = evaluateAiMatchSubmission(scheduledR1.home_tg, {
+    rawText: 'registrar placar 2-2',
+    lang: 'pt',
+    dbRef: db
+  });
+  assert.strictEqual(alreadySubPt.ok, false);
+  assert.strictEqual(alreadySubPt.code, 'ALREADY_SUBMITTED');
+  assert.ok(alreadySubPt.htmlReply.includes('aguarda a confirmação do adversário'));
+
+  console.log('✅ Test 9: AI natija kiritish (yopiq tur rad etildi, finished/submitted rad etildi, ochiq tur submitted + skrinshot, UZ & PT-BR) muvaffaqiyatli o‘tdi');
 
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');
