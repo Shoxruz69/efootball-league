@@ -194,6 +194,183 @@ function sanitizeNoVipPrice(reply, lang = 'uz') {
   return out;
 }
 
+/**
+ * Unescape a JSON string body (even if truncated mid-escape) into clean readable text.
+ */
+function unescapeJsonFragment(str) {
+  if (!str) return '';
+  let s = String(str);
+  // Drop a dangling trailing backslash if truncated mid-escape
+  s = s.replace(/\\+$/, (m) => (m.length % 2 === 1 ? m.slice(0, -1) : m));
+  // Decode \uXXXX unicode escapes
+  s = s.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  // Decode standard JSON escapes
+  s = s
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\n')
+    .replace(/\\t/g, ' ')
+    .replace(/\\"/g, '"')
+    .replace(/\\\//g, '/')
+    .replace(/\\\\/g, '\\');
+  return s;
+}
+
+/**
+ * Strip any leaked JSON wrapper / escape artifacts so raw `{"reply":...` or literal `\n`
+ * can NEVER reach a Telegram user.
+ */
+function cleanLeakedJsonArtifacts(text) {
+  let s = String(text || '').trim();
+  // Remove markdown code fences if present
+  s = s.replace(/^```(?:json|html|text)?\s*/i, '').replace(/\s*```$/i, '').trim();
+
+  // If still looks like raw JSON starting with {"reply":
+  if (/^\{\s*"reply"\s*:/i.test(s)) {
+    const m = s.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/);
+    if (m && m[1]) {
+      s = unescapeJsonFragment(m[1]);
+    } else {
+      s = s.replace(/^\{\s*"reply"\s*:\s*"?/i, '');
+    }
+  }
+
+  // Strip trailing leaked JSON fields if truncated before closing brace
+  s = s.replace(/",?\s*"(?:escalate|summary)"\s*:[\s\S]*$/i, '');
+  s = s.replace(/"\s*\}\s*$/, '');
+
+  // Normalize any leftover literal escaped newlines/quotes
+  s = s
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\\"/g, '"')
+    .replace(/\\t/g, ' ');
+
+  // Normalize excessive whitespace while preserving clean paragraph spacing
+  s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return s;
+}
+
+/**
+ * Bulletproof parser for Gemini JSON output (handles full JSON, markdown-fenced JSON,
+ * and truncated JSON gracefully without EVER returning raw JSON to the player).
+ */
+function parseSupportAiJson(rawText) {
+  const cleaned = String(rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  // 1. Standard JSON.parse
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === 'object' && typeof parsed.reply === 'string') {
+      return {
+        reply: cleanLeakedJsonArtifacts(parsed.reply),
+        escalate: Boolean(parsed.escalate),
+        summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : ''
+      };
+    }
+  } catch (e) {}
+
+  // 2. Try extracting JSON object substring
+  const objMatch = cleaned.match(/\{[\s\S]*\}/);
+  if (objMatch) {
+    try {
+      const parsed = JSON.parse(objMatch[0]);
+      if (parsed && typeof parsed === 'object' && typeof parsed.reply === 'string') {
+        return {
+          reply: cleanLeakedJsonArtifacts(parsed.reply),
+          escalate: Boolean(parsed.escalate),
+          summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : ''
+        };
+      }
+    } catch (e) {}
+  }
+
+  // 3. Truncated/broken JSON recovery: extract "reply", "escalate", "summary" fields directly
+  const replyMatch = cleaned.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/);
+  if (replyMatch && replyMatch[1] !== undefined) {
+    const escMatch = cleaned.match(/"escalate"\s*:\s*(true|false)/i);
+    const sumMatch = cleaned.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)/);
+    return {
+      reply: cleanLeakedJsonArtifacts(unescapeJsonFragment(replyMatch[1])),
+      escalate: escMatch ? escMatch[1].toLowerCase() === 'true' : false,
+      summary: sumMatch ? cleanLeakedJsonArtifacts(unescapeJsonFragment(sumMatch[1])) : ''
+    };
+  }
+
+  // 4. Plain text fallback (guaranteed clean of JSON tokens)
+  return {
+    reply: cleanLeakedJsonArtifacts(cleaned),
+    escalate: false,
+    summary: ''
+  };
+}
+
+/**
+ * Safely format an AI response into clean Telegram HTML:
+ * - Converts markdown **bold** and ### headings into <b>...</b>
+ * - Escapes all untrusted HTML characters while preserving balanced <b>, <i>, <code> tags
+ * - Guarantees Telegram `parse_mode: 'HTML'` will never fail on malformed/unclosed tags
+ */
+function formatSafeTelegramHtml(rawReply) {
+  let s = cleanLeakedJsonArtifacts(rawReply);
+  if (!s) return '';
+
+  // Convert markdown headings (### Title) and **bold** into <b>...</b>
+  s = s.replace(/^#{1,4}\s+(.+)$/gm, '<b>$1</b>');
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+  // Replace leading "* " or "- " markdown list markers with clean bullet "• "
+  s = s.replace(/^[\t ]*[-*]\s+/gm, '• ');
+
+  // Protect whitelisted Telegram tags with unique placeholders before escaping HTML
+  const tokens = [];
+  const tokenPrefix = '\uE000TG';
+  const tokenSuffix = '\uE001';
+  s = s.replace(/<\/?(b|strong|i|em|code)>/gi, (match, tagName) => {
+    const lower = tagName.toLowerCase();
+    const normTag = lower === 'strong' ? 'b' : (lower === 'em' ? 'i' : lower);
+    const isClose = match.startsWith('</');
+    const idx = tokens.length;
+    tokens.push({ tag: normTag, close: isClose });
+    return `${tokenPrefix}${idx}${tokenSuffix}`;
+  });
+
+  // Escape all remaining raw HTML entities
+  s = s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  // Restore ONLY properly nested & balanced tags (prevents Telegram 400 HTML parse errors)
+  const openStack = [];
+  s = s.replace(/\uE000TG(\d+)\uE001/g, (_, idxStr) => {
+    const tok = tokens[Number(idxStr)];
+    if (!tok) return '';
+    if (!tok.close) {
+      openStack.push(tok.tag);
+      return `<${tok.tag}>`;
+    }
+    const topIdx = openStack.lastIndexOf(tok.tag);
+    if (topIdx === -1) return ''; // Ignore orphan closing tag
+    // Close any inner unclosed tags cleanly before closing target
+    let closing = '';
+    while (openStack.length - 1 >= topIdx) {
+      closing += `</${openStack.pop()}>`;
+    }
+    return closing;
+  });
+
+  // Auto-close any unclosed tags at end of message
+  while (openStack.length > 0) {
+    s += `</${openStack.pop()}>`;
+  }
+
+  return s.replace(/\n{3,}/g, '\n\n').trim();
+}
+
 function getHistory(telegramId) {
   const entry = conversationMemory.get(String(telegramId));
   if (!entry) return [];
@@ -256,16 +433,19 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
 
   if (config.geminiApiKey) {
     const systemInstruction = [
-      `Sen EFOOTBALL SUPERLIGA rasmiy Telegram botining AI yordamchisisan.`,
+      `Sen EFOOTBALL SUPERLIGA rasmiy Telegram botining samimiy va tajribali AI admin yordamchisisan.`,
       `QAT'IY QOIDALAR:`,
       `1. Javobingni FAQAT foydalanuvchining tilida yoz: ${lang === 'pt' ? 'Português do Brasil (pt-BR)' : "O'zbek tili (lotin alifbosida)"}.`,
-      `2. Qisqa, aniq, samimiy va foydali bo'l (maksimal 5–7 qator).`,
-      `3. FAQAT EFOOTBALL SUPERLIGA (qoidalar, jadval, o'yinlar, dedlayn, Puskas, ChL, Chellenj Liga, bo'sh slotlar, VIP imkoniyatlari, bot/Mini App) haqida yordam ber. Begona mavzularda (she'r, matematika, uy ishi, kod yozish, tarix, ob-havo va h.k.) qat'iyan rad et va aynan shunday javob ber: "${lang === 'pt' ? 'Eu ajudo apenas com assuntos da EFOOTBALL SUPERLIGA.' : "Men faqat EFOOTBALL SUPERLIGA bo'yicha yordam beraman."}"`,
-      `4. VIP NARXLARINI HECH QACHON AYTMA (so'm, UZS, KGS, dollar, real narxi aytilmasin!). Agar foydalanuvchi VIP narxi yoki sotib olish haqida so'rasa, VIP imkoniyatlarini va chempionlarga bepul berilishini ayt, ulanish uchun jonli adminga yo'naltir va "escalate": true qil.`,
-      `5. HECH QACHON o'zboshimchalik bilan natija o'zgartirish, 3:0 texnik g'alaba yozish, jarimani olib tashlash yoki VIP yoqishga va'da berma — buni faqat jonli Admin amalga oshirishini tushuntir.`,
-      `6. Agar foydalanuvchi nizo (dispute), texnik mag'lubiyat/3:0, shikoyat, to'lov/VIP olish, skrinshot/texnik xato yoki jonli admin bilan bog'lanishni so'rasa, JSON da "escalate": true qil va "summary" maydoniga admin uchun o'zbekcha 1 jumlalik qisqa xulosa yoz.`,
-      `7. FAQAT quyidagi JSON formatda javob qaytar (markdownsiz):`,
-      `{"reply":"...","escalate":false,"summary":"..."}`,
+      `2. Xuddi tirik, samimiy admin yozgandek tabiiy, lo'nda va tushunarli javob ber.`,
+      `3. FORMATLASH QOIDALARI (JUDA MUHIM):`,
+      `   - Sarlavha va muhim so'zlar uchun Telegram HTML <b>...</b> tegidan foydalan.`,
+      `   - Har bir bo'lim va paragraf orasida albatta bo'sh qator (ikki marta Enter) qo'y — matn bir-biriga yopishib qolmasin.`,
+      `   - Ro'yxatlar uchun faqat toza punkt belgisi (• ) ishlat.`,
+      `   - Ortiqcha "/" (slash), markdown "###", "**", yoki texnik belgilar ishlatma.`,
+      `4. FAQAT EFOOTBALL SUPERLIGA (qoidalar, jadval, o'yinlar, dedlayn, Puskas, ChL, Chellenj Liga, bo'sh slotlar, VIP imkoniyatlari, bot va Mini App) haqida yordam ber. Begona mavzularda (she'r, matematika, uy ishi, kod yozish, tarix, ob-havo va h.k.) qat'iyan rad et va aynan shunday javob ber: "${lang === 'pt' ? 'Eu ajudo apenas com assuntos da EFOOTBALL SUPERLIGA.' : "Men faqat EFOOTBALL SUPERLIGA bo'yicha yordam beraman."}"`,
+      `5. VIP NARXLARINI HECH QACHON AYTMA (so'm, UZS, KGS, dollar, real narxi aytilmasin!). Agar foydalanuvchi VIP narxi yoki sotib olish haqida so'rasa, VIP imkoniyatlarini va chempionlarga bepul berilishini ayt, ulanish uchun jonli adminga yo'naltir va "escalate": true qil.`,
+      `6. HECH QACHON o'zboshimchalik bilan natija o'zgartirish, 3:0 texnik g'alaba yozish, jarimani olib tashlash yoki VIP yoqishga va'da berma — buni faqat jonli Admin amalga oshirishini tushuntir.`,
+      `7. Agar foydalanuvchi nizo (dispute), texnik mag'lubiyat (0:3), shikoyat, to'lov yoki VIP olish, skrinshot xatosi yoki jonli admin bilan bog'lanishni so'rasa, "escalate": true qil va "summary" maydoniga admin uchun o'zbekcha 1 jumlalik qisqa xulosa yoz.`,
       ``,
       `HOZIRGI REAL BAZA MA'LUMOTLARI:`,
       ctxData.contextBlock
@@ -280,27 +460,43 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
       { role: 'user', parts: [{ text: cleanMsg }] }
     ];
 
-    const payloadBody = JSON.stringify({
+    const basePayload = {
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents,
       generationConfig: {
         temperature: 0.35,
-        maxOutputTokens: 700,
-        responseMimeType: 'application/json'
+        maxOutputTokens: 8192,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'OBJECT',
+          properties: {
+            reply: { type: 'STRING' },
+            escalate: { type: 'BOOLEAN' },
+            summary: { type: 'STRING' }
+          },
+          required: ['reply', 'escalate', 'summary']
+        }
       }
-    });
+    };
 
     let lastErr = null;
     for (const modelName of GEMINI_MODEL_CHAIN) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      const timer = setTimeout(() => controller.abort(), 16000);
       try {
+        const modelPayload = {
+          ...basePayload,
+          generationConfig: {
+            ...basePayload.generationConfig,
+            ...(modelName !== 'gemini-2.5-flash' ? { thinkingConfig: { thinkingBudget: 512 } } : {})
+          }
+        };
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
         const response = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
-          body: payloadBody
+          body: JSON.stringify(modelPayload)
         });
 
         if (!response.ok) {
@@ -309,24 +505,19 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
         }
 
         const data = await response.json();
-        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        // Prefer non-thought text part when thinking models return multiple parts
+        const textPart = parts.find(p => p && typeof p.text === 'string' && !p.thought) || parts.find(p => p && typeof p.text === 'string');
+        const rawText = textPart?.text || '';
         if (!rawText) throw new Error(`${modelName} returned empty text`);
 
-        let parsed = null;
-        try {
-          parsed = JSON.parse(rawText.trim());
-        } catch (parseErr) {
-          const match = rawText.match(/\{[\s\S]*\}/);
-          if (match) parsed = JSON.parse(match[0]);
-        }
-
-        if (parsed && typeof parsed.reply === 'string' && parsed.reply.trim()) {
-          aiReply = sanitizeNoVipPrice(parsed.reply.trim(), lang);
+        const parsed = parseSupportAiJson(rawText);
+        if (parsed && parsed.reply) {
+          aiReply = sanitizeNoVipPrice(parsed.reply, lang);
           aiEscalate = Boolean(parsed.escalate) || keywordEscalate;
           aiSummary = String(parsed.summary || cleanMsg).trim().slice(0, 220);
-        } else {
-          aiReply = sanitizeNoVipPrice(rawText.trim(), lang);
         }
+        if (!aiReply) throw new Error(`${modelName} produced empty cleaned reply`);
         modelUsed = modelName;
         break;
       } catch (err) {
@@ -471,6 +662,9 @@ module.exports = {
   incrementDailyUsage,
   buildPlayerContext,
   detectEscalationKeyword,
+  parseSupportAiJson,
+  cleanLeakedJsonArtifacts,
+  formatSafeTelegramHtml,
   askSupportAi,
   clearHistory,
   createSupportTicket,

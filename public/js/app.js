@@ -95,21 +95,44 @@ const App = {
     const targetMatchId = urlParams.get('match_id');
     const savedView = sessionStorage.getItem('efootball_active_view');
 
+    const requestedParam = targetTab || targetView;
+    const requestedAdmin = requestedParam === 'admin';
+
+    // If reloading while Player Preview Mode was active, verify true admin status first
+    // via /api/admin/auth/check (which ignores x-preview-player) before fetching /me
+    let savedPreview = false;
+    try { savedPreview = !requestedAdmin && sessionStorage.getItem('efootball_player_preview') === '1'; } catch (e) {}
+    if (savedPreview && window.API?.checkAdminAuth) {
+      try {
+        const authRes = await API.checkAdminAuth();
+        if (authRes && (authRes.isAdmin === true || authRes.authenticated === true)) {
+          this.isAdmin = true;
+          this._adminVerifiedByServer = true;
+          this.playerPreviewMode = true;
+          try { localStorage.setItem('efootball_is_admin', '1'); } catch (e) {}
+        } else {
+          this.playerPreviewMode = false;
+          try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+        }
+      } catch (e) {
+        this.playerPreviewMode = false;
+        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+      }
+    }
+
     // 1. Check registration + user's own league + paid_entry_enabled + authoritative backend isAdmin
     try {
       await this.checkUserRegistration();
     } catch (e) { }
 
     // 2. Resolve initial view strictly AFTER backend admin verification
-    const requestedParam = targetTab || targetView;
-    const requestedAdmin = requestedParam === 'admin';
     let canOpenAdmin = Boolean(this._adminVerifiedByServer);
 
     // Double-check via /api/admin/auth/check if deep-linked to ?tab=admin and not yet verified
     if (requestedAdmin && !canOpenAdmin && window.API?.checkAdminAuth) {
       try {
         const authRes = await API.checkAdminAuth();
-        if (authRes && authRes.authenticated === true) {
+        if (authRes && (authRes.isAdmin === true || authRes.authenticated === true)) {
           this.isAdmin = true;
           this._adminVerifiedByServer = true;
           canOpenAdmin = true;
@@ -126,21 +149,16 @@ const App = {
       initialView = canOpenAdmin ? 'admin' : 'standings';
       if (canOpenAdmin) {
         this.playerPreviewMode = false;
-        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) { }
       } else {
         try {
           if (savedView === 'admin') sessionStorage.removeItem('efootball_active_view');
         } catch (e) { }
       }
     } else {
-      // Restore Admin's Player Preview Mode across reloads (only for verified admins)
-      let savedPreview = false;
-      try { savedPreview = sessionStorage.getItem('efootball_player_preview') === '1'; } catch (e) {}
-      if (canOpenAdmin && savedPreview) {
-        this.playerPreviewMode = true;
-      } else {
+      if (!canOpenAdmin) {
         this.playerPreviewMode = false;
-        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) { }
       }
 
       if (requestedParam && ['standings', 'matches', 'profile'].includes(requestedParam)) {
@@ -221,30 +239,43 @@ const App = {
     return Boolean(this.isAdmin && !this.playerPreviewMode);
   },
 
-  enterPlayerPreview() {
+  async refreshAll(targetView = null) {
+    try {
+      await this.checkUserRegistration();
+    } catch (e) {}
+    if (this.playerPreviewMode) {
+      this.renderPlayerPreviewBanner();
+    } else {
+      this.removePlayerPreviewBanner();
+    }
+    this.renderHeaderUser();
+    const view = targetView || this.currentView || 'standings';
+    this.navigateTo(view);
+  },
+
+  async enterPlayerPreview() {
     if (!this.isRealAdmin()) return;
     this.playerPreviewMode = true;
+    this._userManuallyPickedLeague = false;
     try {
       sessionStorage.setItem('efootball_player_preview', '1');
-    } catch (e) {}
+    } catch (e) { }
     this.renderPlayerPreviewBanner();
-    this.renderHeaderUser();
-    this.navigateTo('standings');
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
+    await this.refreshAll('standings');
     if (window.UI) {
       UI.toast("O'yinchi ko'rinishiga o'tildi", 'info', 2200);
     }
   },
 
-  exitPlayerPreview() {
+  async exitPlayerPreview() {
     this.playerPreviewMode = false;
     try {
       sessionStorage.removeItem('efootball_player_preview');
-    } catch (e) {}
+    } catch (e) { }
     this.removePlayerPreviewBanner();
-    this.renderHeaderUser();
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
-    this.navigateTo('admin');
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
+    await this.refreshAll('admin');
   },
 
   renderPlayerPreviewBanner() {
@@ -260,11 +291,11 @@ const App = {
       bar.innerHTML = `
         <div class="player-preview-banner-left">
           ${window.UI ? UI.icon('eye', 15) : ''}
-          <span>O'yinchi ko'rinishidasiz</span>
+          <span>O'yinchi ko'rinishi</span>
         </div>
         <button type="button" class="player-preview-exit-btn" onclick="App.exitPlayerPreview()">
           ${window.UI ? UI.icon('settings', 13) : ''}
-          <span>Admin panelga qaytish</span>
+          <span>Adminga qaytish</span>
         </button>
       `;
       document.body.prepend(bar);
@@ -317,8 +348,8 @@ const App = {
           headers,
           body: JSON.stringify(payload),
           keepalive: true
-        }).catch(() => {});
-      } catch (e) {}
+        }).catch(() => { });
+      } catch (e) { }
     };
 
     window.addEventListener('error', (event) => {
@@ -406,7 +437,7 @@ const App = {
       // Opening Admin Panel always exits Player Preview Mode
       if (this.playerPreviewMode) {
         this.playerPreviewMode = false;
-        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) { }
         this.removePlayerPreviewBanner();
       }
       if (appContainer) {
@@ -559,8 +590,10 @@ const App = {
     try {
       const res = await API.getMyProfile();
       this.currentUser = res.participant || null;
-      this.isAdmin = Boolean(res.isAdmin);
-      this._adminVerifiedByServer = Boolean(res.isAdmin);
+      if (!this.playerPreviewMode) {
+        this.isAdmin = Boolean(res.isAdmin);
+        this._adminVerifiedByServer = Boolean(res.isAdmin);
+      }
       if (typeof res.paidEntryEnabled === 'boolean') {
         this.paidEntryEnabled = res.paidEntryEnabled;
       }
@@ -575,7 +608,9 @@ const App = {
 
       try {
         localStorage.setItem('efootball_current_user', JSON.stringify(this.currentUser));
-        localStorage.setItem('efootball_is_admin', this.isAdmin ? '1' : '0');
+        if (!this.playerPreviewMode) {
+          localStorage.setItem('efootball_is_admin', this.isAdmin ? '1' : '0');
+        }
       } catch (e) { }
       this.renderHeaderUser();
 
@@ -589,15 +624,21 @@ const App = {
     } catch (e) {
       if (e.status === 401) {
         this.currentUser = null;
-        this.isAdmin = false;
-        this._adminVerifiedByServer = false;
+        if (!this.playerPreviewMode) {
+          this.isAdmin = false;
+          this._adminVerifiedByServer = false;
+          try {
+            localStorage.setItem('efootball_is_admin', '0');
+          } catch (err) { }
+        }
         try {
           localStorage.removeItem('efootball_current_user');
-          localStorage.setItem('efootball_is_admin', '0');
         } catch (err) { }
         this.renderHeaderUser();
       } else {
-        this._adminVerifiedByServer = false;
+        if (!this.playerPreviewMode) {
+          this._adminVerifiedByServer = false;
+        }
         console.warn('Registration check failed:', e);
       }
       return this.currentUser;

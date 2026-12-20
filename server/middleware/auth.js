@@ -297,14 +297,22 @@ function authMiddleware(req, res, next) {
   const cookies = parseCookies(req.headers.cookie);
   const sessionToken = req.headers['x-admin-token'] || cookies['admin_session'];
 
+  const fullPath = String(req.originalUrl || req.url || req.path || '');
+  const isAdminRoute = fullPath.startsWith('/api/admin') || String(req.path || '').startsWith('/admin');
+  const isPreviewPlayer = !isAdminRoute && (
+    String(req.headers['x-preview-player'] || '') === '1' ||
+    String(req.query?.preview_player || '') === '1'
+  );
+
   // Default unauthenticated state
   req.isAdmin = false;
   req.isAdminSession = false;
   req.isAuthenticated = false;
+  req.isPlayerPreview = isPreviewPlayer;
   req.telegramUser = null;
 
-  // 1. Check Web Admin Session (Header or Cookie)
-  if (sessionToken && validateAdminSession(sessionToken)) {
+  // 1. Check Web Admin Session (Header or Cookie) — bypassed on non-/api/admin routes during Player Preview Mode
+  if (!isPreviewPlayer && sessionToken && validateAdminSession(sessionToken)) {
     req.isAdmin = true;
     req.isAdminSession = true;
     req.isAuthenticated = true;
@@ -338,8 +346,13 @@ function authMiddleware(req, res, next) {
       syncParticipantTelegramProfile(validatedUser);
       req.telegramUser = validatedUser;
       req.isAuthenticated = true;
-      // Grant admin ONLY if verified Telegram ID matches ADMIN_TELEGRAM_IDS
-      req.isAdmin = config.adminId.includes(String(validatedUser.id));
+      // Grant admin ONLY if verified Telegram ID matches ADMIN_TELEGRAM_IDS AND NOT in Player Preview Mode
+      if (isPreviewPlayer) {
+        req.isAdmin = false;
+        req.isAdminSession = false;
+      } else {
+        req.isAdmin = config.adminId.includes(String(validatedUser.id));
+      }
       return next();
     }
   }

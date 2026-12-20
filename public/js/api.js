@@ -7,8 +7,12 @@ const API = {
   COLD_START_NOTICE_MS: 4000,
   _slowRequestsCount: 0,
 
-  getHeaders() {
+  getHeaders(endpoint = '') {
     const headers = {};
+    const ep = String(endpoint || '');
+    const isAdminRoute = ep.startsWith('/api/admin');
+    const inPlayerPreview = Boolean(window.App?.playerPreviewMode === true) && !isAdminRoute;
+
     const initData = window.TelegramService?.getInitData();
     if (initData) {
       headers['x-telegram-init-data'] = initData;
@@ -20,9 +24,14 @@ const API = {
       }
     }
 
-    const adminToken = localStorage.getItem('efootball_admin_token');
-    if (adminToken) {
-      headers['x-admin-token'] = adminToken;
+    if (inPlayerPreview) {
+      // Force backend to treat all non-/api/admin requests as a regular player
+      headers['x-preview-player'] = '1';
+    } else {
+      const adminToken = localStorage.getItem('efootball_admin_token');
+      if (adminToken) {
+        headers['x-admin-token'] = adminToken;
+      }
     }
 
     return headers;
@@ -31,7 +40,7 @@ const API = {
   async request(endpoint, options = {}, retries = 1) {
     const url = `${this.baseUrl}${endpoint}`;
     const headers = {
-      ...this.getHeaders(),
+      ...this.getHeaders(endpoint),
       ...(options.headers || {})
     };
 

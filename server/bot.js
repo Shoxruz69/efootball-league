@@ -21,6 +21,7 @@ const {
 const {
   DAILY_LIMIT: SUPPORT_DAILY_LIMIT,
   getDailyUsage: getSupportUsage,
+  formatSafeTelegramHtml,
   askSupportAi,
   clearHistory: clearSupportHistory,
   createSupportTicket,
@@ -1086,7 +1087,7 @@ function initBot() {
         sSess.lastAiSummary = aiRes.summary || text.slice(0, 180);
         sSess.escalatedTicketId = null;
 
-        let replyBody = `🤖 ${escapeHtml(aiRes.reply)}`;
+        let replyBody = formatSafeTelegramHtml(aiRes.reply);
         if (!aiRes.limitReached) {
           const quotaNote = lang === 'pt'
             ? `\n\n<i>Uso diário de IA: ${aiRes.used}/${aiRes.limit}</i>`
@@ -1108,10 +1109,18 @@ function initBot() {
         }
 
         supportSessions.set(fromId, sSess);
-        await ctx.reply(replyBody, {
-          parse_mode: 'HTML',
-          reply_markup: getSupportReplyMarkup(lang)
-        });
+        try {
+          await ctx.reply(replyBody, {
+            parse_mode: 'HTML',
+            reply_markup: getSupportReplyMarkup(lang)
+          });
+        } catch (htmlErr) {
+          // Graceful plain-text fallback if Telegram ever rejects HTML formatting
+          const plainFallback = replyBody.replace(/<[^>]+>/g, '');
+          await ctx.reply(plainFallback, {
+            reply_markup: getSupportReplyMarkup(lang)
+          });
+        }
         return;
       }
     } catch (err) {

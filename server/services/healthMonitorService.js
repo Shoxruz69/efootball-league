@@ -230,26 +230,53 @@ async function analyzeWithGemini(snapshot, label) {
     JSON.stringify(diagnosticsPayload)
   ].join('\n');
 
-  const payloadBody = JSON.stringify({
+  const basePayload = {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: {
       temperature: 0.2,
-      maxOutputTokens: 1100,
-      responseMimeType: 'application/json'
+      maxOutputTokens: 8192,
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: 'OBJECT',
+        properties: {
+          summary: { type: 'STRING' },
+          findings: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                layer: { type: 'STRING' },
+                location: { type: 'STRING' },
+                cause: { type: 'STRING' }
+              },
+              required: ['layer', 'location', 'cause']
+            }
+          },
+          antigravity_prompt: { type: 'STRING' }
+        },
+        required: ['summary', 'findings', 'antigravity_prompt']
+      }
     }
-  });
+  };
 
   let lastErr = null;
   for (const modelName of GEMINI_MODEL_CHAIN) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 16000);
+    const timer = setTimeout(() => controller.abort(), 18000);
     try {
+      const modelPayload = {
+        ...basePayload,
+        generationConfig: {
+          ...basePayload.generationConfig,
+          ...(modelName !== 'gemini-2.5-flash' ? { thinkingConfig: { thinkingBudget: 1024 } } : {})
+        }
+      };
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
-        body: payloadBody
+        body: JSON.stringify(modelPayload)
       });
 
       if (!res.ok) {
@@ -258,7 +285,9 @@ async function analyzeWithGemini(snapshot, label) {
       }
 
       const data = await res.json();
-      const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const textPart = parts.find(p => p && typeof p.text === 'string' && !p.thought) || parts.find(p => p && typeof p.text === 'string');
+      const raw = textPart?.text || '';
       if (!raw) throw new Error(`${modelName} returned empty text`);
 
       let parsed = null;

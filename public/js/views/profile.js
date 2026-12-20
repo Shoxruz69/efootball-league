@@ -92,7 +92,7 @@ const ProfileView = {
         postponeQuota: data.postponeQuota || { used: 0, limit: 0, remaining: 0 }
       };
       const inPreview = Boolean(window.App?.playerPreviewMode);
-      const effectiveIsAdmin = Boolean(data.isAdmin && !inPreview);
+      const effectiveIsAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : (data.isAdmin && !inPreview));
       const isVip = Boolean(vip.isVip || data.isVip || effectiveIsAdmin);
       const effectiveVipType = (vip.vipType && vip.vipType !== 'none')
         ? vip.vipType
@@ -108,13 +108,17 @@ const ProfileView = {
       const uclDirectQualified = Boolean(data.ucl_direct_qualified || p?.ucl_direct_qualified);
       if (window.App) {
         window.App.currentUser = p || null;
-        window.App.isAdmin = Boolean(data.isAdmin);
+        if (!inPreview) {
+          window.App.isAdmin = Boolean(data.isAdmin);
+        }
         if (typeof data.paidEntryEnabled === 'boolean') {
           window.App.paidEntryEnabled = data.paidEntryEnabled;
         }
         try {
           localStorage.setItem('efootball_current_user', JSON.stringify(p || null));
-          localStorage.setItem('efootball_is_admin', window.App.isAdmin ? '1' : '0');
+          if (!inPreview) {
+            localStorage.setItem('efootball_is_admin', window.App.isAdmin ? '1' : '0');
+          }
         } catch(e) {}
         window.App.renderHeaderUser();
       }
