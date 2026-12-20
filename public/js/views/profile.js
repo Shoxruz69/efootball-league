@@ -20,7 +20,10 @@ const ProfileView = {
   },
 
   dateLocale() {
-    return window.I18n?.getLang?.() === 'pt' ? 'pt-BR' : 'uz-UZ';
+    const l = window.I18n?.getLang?.();
+    if (l === 'pt') return 'pt-BR';
+    if (l === 'en') return 'en-US';
+    return 'uz-UZ';
   },
 
   async render(container) {
@@ -148,6 +151,7 @@ const ProfileView = {
           </div>
           <div class="lang-switch-group">
             <button type="button" class="lang-pill-btn ${curLang === 'uz' ? 'active' : ''}" data-lang-btn="uz" onclick="I18n.setLanguage('uz')">UZ</button>
+            <button type="button" class="lang-pill-btn ${curLang === 'en' ? 'active' : ''}" data-lang-btn="en" onclick="I18n.setLanguage('en')">EN</button>
             <button type="button" class="lang-pill-btn ${curLang === 'pt' ? 'active' : ''}" data-lang-btn="pt" onclick="I18n.setLanguage('pt')">PT</button>
           </div>
         </div>
@@ -239,7 +243,7 @@ const ProfileView = {
       const dClass = stats.drawn === 0 ? 'wdl-d dimmed-zero' : 'wdl-d';
       const lClass = stats.lost === 0 ? 'wdl-l dimmed-zero' : 'wdl-l';
       let bestSeasonText = stats.best_season || '—';
-      if (bestSeasonText === 'Hali yakunlanmagan' || bestSeasonText === 'Ainda não concluída') {
+      if (bestSeasonText === 'Hali yakunlanmagan' || bestSeasonText === 'Ainda não concluída' || bestSeasonText === 'Not completed yet') {
         bestSeasonText = this.tr('ui.profile.notCompletedYet', 'Hali yakunlanmagan');
       }
       const clubLogoHtml = UI.clubLogoHtml(p.club_logo, p.club_name || p.player_name, p.club_badge_color, 52);

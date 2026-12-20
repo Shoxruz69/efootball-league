@@ -107,7 +107,9 @@ router.post('/claim-vacant-slot', requireAuth, async (req, res) => {
     // Notify claiming player via Telegram Bot (in their preferred language)
     const claimerLang = getUserLang(db, tgStr);
     if (/^\d+$/.test(tgStr)) {
-      const claimerLeagueLabel = claimerLang === 'pt' ? `Liga ${result.league.code}` : `${result.league.code} Liga`;
+      const claimerLeagueLabel = claimerLang === 'pt'
+        ? `Liga ${result.league.code}`
+        : (claimerLang === 'en' ? `League ${result.league.code}` : `${result.league.code} Liga`);
       const clubNote = result.clubChanged
         ? t(claimerLang, 'bot.slotClaimedClubChanged', {
           club: escapeHtml(p.club_name),
@@ -271,7 +273,9 @@ router.get('/me', requireAuth, (req, res) => {
 
     // 3. Best archived season
     const userLang = db.getUserLanguage(telegramId);
-    let bestSeason = userLang === 'pt' ? 'Ainda não concluída' : 'Hali yakunlanmagan';
+    let bestSeason = userLang === 'pt'
+      ? 'Ainda não concluída'
+      : (userLang === 'en' ? 'Not completed yet' : 'Hali yakunlanmagan');
     const archives = db.prepare('SELECT * FROM season_archives ORDER BY id ASC').all();
     if (archives.length > 0) {
       let bestRank = 9999;
@@ -286,7 +290,9 @@ router.get('/me', requireAuth, (req, res) => {
               bestPts = myArchStanding.points;
               bestSeason = userLang === 'pt'
                 ? `${arch.season} (${myArchStanding.rank}º lugar, ${myArchStanding.points} pts)`
-                : `${arch.season} (${myArchStanding.rank}-o‘rin, ${myArchStanding.points} ochko)`;
+                : (userLang === 'en'
+                  ? `${arch.season} (#${myArchStanding.rank}, ${myArchStanding.points} pts)`
+                  : `${arch.season} (${myArchStanding.rank}-o‘rin, ${myArchStanding.points} ochko)`);
             }
           }
         } catch (e) { }
@@ -754,7 +760,7 @@ router.post('/remove', requireAuth, (req, res) => {
             nextInLine.telegram_id,
             `🎉 <b>Xushxabar!</b>\n\neFootball ligasida joy bo‘shadi va siz kutish ro‘yxatidan asosiy tarkibga qabul qilindingiz!\n` +
             `O‘yinchi: <b>${nextInLine.player_name}</b>${reassignedMatchesCount > 0 ? `\nSizga ${reassignedMatchesCount} ta o‘ynalmagan uchrashuv biriktirildi.` : ''}`,
-            { inline_keyboard: [[{ text: '🏆 Turnirni ochish', web_app: { url: config.miniAppUrl } }]] }
+            { inline_keyboard: [[createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]] }
           ).catch(() => { });
         }
       }

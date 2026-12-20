@@ -28,7 +28,9 @@ router.put('/language', requireAuth, (req, res) => {
     res.json({
       success: true,
       language,
-      message: language === 'pt' ? 'Idioma salvo: Português (BR)' : "Til saqlandi: O'zbekcha"
+      message: language === 'pt'
+        ? 'Idioma salvo: Português (BR)'
+        : (language === 'en' ? 'Language saved: English' : "Til saqlandi: O'zbekcha")
     });
   } catch (err) {
     console.error('Tilni saqlashda xatolik:', err);

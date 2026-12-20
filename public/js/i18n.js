@@ -1,17 +1,23 @@
 /**
- * Lightweight Frontend i18n Engine (uz + pt-BR)
- * - Loads /locales/uz.json and /locales/pt.json
+ * Lightweight Frontend i18n Engine (uz + en + pt-BR)
+ * - Loads /locales/uz.json, /locales/en.json, and /locales/pt.json
  * - Default language: 'uz' (preserves existing users unchanged)
  * - Persists choice in localStorage + syncs with backend PUT /api/user/language
  */
 const I18n = {
   lang: 'uz',
-  dicts: { uz: null, pt: null },
+  dicts: { uz: null, en: null, pt: null },
   _loaded: false,
 
   normalize(raw) {
     const s = String(raw || '').trim().toLowerCase();
-    return (s === 'pt' || s.startsWith('pt-') || s.startsWith('pt_')) ? 'pt' : 'uz';
+    if (s === 'pt' || s.startsWith('pt-') || s.startsWith('pt_')) return 'pt';
+    if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+    return 'uz';
+  },
+
+  normalizeLang(raw) {
+    return this.normalize(raw);
   },
 
   getLang() {
@@ -22,7 +28,7 @@ const I18n = {
     const norm = this.normalize(code);
     if (this.dicts[norm]) return this.dicts[norm];
     try {
-      const res = await fetch(`/locales/${norm}.json?v=20261221_26`, { cache: 'no-cache' });
+      const res = await fetch(`/locales/${norm}.json?v=20261221_27`, { cache: 'no-cache' });
       if (res.ok) {
         this.dicts[norm] = await res.json();
         return this.dicts[norm];
@@ -37,7 +43,7 @@ const I18n = {
     let saved = null;
     try { saved = localStorage.getItem('efootball_lang'); } catch (e) {}
     this.lang = this.normalize(preferredLang || saved || 'uz');
-    await Promise.all([this.loadDict('uz'), this.loadDict('pt')]);
+    await Promise.all([this.loadDict('uz'), this.loadDict('en'), this.loadDict('pt')]);
     this._loaded = true;
     this.applyStaticChrome();
     return this.lang;

@@ -21,15 +21,69 @@ function escapeHtml(value) {
     .replace(/>/g, '&gt;');
 }
 
+function getBotDeepLink(fallbackUrl = '') {
+  const username = botInstance?.botInfo?.username;
+  if (username) return `https://t.me/${username}?start=open`;
+  const cleanUrl = String(fallbackUrl || config.miniAppUrl || '').trim();
+  if (cleanUrl.startsWith('https://')) return cleanUrl;
+  return 'https://t.me/Efootbal_League_bot';
+}
+
 /**
- * Helper to create button compatible with Telegram's HTTPS web_app requirement
+ * Helper to create a valid Telegram inline button compatible with both private & group chats.
+ * CRITICAL Telegram Bot API rule:
+ * - `web_app` inline keyboard buttons are ONLY valid in PRIVATE chats (and require HTTPS).
+ * - Sending a `web_app` button in a group/supergroup/channel throws `400: Bad Request: BUTTON_TYPE_INVALID`!
+ * - In non-private chats, automatically returns a standard `url` button pointing to the bot.
  */
-function createAppButton(text, url) {
-  if (url && url.startsWith('https://')) {
-    return { text, web_app: { url } };
+function createAppButton(text, url, options = {}) {
+  const safeText = String(text || '🏆 Turnirni ochish').trim() || '🏆 Turnirni ochish';
+  const safeUrl = String(url || '').trim();
+  const isNonPrivate = options?.isPrivate === false || (options?.chatType && options.chatType !== 'private');
+
+  if (isNonPrivate) {
+    return { text: safeText, url: getBotDeepLink(safeUrl) };
+  }
+  if (safeUrl.startsWith('https://')) {
+    return { text: safeText, web_app: { url: safeUrl } };
   }
   // NEVER send http://localhost to Telegram inline keyboard as it throws 400 Bad Request
-  return { text: text, callback_data: 'view_rules' };
+  return { text: safeText, callback_data: 'rules_and_guide' };
+}
+
+/**
+ * Defensive sanitizer: strips/converts `web_app` inline buttons to valid `url` buttons
+ * whenever target chat is a group/supergroup/channel (negative chat ID or non-private chatType).
+ */
+function sanitizeReplyMarkupForChat(replyMarkup, targetChatIdOrType) {
+  if (!replyMarkup || !Array.isArray(replyMarkup.inline_keyboard)) return replyMarkup;
+  const targetStr = String(targetChatIdOrType || '').trim();
+  const isNonPrivate =
+    targetStr.startsWith('-') ||
+    targetStr.startsWith('@') ||
+    ['group', 'supergroup', 'channel'].includes(targetStr.toLowerCase());
+
+  return {
+    ...replyMarkup,
+    inline_keyboard: replyMarkup.inline_keyboard
+      .filter(row => Array.isArray(row) && row.length > 0)
+      .map(row => row.map(btn => {
+        if (!btn || typeof btn !== 'object') return null;
+        const safeText = String(btn.text || 'Open').trim() || 'Open';
+        if (btn.web_app) {
+          const webAppUrl = String(btn.web_app?.url || '').trim();
+          if (isNonPrivate) {
+            return { text: safeText, url: getBotDeepLink(webAppUrl) };
+          }
+          if (!webAppUrl.startsWith('https://')) {
+            return { text: safeText, callback_data: 'rules_and_guide' };
+          }
+          return { text: safeText, web_app: { url: webAppUrl } };
+        }
+        return { ...btn, text: safeText };
+      }).filter(Boolean))
+      .filter(row => row.length > 0)
+  };
 }
 
 /**
@@ -45,7 +99,7 @@ async function sendTelegramNotification(telegramId, message, replyMarkup = null,
   try {
     const extra = { parse_mode: 'HTML', ...extraOptions };
     if (replyMarkup) {
-      extra.reply_markup = replyMarkup;
+      extra.reply_markup = sanitizeReplyMarkupForChat(replyMarkup, telegramId);
     }
     await botInstance.telegram.sendMessage(telegramId, message, extra);
     return { sent: true, simulated: false, protect_content: Boolean(extra.protect_content) };
@@ -66,7 +120,7 @@ async function sendTelegramPhoto(telegramId, photoUrlOrPath, caption, replyMarku
 
   try {
     const extra = { parse_mode: 'HTML', caption };
-    if (replyMarkup) extra.reply_markup = replyMarkup;
+    if (replyMarkup) extra.reply_markup = sanitizeReplyMarkupForChat(replyMarkup, telegramId);
 
     // If local relative upload path like /uploads/filename.jpg
     if (photoUrlOrPath && photoUrlOrPath.startsWith('/uploads/')) {
@@ -326,15 +380,17 @@ async function notifyTitleAwarded(participant, meta, seasonLabel = '') {
   const lang = getUserLang(db, tgId);
   const titleLabel = `${meta.emoji} ${meta.label}`;
   const seasonLine = seasonLabel
-    ? `\n📅 ${lang === 'pt' ? 'Temporada' : 'Mavsum'}: <b>${escapeHtml(seasonLabel)}</b>`
+    ? `\n📅 ${lang === 'pt' ? 'Temporada' : (lang === 'en' ? 'Season' : 'Mavsum')}: <b>${escapeHtml(seasonLabel)}</b>`
     : '';
   const vipReward = meta.vipTier === 'permanent'
-    ? (lang === 'pt' ? '1 temporada VIP grátis' : '1 mavsum bepul VIP')
-    : (lang === 'pt' ? 'Meia temporada VIP grátis' : 'Yarim mavsum bepul VIP');
+    ? (lang === 'pt' ? '1 temporada VIP grátis' : (lang === 'en' ? '1 season free VIP' : '1 mavsum bepul VIP'))
+    : (lang === 'pt' ? 'Meia temporada VIP grátis' : (lang === 'en' ? 'Half-season free VIP' : 'Yarim mavsum bepul VIP'));
   const extraReward = meta.grantsUclTicket
     ? (lang === 'pt'
       ? '\n• 🎫 Vaga direta para a Liga dos Campeões da próxima temporada!'
-      : "\n• 🎫 Keyingi mavsum Chempionlar Ligasiga to'g'ridan-to'g'ri yo'llanma!")
+      : (lang === 'en'
+        ? '\n• 🎫 Direct qualification to next season\'s Champions League!'
+        : "\n• 🎫 Keyingi mavsum Chempionlar Ligasiga to'g'ridan-to'g'ri yo'llanma!"))
     : '';
 
   const msg = t(lang, 'bot.titleAwarded', {
@@ -356,6 +412,7 @@ module.exports = {
   getBotInstance,
   escapeHtml,
   createAppButton,
+  sanitizeReplyMarkupForChat,
   sendTelegramNotification,
   sendTelegramPhoto,
   notifyBothPlayersOfResult,

@@ -36,6 +36,11 @@ function formatRemainingWait(ms, lang = 'uz') {
     if (mins > 0) return `${mins} min`;
     return `${secs} seg`;
   }
+  if (lang === 'en') {
+    if (mins > 0 && secs > 0) return `${mins}m ${secs}s`;
+    if (mins > 0) return `${mins}m`;
+    return `${secs}s`;
+  }
   if (mins > 0 && secs > 0) return `${mins} daqiqa ${secs} soniya`;
   if (mins > 0) return `${mins} daqiqa`;
   return `${secs} soniya`;
@@ -181,12 +186,14 @@ async function pingOpponent({ req, targetParticipantId = null, matchId = null })
   // Build localized Telegram notification message for recipient
   const targetLang = getUserLang(db, targetTgId);
   const leagueCodeUpper = (target.league_code || 'A').toUpperCase();
-  const leagueLabel = targetLang === 'pt' ? `Liga ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`;
+  const leagueLabel = targetLang === 'pt' ? `Liga ${leagueCodeUpper}` : (targetLang === 'en' ? `League ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`);
   const senderUsername = cleanUsername(req.telegramUser?.username || senderParticipant?.username);
-  const senderClub = senderParticipant?.club_name || (isAdmin ? (targetLang === 'pt' ? 'Admin da Liga' : 'Liga Admini') : (targetLang === 'pt' ? 'Adversário' : 'Raqib'));
+  const senderClub = senderParticipant?.club_name || (isAdmin
+    ? (targetLang === 'pt' ? 'Admin da Liga' : (targetLang === 'en' ? 'League Admin' : 'Liga Admini'))
+    : (targetLang === 'pt' ? 'Adversário' : (targetLang === 'en' ? 'Opponent' : 'Raqib')));
   const senderDisplay = senderUsername
     ? `${senderClub} — @${senderUsername}`
-    : `${senderClub} — ${senderParticipant?.player_name || req.telegramUser?.first_name || (targetLang === 'pt' ? 'Jogador' : "O'yinchi")}`;
+    : `${senderClub} — ${senderParticipant?.player_name || req.telegramUser?.first_name || (targetLang === 'pt' ? 'Jogador' : (targetLang === 'en' ? 'Player' : "O'yinchi"))}`;
 
   const targetHasUsername = Boolean(cleanUsername(target.username));
   const messageText = t(targetLang, targetHasUsername ? 'bot.pingWithUsername' : 'bot.pingNoUsername', {

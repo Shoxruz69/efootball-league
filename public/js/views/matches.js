@@ -456,11 +456,11 @@ const MatchesView = {
 
       if (roundMatches.length === 0) {
         if (listContainer) {
-          const isPt = window.I18n?.getLang?.() === 'pt';
+          const isNonUz = window.I18n?.getLang?.() && window.I18n.getLang() !== 'uz';
           listContainer.innerHTML = `
             <div class="state-box">
               <h3>${this.escape(data.isByeRound ? this.tr('ui.matches.byeTitle', `${activeRound}-turda dam olasiz (BYE)`, { round: activeRound }) : this.tr('ui.matches.noMatchThisRound', "Bu turda sizning o'yiningiz yo'q"))}</h3>
-              <p>${this.escape((!isPt && data.notice) ? data.notice : this.tr('ui.matches.otherMatchesClosed', "Boshqa o'yinlar yopiq — natijalarni @efootballleagueuz kanalida kuzating."))}</p>
+              <p>${this.escape((!isNonUz && data.notice) ? data.notice : this.tr('ui.matches.otherMatchesClosed', "Boshqa o'yinlar yopiq — natijalarni @efootballleagueuz kanalida kuzating."))}</p>
               ${!currentUser ? `
                 <button class="pill on" onclick="App.showRegisterModal('${this.escape(activeCode)}')" type="button">${this.escape(this.tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}</button>
               ` : `
@@ -481,7 +481,7 @@ const MatchesView = {
       const myParticipantId = currentUser?.id;
 
       if (listContainer) {
-        const isPt = window.I18n?.getLang?.() === 'pt';
+        const isNonUz = window.I18n?.getLang?.() && window.I18n.getLang() !== 'uz';
         const restrictedBannerHtml = restrictedView ? `
           <div class="matches-restricted-notice" id="matchesRestrictedNotice">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -492,7 +492,7 @@ const MatchesView = {
               ${deadlineText ? `<span class="admin-badge badge-warn">${UI.icon('clock', 11)} <span>${this.escape(deadlineText)}</span></span>` : ''}
             </div>
             <div style="font-size:11.5px;color:var(--text-secondary);margin-top:4px;line-height:1.4;">
-              ${this.escape((!isPt && data.notice) ? data.notice : this.tr('ui.matches.defaultNotice', "Raqib bilan bog'lanib o'yinni yakunlang va hisob hamda skrinshotni yuklang."))}
+              ${this.escape((!isNonUz && data.notice) ? data.notice : this.tr('ui.matches.defaultNotice', "Raqib bilan bog'lanib o'yinni yakunlang va hisob hamda skrinshotni yuklang."))}
             </div>
           </div>
         ` : '';
@@ -520,9 +520,6 @@ const MatchesView = {
           const isPostponed = m.status === 'postponed';
           const isVsWithdrawn = !isConfirmed && !isCancelled && !isPostponed && (m.home_status === 'withdrawn' || m.away_status === 'withdrawn');
           const hasScore = isConfirmed || isSubmitted;
-
-          const myPostponeReq = isHome ? Number(m.home_postpone_req) === 1 : (isAway ? Number(m.away_postpone_req) === 1 : false);
-          const oppPostponeReq = isHome ? Number(m.away_postpone_req) === 1 : (isAway ? Number(m.home_postpone_req) === 1 : false);
 
           let statusText = this.tr('ui.matches.statusPending', 'Kutilmoqda');
           let statusClass = '';
@@ -644,25 +641,6 @@ const MatchesView = {
             `
             : '';
 
-          const mutualPostponeBtnHtml = (!isSubmitted && !isDisputed && !isCurrentRoundLocked) ? (
-            oppPostponeReq && !myPostponeReq ? `
-              <button type="button" class="pill match-postpone-btn is-urgent" style="width:100%;min-height:38px;font-size:12px;" onclick="MatchesView.togglePostponeVote(${m.id}, false)">
-                ${UI.icon('clock', 14)}
-                <span>${this.escape(this.tr('ui.matches.postponeOppAsked', "Raqib qoldirishni so'radi — O'yinni qoldirish (2/2)"))}</span>
-              </button>
-            ` : myPostponeReq ? `
-              <button type="button" class="pill match-postpone-btn is-waiting" style="width:100%;min-height:38px;font-size:12px;" onclick="MatchesView.togglePostponeVote(${m.id}, true)">
-                ${UI.icon('clock', 14)}
-                <span>${this.escape(this.tr('ui.matches.postponeWaiting', "Qoldirish so'rovi yuborildi (1/2) — Bekor qilish"))}</span>
-              </button>
-            ` : `
-              <button type="button" class="pill match-postpone-btn" style="width:100%;min-height:36px;font-size:12px;" onclick="MatchesView.togglePostponeVote(${m.id}, false)">
-                ${UI.icon('clock', 14)}
-                <span>${this.escape(this.tr('ui.matches.postponeMutualBtn', "O'yinni qoldirish (ikkala o'yinchi roziligi bilan)"))}</span>
-              </button>
-            `
-          ) : '';
-
           const timeAgreeHtml = (!isCurrentRoundLocked && isMyMatch && m.status === 'scheduled')
             ? this.renderMatchTimeAgreementHtml(m, isMyMatch, myParticipantId)
             : '';
@@ -671,7 +649,7 @@ const MatchesView = {
             isPostponed ? `
               <div class="match-postponed-note">
                 ${UI.icon('clock', 14)}
-                <span>${this.escape(this.tr('ui.matches.postponeNote', "Ushbu o'yin har ikki o'yinchi roziligi bilan qoldirilgan."))}</span>
+                <span>${this.escape(this.tr('ui.matches.postponeNote', "Ushbu o'yin admin tomonidan qoldirilgan."))}</span>
               </div>
             ` : isVsWithdrawn ? `
               <div class="match-withdrawn-note">
@@ -688,7 +666,6 @@ const MatchesView = {
                 ${oppContactHtml}
               </div>
               ${oppFallbackRowHtml}
-              ${mutualPostponeBtnHtml}
             `
           ) : (timeAgreeHtml);
 
@@ -1132,7 +1109,7 @@ const MatchesView = {
           </button>
         `;
       }
-      // CASE 4.7: MATCH IS POSTPONED (BOTH PLAYERS AGREED TO POSTPONE)
+      // CASE 4.7: MATCH IS POSTPONED (POSTPONED BY ADMIN)
       else if (match.status === 'postponed' && !this._forceEntryForMatchId) {
         modalContent = `
           <div class="modal-icon-wrap" style="color: #fbbf24; background: rgba(251, 191, 36, 0.14);">
@@ -1143,7 +1120,7 @@ const MatchesView = {
             ${this.escape(match.home_club_name || match.home_player_name)} vs ${this.escape(match.away_club_name || match.away_player_name)}
           </div>
           <p style="color: var(--muted); font-size: 13px; line-height: 1.5; margin-bottom: 14px;">
-            ${this.escape(this.tr('ui.matches.modalPostponedDesc', `Ushbu ${match.round}-tur uchrashuvi har ikki o'yinchi roziligi bilan qoldirilgan.`, { round: match.round }))}
+            ${this.escape(this.tr('ui.matches.modalPostponedDesc', `Ushbu ${match.round}-tur uchrashuvi admin tomonidan qoldirilgan.`, { round: match.round }))}
           </p>
           ${isParticipant ? `
             <button type="button" class="pill on" style="width:100%;margin-bottom:8px;" onclick="MatchesView.openPostponedScoreEntry(${match.id})">
@@ -1159,33 +1136,6 @@ const MatchesView = {
       // CASE 5: SCHEDULED - SCORE ENTRY FORM
       else {
         this._forceEntryForMatchId = null;
-        const myPostponeReq = isHome ? Number(match.home_postpone_req) === 1 : (isAway ? Number(match.away_postpone_req) === 1 : false);
-        const oppPostponeReq = isHome ? Number(match.away_postpone_req) === 1 : (isAway ? Number(match.home_postpone_req) === 1 : false);
-        const postponeBlockHtml = (isParticipant && match.status === 'scheduled') ? `
-          <div class="modal-postpone-box" id="modalPostponeBox">
-            <div class="modal-postpone-info">
-              ${UI.icon('clock', 14)}
-              <span>
-                ${this.escape(oppPostponeReq && !myPostponeReq
-                  ? this.tr('ui.matches.modalPostponeOppAskedNote', "Raqibingiz o'yinni qoldirishni so'radi! Siz ham bossangiz o'yin qoldiriladi.")
-                  : myPostponeReq
-                    ? this.tr('ui.matches.modalPostponeSentNote', "Siz qoldirish so'rovini yubordingiz (1/2). Raqib tasdiqlashi kutilmoqda.")
-                    : this.tr('ui.matches.modalPostponeDefaultNote', "O'ynay olmasangiz: ikkala o'yinchi ham bossa o'yin qoldiriladi."))}
-              </span>
-            </div>
-            <button
-              type="button"
-              id="btnModalPostponeVote"
-              class="pill match-postpone-btn ${oppPostponeReq && !myPostponeReq ? 'is-urgent' : (myPostponeReq ? 'is-waiting' : '')}"
-              style="width:100%;min-height:38px;font-size:12.5px;"
-              onclick="MatchesView.togglePostponeVote(${match.id}, ${myPostponeReq ? 'true' : 'false'})"
-            >
-              ${UI.icon('clock', 14)}
-              <span>${this.escape(oppPostponeReq && !myPostponeReq ? this.tr('ui.matches.modalPostponeConfirm22', "O'yinni qoldirishni tasdiqlash (2/2)") : (myPostponeReq ? this.tr('ui.matches.modalPostponeCancelReq', "Qoldirish so'rovini bekor qilish") : this.tr('ui.matches.postponeBtn', "O'yinni qoldirish")))}</span>
-            </button>
-          </div>
-        ` : '';
-
         const mySideLbl = isHome ? this.tr('ui.common.home', 'Mezbon') : this.tr('ui.common.away', 'Mehmon');
 
         modalContent = `
@@ -1283,7 +1233,6 @@ const MatchesView = {
               ${this.escape(this.tr('ui.matches.submitBtn', 'Natijani yuborish'))}
             </button>
           </form>
-          ${postponeBlockHtml}
         `;
       }
 

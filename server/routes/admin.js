@@ -1051,7 +1051,9 @@ router.post('/waiting-room/:id/assign', async (req, res) => {
       const msg = inherited.count > 0
         ? (userLang === 'pt'
           ? `${baseMsg}\n\n📅 <b>${inherited.count}</b> rodadas não jogadas foram vinculadas automaticamente a você!`
-          : `${baseMsg}\n\n📅 Sizga <b>${inherited.count} ta</b> o‘ynalmagan tur avtomatik biriktirildi!`)
+          : (userLang === 'en'
+            ? `${baseMsg}\n\n📅 <b>${inherited.count}</b> unplayed round(s) have been linked to you automatically!`
+            : `${baseMsg}\n\n📅 Sizga <b>${inherited.count} ta</b> o‘ynalmagan tur avtomatik biriktirildi!`))
         : baseMsg;
       await sendTelegramNotification(telegramId, msg, {
         inline_keyboard: [[createAppButton(t(userLang, 'bot.openAppBtn'), config.miniAppUrl)]]
@@ -1465,8 +1467,11 @@ router.post('/participants/kick', (req, res) => {
       const promoMsg = pLang === 'pt'
         ? `🎉 <b>Boas notícias!</b>\n\nAbriu uma vaga na liga e você foi promovido da fila de espera para o elenco principal!\n` +
           `Jogador: <b>${escapeHtml(promoted.player_name)}</b>${reassignedCount > 0 ? `\n<b>${reassignedCount}</b> partidas pendentes foram atribuídas a você.` : ''}`
-        : `🎉 <b>Xushxabar!</b>\n\neFootball ligasida joy bo‘shadi va siz kutish ro‘yxatidan asosiy tarkibga qabul qilindingiz!\n` +
-          `O‘yinchi: <b>${escapeHtml(promoted.player_name)}</b>${reassignedCount > 0 ? `\nSizga ${reassignedCount} ta o‘ynalmagan uchrashuv biriktirildi.` : ''}`;
+        : (pLang === 'en'
+          ? `🎉 <b>Good news!</b>\n\nA spot opened in the league and you have been promoted from the waiting list to the main roster!\n` +
+            `Player: <b>${escapeHtml(promoted.player_name)}</b>${reassignedCount > 0 ? `\n<b>${reassignedCount}</b> unplayed match(es) have been assigned to you.` : ''}`
+          : `🎉 <b>Xushxabar!</b>\n\neFootball ligasida joy bo‘shadi va siz kutish ro‘yxatidan asosiy tarkibga qabul qilindingiz!\n` +
+            `O‘yinchi: <b>${escapeHtml(promoted.player_name)}</b>${reassignedCount > 0 ? `\nSizga ${reassignedCount} ta o‘ynalmagan uchrashuv biriktirildi.` : ''}`);
       sendTelegramNotification(
         promoted.telegram_id,
         promoMsg,
@@ -1922,7 +1927,9 @@ router.patch('/participants/:id/vip', async (req, res) => {
         : t(pLang, 'bot.vipPlanHalf');
       const vipDm = pLang === 'pt'
         ? `👑 <b>O Admin concedeu a você o status ${escapeHtml(label)}!</b>\n\nAgora você pode ver rodadas futuras com proteção e solicitar adiamento de partidas.`
-        : `👑 <b>Admin sizga ${escapeHtml(label)} maqomini berdi!</b>\n\nEndi kelajak turlarni himoyalangan tarzda ko‘rishingiz va o‘yin ko‘chirish so‘rovini yuborishingiz mumkin.`;
+        : (pLang === 'en'
+          ? `👑 <b>An Admin granted you ${escapeHtml(label)} status!</b>\n\nYou can now preview future rounds with screenshot protection and submit match postpone requests.`
+          : `👑 <b>Admin sizga ${escapeHtml(label)} maqomini berdi!</b>\n\nEndi kelajak turlarni himoyalangan tarzda ko‘rishingiz va o‘yin ko‘chirish so‘rovini yuborishingiz mumkin.`);
       sendTelegramNotification(
         participant.telegram_id,
         vipDm,
@@ -1975,8 +1982,11 @@ router.post('/waitlist/:id/promote', (req, res) => {
       const promoteDm = pLang === 'pt'
         ? `🎉 <b>Parabéns!</b>\n\nO Admin promoveu você da fila de espera para o elenco principal: <b>${escapeHtml(player.player_name)}</b>` +
           (inherited.count > 0 ? `\n<b>${inherited.count}</b> partidas não jogadas foram vinculadas automaticamente a você!` : '')
-        : `🎉 <b>Tabriklaymiz!</b>\n\nAdmin sizni kutish ro‘yxatidan asosiy tarkibga qabul qildi: <b>${escapeHtml(player.player_name)}</b>` +
-          (inherited.count > 0 ? `\nSizga <b>${inherited.count} ta</b> o‘ynalmagan uchrashuv avtomatik biriktirildi!` : '');
+        : (pLang === 'en'
+          ? `🎉 <b>Congratulations!</b>\n\nAn Admin promoted you from the waiting list to the main roster: <b>${escapeHtml(player.player_name)}</b>` +
+            (inherited.count > 0 ? `\n<b>${inherited.count}</b> unplayed match(es) have been linked to you automatically!` : '')
+          : `🎉 <b>Tabriklaymiz!</b>\n\nAdmin sizni kutish ro‘yxatidan asosiy tarkibga qabul qildi: <b>${escapeHtml(player.player_name)}</b>` +
+            (inherited.count > 0 ? `\nSizga <b>${inherited.count} ta</b> o‘ynalmagan uchrashuv avtomatik biriktirildi!` : ''));
       sendTelegramNotification(
         player.telegram_id,
         promoteDm,
@@ -2477,9 +2487,13 @@ router.post('/postpones/:id/resolve', async (req, res) => {
           ? (action === 'approved'
             ? `✅ <b>Solicitação de adiamento aprovada!</b>\n\n⚔️ Rodada ${pr.round}: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${pr.proposed_time ? `\n🕒 Novo horário: <b>${escapeHtml(pr.proposed_time)}</b>` : ''}${note ? `\n💬 Admin: ${escapeHtml(note)}` : ''}`
             : `❌ <b>Solicitação de adiamento recusada.</b>\n\n⚔️ Rodada ${pr.round}: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${note ? `\n📝 Motivo: ${escapeHtml(note)}` : ''}`)
-          : (action === 'approved'
-            ? `✅ <b>O‘yinni ko‘chirish so‘rovi tasdiqlandi!</b>\n\n⚔️ ${pr.round}-tur: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${pr.proposed_time ? `\n🕒 Yangi vaqt: <b>${escapeHtml(pr.proposed_time)}</b>` : ''}${note ? `\n💬 Admin: ${escapeHtml(note)}` : ''}`
-            : `❌ <b>O‘yinni ko‘chirish so‘rovi rad etildi.</b>\n\n⚔️ ${pr.round}-tur: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${note ? `\n📝 Sabab: ${escapeHtml(note)}` : ''}`);
+          : (pLang === 'en'
+            ? (action === 'approved'
+              ? `✅ <b>Match postpone request approved!</b>\n\n⚔️ Round ${pr.round}: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${pr.proposed_time ? `\n🕒 New time: <b>${escapeHtml(pr.proposed_time)}</b>` : ''}${note ? `\n💬 Admin: ${escapeHtml(note)}` : ''}`
+              : `❌ <b>Match postpone request rejected.</b>\n\n⚔️ Round ${pr.round}: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${note ? `\n📝 Reason: ${escapeHtml(note)}` : ''}`)
+            : (action === 'approved'
+              ? `✅ <b>O‘yinni ko‘chirish so‘rovi tasdiqlandi!</b>\n\n⚔️ ${pr.round}-tur: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${pr.proposed_time ? `\n🕒 Yangi vaqt: <b>${escapeHtml(pr.proposed_time)}</b>` : ''}${note ? `\n💬 Admin: ${escapeHtml(note)}` : ''}`
+              : `❌ <b>O‘yinni ko‘chirish so‘rovi rad etildi.</b>\n\n⚔️ ${pr.round}-tur: <b>${escapeHtml(pr.home_name)}</b> vs <b>${escapeHtml(pr.away_name)}</b>${note ? `\n📝 Sabab: ${escapeHtml(note)}` : ''}`));
         sendTelegramNotification(tg, statusMsg).catch(() => { });
       }
     }
@@ -2511,9 +2525,13 @@ router.post('/puskas/:id/resolve', async (req, res) => {
         ? (action === 'approved'
           ? `🎬 <b>Parabéns! Seu gol Puskás foi aprovado!</b>\n\n⚽ "${escapeHtml(goal.title)}" já está visível para todos os participantes.`
           : `❌ <b>Seu gol Puskás foi recusado:</b> "${escapeHtml(goal.title)}".`)
-        : (action === 'approved'
-          ? `🎬 <b>Tabriklaymiz! Puskas golingiz tasdiqlandi!</b>\n\n⚽ "${escapeHtml(goal.title)}" endi barcha ishtirokchilarga ko‘rinmoqda.`
-          : `❌ <b>Puskas golingiz rad etildi:</b> "${escapeHtml(goal.title)}".`);
+        : (pLang === 'en'
+          ? (action === 'approved'
+            ? `🎬 <b>Congratulations! Your Puskas goal was approved!</b>\n\n⚽ "${escapeHtml(goal.title)}" is now live for everyone to vote on.`
+            : `❌ <b>Your Puskas goal was rejected:</b> "${escapeHtml(goal.title)}".`)
+          : (action === 'approved'
+            ? `🎬 <b>Tabriklaymiz! Puskas golingiz tasdiqlandi!</b>\n\n⚽ "${escapeHtml(goal.title)}" endi barcha ishtirokchilarga ko‘rinmoqda.`
+            : `❌ <b>Puskas golingiz rad etildi:</b> "${escapeHtml(goal.title)}".`));
       sendTelegramNotification(goal.telegram_id, msg).catch(() => { });
     }
 

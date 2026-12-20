@@ -84,13 +84,22 @@ const VALID_TITLE_KEYS = Object.keys(TITLE_META);
 const VIP_REWARDS_TEXT = {
   ucl: '1 mavsum bepul VIP + 🏆 Amaldagi ChL Chempioni',
   league: 'Yarim mavsum bepul VIP + 🥇 Amaldagi Liga Chempioni',
-  challenge: "Yarim mavsum bepul VIP + 🥈 Amaldagi Chellenj G'olibi + ChL yo'llanmasi"
+  challenge: "Yarim mavsum bepul VIP + 🥈 Amaldagi Chellenj G'olibi + ChL yo'llanmasi",
+  rotatingRule: "Barcha chempionlik nishonlari ko'chma bo'lib, keyingi mavsum yangi chempionga o'tadi."
+};
+
+const VIP_REWARDS_TEXT_EN = {
+  ucl: '1 season free VIP + 🏆 Reigning UCL Champion',
+  league: 'Half-season free VIP + 🥇 Reigning League Champion',
+  challenge: 'Half-season free VIP + 🥈 Reigning Challenge Winner + direct UCL ticket',
+  rotatingRule: 'All champion badges are rotating and transfer automatically to next season\'s new champion.'
 };
 
 const VIP_REWARDS_TEXT_PT = {
   ucl: '1 temporada VIP grátis + 🏆 Campeão Atual da ChL',
   league: 'Meia temporada VIP grátis + 🥇 Campeão Atual da Liga',
-  challenge: 'Meia temporada VIP grátis + 🥈 Campeão Atual da Challenge + vaga direta na ChL'
+  challenge: 'Meia temporada VIP grátis + 🥈 Campeão Atual da Challenge + vaga direta na ChL',
+  rotatingRule: 'Todas as insígnias de campeão são rotativas e passam automaticamente para o novo campeão na próxima temporada.'
 };
 
 function formatTitleRow(row, includeTelegramId = false) {
@@ -333,6 +342,7 @@ module.exports = {
   TITLE_META,
   VALID_TITLE_KEYS,
   VIP_REWARDS_TEXT,
+  VIP_REWARDS_TEXT_EN,
   VIP_REWARDS_TEXT_PT,
   formatTitleRow,
   listReigningTitles,

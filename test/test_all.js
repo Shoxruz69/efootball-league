@@ -7,13 +7,31 @@ const { analyzeMatchScreenshot } = require('../server/services/ocrService');
 const {
   detectScoreSubmissionIntent,
   evaluateAiMatchSubmission,
-  commitAiMatchSubmission
+  commitAiMatchSubmission,
+  parseSupportAiJson,
+  formatSafeTelegramHtml,
+  sanitizeNoVipPrice,
+  parsePesCommand,
+  VALID_VERDICT_TYPES
 } = require('../server/services/supportAiService');
+const {
+  SUPPORTED_LANGS,
+  normalizeLang,
+  t: i18nT,
+  loadLocale
+} = require('../server/services/i18n');
+const appDb = require('../server/db');
+const { VIP_REWARDS_TEXT_EN } = require('../server/services/titlesService');
+const matchesRouter = require('../server/routes/matches');
 const {
   listActiveKnowledge,
   addKnowledgeFact,
   runDailyAiLearning
 } = require('../server/services/aiLearningService');
+const {
+  createAppButton,
+  sanitizeReplyMarkupForChat
+} = require('../server/services/botNotifier');
 
 // Create isolated in-memory test database so production DB is never modified
 const db = new Database(':memory:');
@@ -547,12 +565,143 @@ async function runTests() {
   assert(savedDaily && savedDaily.messages_count === 2);
   console.log('✅ Test 10: AI Kunlik O\'rganish (yangi faktlar, eskirganini o‘chirish, VIP narx filtri, 22:00 hisobot) muvaffaqiyatli o‘tdi');
 
+  // Test 11: Telegram Inline Keyboard Button Safety (prevents BUTTON_TYPE_INVALID in groups/channels)
+  console.log('\n▶ Test 11: Telegram tugma formati (BUTTON_TYPE_INVALID himoyasi) tekshirilmoqda...');
+  const privBtn = createAppButton('Turnirni ochish', 'https://efootball-league-30os.onrender.com', { chatType: 'private' });
+  assert.deepStrictEqual(privBtn, { text: 'Turnirni ochish', web_app: { url: 'https://efootball-league-30os.onrender.com' } });
+
+  const groupBtn = createAppButton('Turnirni ochish', 'https://efootball-league-30os.onrender.com', { chatType: 'supergroup' });
+  assert.strictEqual(groupBtn.web_app, undefined, 'Guruhda web_app tugmasi yuborilmasligi shart');
+  assert.ok(groupBtn.url && groupBtn.url.startsWith('https://'), 'Guruhda oddiy https url tugmasi bo‘lishi shart');
+
+  const localBtn = createAppButton('Turnirni ochish', 'http://localhost:3000', { chatType: 'private' });
+  assert.strictEqual(localBtn.web_app, undefined, 'Localhost HTTP URL web_app qilinmasligi shart');
+  assert.strictEqual(localBtn.callback_data, 'rules_and_guide');
+
+  const sanitizedGroupMarkup = sanitizeReplyMarkupForChat({
+    inline_keyboard: [[{ text: 'Open', web_app: { url: 'https://efootball-league-30os.onrender.com' } }]]
+  }, '-1001948538816');
+  assert.strictEqual(sanitizedGroupMarkup.inline_keyboard[0][0].web_app, undefined);
+  assert.ok(sanitizedGroupMarkup.inline_keyboard[0][0].url.startsWith('https://'));
+  console.log('✅ Test 11: Telegram tugma formati (private=web_app, group/channel=url, localhost=callback_data) muvaffaqiyatli o‘tdi');
+
+  // Test 12: Player mutual postpone disabled (POST /api/matches/:id/postpone-vote -> 403 + UI removed)
+  console.log('\n▶ Test 12: O‘yinni qoldirish faqat admin ruxsati bilan (403 + UI tekshiruvi)...');
+  const postponeLayer = matchesRouter.stack.find(
+    l => l.route && l.route.path === '/:id/postpone-vote' && l.route.methods && l.route.methods.post
+  );
+  assert(postponeLayer, 'POST /:id/postpone-vote marshruti topilishi kerak');
+  const finalHandler = postponeLayer.route.stack[postponeLayer.route.stack.length - 1].handle;
+  let capturedStatus = 200;
+  let capturedBody = null;
+  const mockReq = {
+    params: { id: '1' },
+    body: {},
+    isAuthenticated: true,
+    isAdmin: false,
+    telegramUser: { id: 999888777, username: 'test_regular_player' }
+  };
+  const mockRes = {
+    status(code) { capturedStatus = code; return this; },
+    json(payload) { capturedBody = payload; return this; }
+  };
+  await finalHandler(mockReq, mockRes);
+  assert.strictEqual(capturedStatus, 403, 'Oddiy o‘yinchiga 403 Forbidden qaytishi shart');
+  assert.strictEqual(capturedBody.success, false);
+  assert.strictEqual(capturedBody.code, 'ADMIN_ONLY_POSTPONE');
+  assert.ok(capturedBody.message.includes('admin'), 'Xabarda faqat admin ruxsati ko‘rsatilishi kerak');
+
+  const matchesViewSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'matches.js'), 'utf8');
+  assert.ok(!matchesViewSrc.includes('mutualPostponeBtnHtml'), 'matches.js da mutualPostponeBtnHtml qolmasligi shart');
+  assert.ok(!matchesViewSrc.includes('modalPostponeBox'), 'matches.js da modalPostponeBox qolmasligi shart');
+  assert.ok(!matchesViewSrc.includes('btnModalPostponeVote'), 'matches.js da btnModalPostponeVote qolmasligi shart');
+  assert.ok(matchesViewSrc.includes('openPostponedScoreEntry'), 'Admin qoldirgan o‘yinga natija kiritish saqlanib qolishi kerak');
+  console.log('✅ Test 12: POST /api/matches/:id/postpone-vote 403 Forbidden + mutual postpone UI olib tashlangani tasdiqlandi');
+
+  // Test 13: Complete English (en) i18n parity across locales, db rules, and VIP rewards
+  console.log('\n▶ Test 13: Ingliz tili (en) i18n, locales sinxronligi va qoidalar tekshirilmoqda...');
+  assert.deepStrictEqual(SUPPORTED_LANGS, ['uz', 'en', 'pt']);
+  assert.strictEqual(normalizeLang('en'), 'en');
+  assert.strictEqual(normalizeLang('en-US'), 'en');
+  assert.strictEqual(normalizeLang('en_GB'), 'en');
+  assert.strictEqual(normalizeLang('pt-BR'), 'pt');
+  assert.strictEqual(normalizeLang('ru'), 'uz');
+
+  const flattenKeys = (obj, prefix = '') => {
+    const out = {};
+    for (const [k, v] of Object.entries(obj)) {
+      const p = prefix ? `${prefix}.${k}` : k;
+      if (v && typeof v === 'object' && !Array.isArray(v)) Object.assign(out, flattenKeys(v, p));
+      else out[p] = v;
+    }
+    return out;
+  };
+  const fUz = flattenKeys(loadLocale('uz'));
+  const fEn = flattenKeys(loadLocale('en'));
+  const fPt = flattenKeys(loadLocale('pt'));
+  assert.deepStrictEqual(Object.keys(fEn).sort(), Object.keys(fUz).sort(), 'locales/en.json va locales/uz.json kalitlari 100% mos bo‘lishi shart');
+  assert.deepStrictEqual(Object.keys(fPt).sort(), Object.keys(fUz).sort(), 'locales/pt.json va locales/uz.json kalitlari 100% mos bo‘lishi shart');
+  assert.strictEqual(i18nT('en', 'ui.nav.standings'), 'Table');
+  assert.strictEqual(i18nT('en', 'ui.matches.postponeNote'), 'This match was postponed by an admin.');
+  assert.strictEqual(i18nT('uz', 'ui.matches.postponeNote'), "Ushbu o'yin admin tomonidan qoldirilgan.");
+  assert.strictEqual(i18nT('pt', 'ui.matches.postponeNote'), 'Esta partida foi adiada pelo admin.');
+
+  const enRules = appDb.getRulesText('en');
+  assert.ok(enRules.includes('EFOOTBALL SUPERLIGA — OFFICIAL REGULATIONS'), 'Inglizcha rasmiy reglament qaytishi kerak');
+  assert.ok(!/(10[\s,]?000|20[\s,]?000|29[\s,]?000|49[\s,]?000)/.test(enRules), 'Inglizcha reglamentda VIP narxi bo‘lmasligi shart');
+  assert.ok(VIP_REWARDS_TEXT_EN && VIP_REWARDS_TEXT_EN.ucl && VIP_REWARDS_TEXT_EN.challenge, 'VIP_REWARDS_TEXT_EN mavjud bo‘lishi kerak');
+  console.log('✅ Test 13: Ingliz tili (en) 100% kalit sinxronligi, reglament va VIP_REWARDS_TEXT_EN muvaffaqiyatli o‘tdi');
+
+  // Test 14: Support AI Judge helpers (parseSupportAiJson, verdictType, formatSafeTelegramHtml, sanitizeNoVipPrice)
+  console.log('\n▶ Test 14: Support AI Sudya helperlari (JSON/verdictType/HTML/VIP narx filtri) tekshirilmoqda...');
+  const parsedFull = parseSupportAiJson(JSON.stringify({
+    reply: '<b>23:30 gacha kuting.</b>\\n\\nUngacha raqib yozmasa 3:0 yuklaysiz.',
+    escalate: false,
+    summary: '23:30 dedlayndan oldin W.O. so‘rovi rad etildi',
+    verdictType: 'wait_deadline'
+  }));
+  assert.strictEqual(parsedFull.verdictType, 'wait_deadline');
+  assert.strictEqual(parsedFull.escalate, false);
+  assert.ok(!parsedFull.reply.includes('{"reply"'), 'Xom JSON hech qachon chiqmasligi kerak');
+  assert.ok(VALID_VERDICT_TYPES.includes(parsedFull.verdictType));
+
+  const parsedTrunc = parseSupportAiJson('{"reply":"Bo\'ldi, Win sizniki.\\n\\nMini Appga 3:0 yuklang","escalate":false,"verdictType":"tech_win_approved_guide"');
+  assert.ok(parsedTrunc.reply.includes("Bo'ldi, Win sizniki.") && !parsedTrunc.reply.includes('{"reply"'));
+  assert.strictEqual(parsedTrunc.verdictType, 'tech_win_approved_guide');
+
+  const safeHtml = formatSafeTelegramHtml('### Qaror\n**Muhim:** <script>alert(1)</script> <b>Unclosed bold');
+  assert.ok(safeHtml.includes('<b>Qaror</b>'));
+  assert.ok(safeHtml.includes('&lt;script&gt;'));
+  assert.ok(safeHtml.endsWith('</b>'), 'Yopilmagan HTML teg avtomatik yopilishi kerak');
+
+  const noPriceUz = sanitizeNoVipPrice("VIP narxi 20 000 so'm yoki 10 000 UZS", 'uz');
+  const noPriceEn = sanitizeNoVipPrice("VIP costs 20 000 UZS per season", 'en');
+  const noPricePt = sanitizeNoVipPrice("VIP custa 10 000 so'm", 'pt');
+  assert.ok(!noPriceUz.includes('20 000') && !noPriceUz.includes('10 000') && noPriceUz.includes('(admin orqali)'));
+  assert.ok(!noPriceEn.includes('20 000') && noPriceEn.includes('(contact admin)'));
+  assert.ok(!noPricePt.includes('10 000') && noPricePt.includes('(consulte o admin)'));
+  console.log('✅ Test 14: Support AI JSON/verdictType, xavfsiz HTML va 3 tillik VIP narx filtri muvaffaqiyatli o‘tdi');
+
+  // Test 15: Group `/pes` command parser
+  console.log('\n▶ Test 15: Guruhdagi /pes buyrug‘i regex parseri tekshirilmoqda...');
+  assert.deepStrictEqual(parsePesCommand('/pes raqibim javob bermayapti'), { matched: true, query: 'raqibim javob bermayapti' });
+  assert.deepStrictEqual(parsePesCommand('/PES@Efootbal_League_bot 23:30 gacha kutaymi?'), { matched: true, query: '23:30 gacha kutaymi?' });
+  assert.deepStrictEqual(parsePesCommand('/pes'), { matched: true, query: '' });
+  assert.deepStrictEqual(parsePesCommand('/pes\n1-qator\n2-qator'), { matched: true, query: '1-qator\n2-qator' });
+  assert.deepStrictEqual(parsePesCommand('oddiy guruh xabari /pes emas'), { matched: false, query: '' });
+  assert.deepStrictEqual(parsePesCommand('/pes2026 salom'), { matched: false, query: '' });
+  console.log('✅ Test 15: /pes komanda parseri barcha holatlarda aniq ishladi');
+
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');
   console.log('==========================================\n');
 }
 
-runTests().catch(err => {
-  console.error('❌ Test xatoligi:', err);
-  process.exit(1);
-});
+runTests()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch(err => {
+    console.error('❌ Test xatoligi:', err);
+    process.exit(1);
+  });

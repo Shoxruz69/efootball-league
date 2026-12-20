@@ -24,7 +24,7 @@ function handleGetCurrentLeague(req, res) {
     if (!league) {
       return res.status(404).json({
         success: false,
-        message: lang === 'pt' ? 'Liga não encontrada.' : 'Liga topilmadi.'
+        message: lang === 'pt' ? 'Liga não encontrada.' : (lang === 'en' ? 'League not found.' : 'Liga topilmadi.')
       });
     }
 
@@ -85,12 +85,19 @@ router.get('/rules', (req, res) => {
           { icon: 'flame', label: 'Condição: Alta' },
           { icon: 'users', label: 'Substituições: 6' }
         ]
-      : [
-          { icon: 'clock', label: `${duration} min` },
-          { icon: 'shield', label: "Extra/Pen: Yo'q" },
-          { icon: 'flame', label: 'Kayfiyat: Yuqori' },
-          { icon: 'users', label: 'Zamen: 6 ta' }
-        ];
+      : (lang === 'en'
+        ? [
+            { icon: 'clock', label: `${duration} min` },
+            { icon: 'shield', label: 'Extra/Pen: No' },
+            { icon: 'flame', label: 'Condition: High' },
+            { icon: 'users', label: 'Subs: 6' }
+          ]
+        : [
+            { icon: 'clock', label: `${duration} min` },
+            { icon: 'shield', label: "Extra/Pen: Yo'q" },
+            { icon: 'flame', label: 'Kayfiyat: Yuqori' },
+            { icon: 'users', label: 'Zamen: 6 ta' }
+          ]);
 
     res.json({
       success: true,

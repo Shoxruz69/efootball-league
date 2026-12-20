@@ -138,7 +138,9 @@ router.post('/submit', requireAuth, handleVideoUpload, async (req, res) => {
         success: false,
         message: lang === 'pt'
           ? 'A duração do vídeo é obrigatória (máximo 20 segundos).'
-          : "Video davomiyligi majburiy (maksimal 20 soniya)!"
+          : (lang === 'en'
+            ? 'Video duration is required (maximum 20 seconds).'
+            : "Video davomiyligi majburiy (maksimal 20 soniya)!")
       });
     }
 
@@ -149,7 +151,9 @@ router.post('/submit', requireAuth, handleVideoUpload, async (req, res) => {
         success: false,
         message: lang === 'pt'
           ? 'O vídeo do gol não pode ultrapassar 20 segundos!'
-          : "Gol videosi 20 soniyadan uzun bo'lishi mumkin emas!"
+          : (lang === 'en'
+            ? 'Goal video cannot exceed 20 seconds!'
+            : "Gol videosi 20 soniyadan uzun bo'lishi mumkin emas!")
       });
     }
 
@@ -162,7 +166,9 @@ router.post('/submit', requireAuth, handleVideoUpload, async (req, res) => {
         success: false,
         message: lang === 'pt'
           ? `O vídeo do gol não pode ultrapassar 20 segundos! Seu vídeo tem ${secRounded}s.`
-          : `Gol videosi 20 soniyadan uzun bo'lishi mumkin emas! (Aniqlangan: ${secRounded} soniya)`
+          : (lang === 'en'
+            ? `Goal video cannot exceed 20 seconds! Your video is ${secRounded}s.`
+            : `Gol videosi 20 soniyadan uzun bo'lishi mumkin emas! (Aniqlangan: ${secRounded} soniya)`)
       });
     }
 

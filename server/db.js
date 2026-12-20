@@ -89,6 +89,43 @@ const DEFAULT_LEAGUE_RULES_PT = `EFOOTBALL SUPERLIGA — REGULAMENTO OFICIAL
 • Recursos VIP: visualização antecipada das próximas rodadas (com bloqueio de print), solicitação de adiamento de partida (2 vezes por meia temporada / 4 vezes por temporada completa), prioridade na escolha de liga e clube entre temporadas e moldura dourada 👑 VIP no perfil, tabela e cartão de estatísticas.
 • Todos os participantes devem cumprir o regulamento. Em casos de disputa, a decisão final cabe ao admin.`;
 
+const DEFAULT_LEAGUE_RULES_EN = `EFOOTBALL SUPERLIGA — OFFICIAL REGULATIONS
+
+1. LEAGUE FORMAT & SYSTEM
+• League A: 14 clubs, home-and-away round-robin format (2 halves, 26 rounds).
+• Leagues B, C, and D: 10 clubs in each division, single round-robin (9 rounds).
+• Each round has an official 24-hour (1-day) deadline.
+• At the end of the season, in each league, 1st–4th place qualify for the Champions League (UCL), and 5th–8th place qualify for the Challenge League.
+
+2. MATCH SETTINGS
+• Match time: 10 minutes
+• Extra time / Penalties: No
+• Player Condition: High
+• Substitutions: 6
+
+3. PLAYING MATCHES & SUBMITTING RESULTS
+• Both participants must agree on a time and complete their match within the 24-hour deadline.
+• After full time, the result must be submitted with a match screenshot in the app/bot and will appear in the standings once the opponent confirms.
+
+4. IMPORTANT DEADLINE RULES
+• Messaging "Go" for the first time with less than 1 hour left before the deadline does not grant a technical win (W.O.) — both sides must coordinate at least 1 hour before the deadline.
+• If a player calls for the match during the day and the opponent never responds or delays until night and still fails to play, the player who reached out receives a 3:0 technical win.
+• If an opponent delays during the day and only says "Go" right before the deadline when the other player can no longer enter, the match is ruled as no agreement and cancelled.
+
+5. TECHNICAL LOSSES (W.O.) & ELIMINATION
+• A player who fails to play within the deadline receives a 0:3 technical loss.
+• Accumulating 3 technical losses results in elimination from the league.
+
+6. POINTS, PENALTIES, ROTATING BADGES & VIP REWARDS
+• Win — 3 points | Draw — 1 point | Loss — 0 points.
+• Intentionally refusing to confirm a lost match twice results in a -3 point deduction in the standings.
+• Champions League (UCL) Winner: 1 season of free VIP + 🏆 Reigning UCL Champion rotating badge.
+• League Champion (A, B, C, D): Half-season of free VIP + 🥇 Reigning League Champion rotating badge.
+• Challenge League Winner: Half-season of free VIP + 🥈 Reigning Challenge Winner rotating badge + direct qualification to next season's Champions League.
+• Rotating badge rule: No champion badge is permanent — it stays only with the reigning title holder and automatically transfers to the new champion next season.
+• VIP perks: preview upcoming rounds (screenshot-protected), match postpone requests (2 per half-season / 4 per full season), first-pick priority for league and club between seasons, and a golden 👑 VIP frame on your profile, standings, and stats card.
+• All participants must follow these regulations. In disputed cases, the admin's decision is final.`;
+
 const DEFAULT_DIVISIONS = [
   { code: 'A', name: 'A Liga', limit: 14, status: 'active' },
   { code: 'B', name: 'B Liga', limit: 10, status: 'registration' },
@@ -590,15 +627,29 @@ function ensureFourLeagues() {
   return { rulesUpgraded };
 }
 
+function normalizeDbLang(lang) {
+  const s = String(lang || '').trim().toLowerCase();
+  if (s === 'pt' || s.startsWith('pt-') || s.startsWith('pt_')) return 'pt';
+  if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
+  return 'uz';
+}
+
 function getRulesText(lang = 'uz') {
-  const isPt = String(lang || '').trim().toLowerCase().startsWith('pt');
+  const norm = normalizeDbLang(lang);
   try {
-    if (isPt) {
+    if (norm === 'pt') {
       const rowPt = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text_pt'").get();
       if (rowPt && String(rowPt.value || '').trim()) {
         return String(rowPt.value);
       }
       return DEFAULT_LEAGUE_RULES_PT;
+    }
+    if (norm === 'en') {
+      const rowEn = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text_en'").get();
+      if (rowEn && String(rowEn.value || '').trim()) {
+        return String(rowEn.value);
+      }
+      return DEFAULT_LEAGUE_RULES_EN;
     }
     const row = db.prepare("SELECT value FROM system_settings WHERE key = 'rules_text'").get();
     if (row && String(row.value || '').trim()) {
@@ -611,7 +662,9 @@ function getRulesText(lang = 'uz') {
       return String(leagueA.rules);
     }
   } catch (e) { }
-  return isPt ? DEFAULT_LEAGUE_RULES_PT : DEFAULT_LEAGUE_RULES;
+  if (norm === 'pt') return DEFAULT_LEAGUE_RULES_PT;
+  if (norm === 'en') return DEFAULT_LEAGUE_RULES_EN;
+  return DEFAULT_LEAGUE_RULES;
 }
 
 function setRulesText(rawText) {
@@ -715,11 +768,11 @@ function getUserLanguage(telegramId) {
   try {
     const bu = db.prepare('SELECT language FROM bot_users WHERE telegram_id = ? LIMIT 1').get(tgId);
     if (bu && bu.language) {
-      return String(bu.language).toLowerCase().startsWith('pt') ? 'pt' : 'uz';
+      return normalizeDbLang(bu.language);
     }
     const p = db.prepare("SELECT language FROM participants WHERE telegram_id = ? AND status != 'removed' ORDER BY id DESC LIMIT 1").get(tgId);
     if (p && p.language) {
-      return String(p.language).toLowerCase().startsWith('pt') ? 'pt' : 'uz';
+      return normalizeDbLang(p.language);
     }
   } catch (e) { }
   return 'uz';
@@ -727,7 +780,7 @@ function getUserLanguage(telegramId) {
 
 function setUserLanguage(telegramId, lang) {
   const tgId = String(telegramId || '').trim();
-  const safeLang = String(lang || '').trim().toLowerCase().startsWith('pt') ? 'pt' : 'uz';
+  const safeLang = normalizeDbLang(lang);
   if (!/^\d+$/.test(tgId)) return safeLang;
   try {
     const tx = db.transaction(() => {
@@ -885,6 +938,7 @@ backfillBotUsersFromParticipants();
 pruneOldCommunityMessages(14);
 
 db.DEFAULT_LEAGUE_RULES = DEFAULT_LEAGUE_RULES;
+db.DEFAULT_LEAGUE_RULES_EN = DEFAULT_LEAGUE_RULES_EN;
 db.DEFAULT_LEAGUE_RULES_PT = DEFAULT_LEAGUE_RULES_PT;
 db.DEFAULT_DIVISIONS = DEFAULT_DIVISIONS;
 db.ensureFourLeagues = ensureFourLeagues;

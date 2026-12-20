@@ -14,7 +14,7 @@ const db = require('../db');
 const { getUserLang } = require('./i18n');
 const { findUserParticipant, getUserVipStatus } = require('./leagueHelper');
 const { listVacantSlots } = require('./slotService');
-const { VIP_REWARDS_TEXT, VIP_REWARDS_TEXT_PT } = require('./titlesService');
+const { VIP_REWARDS_TEXT, VIP_REWARDS_TEXT_EN, VIP_REWARDS_TEXT_PT } = require('./titlesService');
 const { scheduleNeonSync } = require('./neonSync');
 const { escapeHtml, notifyBothPlayersOfResult } = require('./botNotifier');
 const { isRoundLockedForLeague } = require('./roundManager');
@@ -24,6 +24,30 @@ const DAILY_LIMIT = 20;
 const HISTORY_TTL_MS = 30 * 60 * 1000;
 const MAX_HISTORY_TURNS = 6;
 const GEMINI_MODEL_CHAIN = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
+const VALID_VERDICT_TYPES = [
+  'info',
+  'wait_deadline',
+  'tech_win_approved_guide',
+  'resume_match',
+  'wrong_screenshot',
+  'warning',
+  'escalate_admin'
+];
+const PES_COMMAND_REGEX = /^\/pes(?:@[a-zA-Z0-9_]+)?(?:\s+([\s\S]+))?$/i;
+
+/**
+ * Parse a group `/pes <problem>` command (text or caption, case-insensitive, supports `@BotUsername`).
+ */
+function parsePesCommand(rawText = '') {
+  const s = String(rawText || '').trim();
+  if (!s) return { matched: false, query: '' };
+  const m = s.match(PES_COMMAND_REGEX);
+  if (!m) return { matched: false, query: '' };
+  return {
+    matched: true,
+    query: String(m[1] || '').trim()
+  };
+}
 
 // Lightweight per-user short conversation memory (non-persistent, auto-pruned)
 const conversationMemory = new Map();
@@ -78,8 +102,22 @@ function incrementDailyUsage(telegramId) {
   return getDailyUsage(tgId);
 }
 
+function getTashkentClockLabel(now = new Date()) {
+  const shifted = new Date(now.getTime() + 5 * 60 * 60 * 1000);
+  const y = shifted.getUTCFullYear();
+  const mo = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  const hh = String(shifted.getUTCHours()).padStart(2, '0');
+  const mi = String(shifted.getUTCMinutes()).padStart(2, '0');
+  return `${y}-${mo}-${d} ${hh}:${mi} (Asia/Tashkent UTC+5)`;
+}
+
 function formatDeadlineTashkent(isoStr, lang = 'uz') {
-  if (!isoStr) return lang === 'pt' ? '23:30 (horário de Tashkent)' : '23:30 (Toshkent vaqti)';
+  if (!isoStr) {
+    if (lang === 'pt') return '23:30 (horário de Tashkent)';
+    if (lang === 'en') return '23:30 (Tashkent time)';
+    return '23:30 (Toshkent vaqti)';
+  }
   try {
     const dt = new Date(isoStr);
     if (Number.isNaN(dt.getTime())) return String(isoStr);
@@ -127,16 +165,22 @@ function buildPlayerContext(telegramId, lang = 'uz') {
     `).get(participant.id, participant.id, league?.current_round || 1);
   }
 
-  let matchSummary = lang === 'pt' ? 'Nenhuma partida pendente no momento.' : "Hozirda o'ynalmagan faol o'yin yo'q.";
+  let matchSummary = lang === 'pt'
+    ? 'Nenhuma partida pendente no momento.'
+    : (lang === 'en' ? 'No pending active match right now.' : "Hozirda o'ynalmagan faol o'yin yo'q.");
   if (activeMatch && participant) {
     const isHome = Number(activeMatch.home_participant_id) === Number(participant.id);
     const oppClub = isHome ? (activeMatch.away_club || activeMatch.away_name) : (activeMatch.home_club || activeMatch.home_name);
     const oppUser = isHome ? activeMatch.away_username : activeMatch.home_username;
-    const oppHandle = oppUser ? `@${String(oppUser).replace(/^@+/, '')}` : (lang === 'pt' ? 'sem @username' : "@username yo'q");
+    const oppHandle = oppUser
+      ? `@${String(oppUser).replace(/^@+/, '')}`
+      : (lang === 'pt' ? 'sem @username' : (lang === 'en' ? 'no @username' : "@username yo'q"));
     const deadlineTxt = formatDeadlineTashkent(league?.round_deadline_at, lang);
     matchSummary = lang === 'pt'
       ? `Rodada ${activeMatch.round}, status: ${activeMatch.status}, adversário: ${oppClub} (${oppHandle}), horário combinado: ${activeMatch.agreed_time || 'não definido'}, prazo: ${deadlineTxt}`
-      : `${activeMatch.round}-tur, holat: ${activeMatch.status}, raqib: ${oppClub} (${oppHandle}), kelishilgan vaqt: ${activeMatch.agreed_time || 'belgilanmagan'}, dedlayn: ${deadlineTxt}`;
+      : (lang === 'en'
+        ? `Round ${activeMatch.round}, status: ${activeMatch.status}, opponent: ${oppClub} (${oppHandle}), agreed time: ${activeMatch.agreed_time || 'not set'}, deadline: ${deadlineTxt}`
+        : `${activeMatch.round}-tur, holat: ${activeMatch.status}, raqib: ${oppClub} (${oppHandle}), kelishilgan vaqt: ${activeMatch.agreed_time || 'belgilanmagan'}, dedlayn: ${deadlineTxt}`);
   }
 
   let vacantSlots = [];
@@ -145,10 +189,16 @@ function buildPlayerContext(telegramId, lang = 'uz') {
   } catch (e) {}
 
   const vacantSummary = vacantSlots.length > 0
-    ? `${vacantSlots.length} ta bo'sh slot: ` + vacantSlots.slice(0, 8).map(v => `${v.leagueCode} Liga — ${v.club_name || "Bo'sh o'rin"} (${v.points} ochko, ${v.remainingMatches} o'yin qolgan)`).join('; ')
-    : (lang === 'pt' ? 'Nenhuma vaga aberta (slot vago) no momento.' : "Hozirda aktiv ligalarda bo'sh (vacant) slotlar yo'q.");
+    ? (lang === 'en'
+      ? `${vacantSlots.length} open slot(s): ` + vacantSlots.slice(0, 8).map(v => `League ${v.leagueCode} — ${v.club_name || 'Open spot'} (${v.points} pts, ${v.remainingMatches} matches left)`).join('; ')
+      : `${vacantSlots.length} ta bo'sh slot: ` + vacantSlots.slice(0, 8).map(v => `${v.leagueCode} Liga — ${v.club_name || "Bo'sh o'rin"} (${v.points} ochko, ${v.remainingMatches} o'yin qolgan)`).join('; '))
+    : (lang === 'pt'
+      ? 'Nenhuma vaga aberta (slot vago) no momento.'
+      : (lang === 'en' ? 'No open vacant slots right now.' : "Hozirda aktiv ligalarda bo'sh (vacant) slotlar yo'q."));
 
-  const vipRewards = lang === 'pt' ? VIP_REWARDS_TEXT_PT : VIP_REWARDS_TEXT;
+  const vipRewards = lang === 'pt'
+    ? VIP_REWARDS_TEXT_PT
+    : (lang === 'en' ? VIP_REWARDS_TEXT_EN : VIP_REWARDS_TEXT);
 
   // Load latest active facts learned daily from official channel, group & support
   let activeFacts = [];
@@ -170,6 +220,10 @@ function buildPlayerContext(telegramId, lang = 'uz') {
       ]
     : [];
 
+  const langDisplay = lang === 'pt'
+    ? 'Português (Brasil / pt-BR)'
+    : (lang === 'en' ? 'English (en)' : "O'zbek tili (uz)");
+
   return {
     lang,
     participant,
@@ -179,7 +233,8 @@ function buildPlayerContext(telegramId, lang = 'uz') {
     vacantSlots,
     activeFacts,
     contextBlock: [
-      `FOYDALANUVCHI TILI: ${lang === 'pt' ? 'Português (Brasil / pt-BR)' : "O'zbek tili (uz)"}`,
+      `HOZIRGI REAL TOSHKENT VAQTI: ${getTashkentClockLabel()}`,
+      `FOYDALANUVCHI TILI: ${langDisplay}`,
       `O'YINCHI HOLATI: ${participant ? `Ro'yxatdan o'tgan | Liga: ${league?.code || 'A'} Liga (${league?.name || ''}), Joriy tur: ${league?.current_round || 1}/${league?.total_rounds || 1} | Klub: ${participant.club_name || participant.player_name} | Ism: ${participant.player_name} | VIP: ${vipInfo.isVip ? vipInfo.vipType : 'yoq'}` : "Hali ligaga ro'yxatdan o'tmagan (tomoshabin/yangi foydalanuvchi)"}`,
       `JORIY O'YNALMAGAN O'YIN: ${matchSummary}`,
       `AKTIV LIGALARDAGI BO'SH (VACANT) SLOTLAR: ${vacantSummary}`,
@@ -200,21 +255,22 @@ function buildPlayerContext(telegramId, lang = 'uz') {
 function detectEscalationKeyword(text = '') {
   const s = String(text || '').toLowerCase();
   const patterns = [
-    /\b(jonli\s*admin|admin\s*bilan|adminga\s*bog|adminga\s*yoz|adminga\s*ula|operator|falar\s*com\s*admin|admin\s*ao\s*vivo|suporte\s*humano)\b/i,
-    /\b(nizo|bahsli|shikoyat|disputa|reclama[çc][aã]o|den[uú]ncia|aldamchi|aldadi|cheat|hack|trapa[çc]a)\b/i,
-    /\b(texnik\s*mag|texnik\s*g['’]?alaba|3\s*:\s*0|0\s*:\s*3|w\.?o\.?|wo\b|derrota\s*t[eé]cnica|vit[oó]ria\s*t[eé]cnica)\b/i,
-    /\b(vip\s*(ol|sotib|kerak|yoq|narx|to['’]?lov|comprar|ativar|pre[çc]o)|to['’]?lov|chek|karta\s*raqam|pagamento|comprovante)\b/i,
-    /\b(skrinshot\s*(xato|ishlam|o['’]?qim|yuklanm)|print\s*(erro|n[aã]o\s*funciona)|ocr\s*xato|bug|xatolik\s*chiq)\b/i
+    /\b(jonli\s*admin|admin\s*bilan|adminga\s*bog|adminga\s*yoz|adminga\s*ula|operator|live\s*admin|human\s*(?:admin|support)|talk\s*to\s*admin|contact\s*admin|falar\s*com\s*admin|admin\s*ao\s*vivo|suporte\s*humano)\b/i,
+    /\b(nizo|bahsli|shikoyat|dispute|complaint|cheater|scam|disputa|reclama[çc][aã]o|den[uú]ncia|aldamchi|aldadi|cheat|hack|trapa[çc]a)\b/i,
+    /\b(vip\s*(ol|sotib|kerak|yoq|narx|to['’]?lov|buy|price|activate|cost|comprar|ativar|pre[çc]o)|buy\s*vip|to['’]?lov|chek|karta\s*raqam|payment|receipt|pagamento|comprovante)\b/i,
+    /\b(skrinshot\s*(xato|ishlam|o['’]?qim|yuklanm)|screenshot\s*(error|bug|broken|failed)|print\s*(erro|n[aã]o\s*funciona)|ocr\s*(xato|error)|bug|xatolik\s*chiq)\b/i
   ];
   return patterns.some(re => re.test(s));
 }
 
 function sanitizeNoVipPrice(reply, lang = 'uz') {
   let out = String(reply || '').trim();
-  // Strip any accidental mention of VIP monetary figures
-  if (/(10[\s\u00A0]?000|20[\s\u00A0]?000|29[\s\u00A0]?000|49[\s\u00A0]?000)\s*(so['’`]?m|uzs)/i.test(out)) {
-    out = out.replace(/(10[\s\u00A0]?000|20[\s\u00A0]?000|29[\s\u00A0]?000|49[\s\u00A0]?000)\s*(so['’`]?m|uzs)/gi,
-      lang === 'pt' ? '(consulte o admin)' : '(admin orqali)');
+  // Strip any accidental mention of VIP monetary figures (UZS, so'm, KGS, $, R$)
+  const replacement = lang === 'pt'
+    ? '(consulte o admin)'
+    : (lang === 'en' ? '(contact admin)' : '(admin orqali)');
+  if (/(10[\s\u00A0,.]?000|20[\s\u00A0,.]?000|29[\s\u00A0,.]?000|49[\s\u00A0,.]?000)\s*(so['’`]?m|som|uzs|kgs|руб)/i.test(out)) {
+    out = out.replace(/(10[\s\u00A0,.]?000|20[\s\u00A0,.]?000|29[\s\u00A0,.]?000|49[\s\u00A0,.]?000)\s*(so['’`]?m|som|uzs|kgs|руб)/gi, replacement);
   }
   return out;
 }
@@ -261,7 +317,7 @@ function cleanLeakedJsonArtifacts(text) {
   }
 
   // Strip trailing leaked JSON fields if truncated before closing brace
-  s = s.replace(/",?\s*"(?:escalate|summary)"\s*:[\s\S]*$/i, '');
+  s = s.replace(/",?\s*"(?:escalate|summary|verdictType)"\s*:[\s\S]*$/i, '');
   s = s.replace(/"\s*\}\s*$/, '');
 
   // Normalize any leftover literal escaped newlines/quotes
@@ -274,6 +330,11 @@ function cleanLeakedJsonArtifacts(text) {
   // Normalize excessive whitespace while preserving clean paragraph spacing
   s = s.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   return s;
+}
+
+function normalizeVerdictType(raw) {
+  const s = String(raw || '').trim();
+  return VALID_VERDICT_TYPES.includes(s) ? s : 'info';
 }
 
 /**
@@ -294,7 +355,8 @@ function parseSupportAiJson(rawText) {
       return {
         reply: cleanLeakedJsonArtifacts(parsed.reply),
         escalate: Boolean(parsed.escalate),
-        summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : ''
+        summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : '',
+        verdictType: normalizeVerdictType(parsed.verdictType)
       };
     }
   } catch (e) {}
@@ -308,21 +370,24 @@ function parseSupportAiJson(rawText) {
         return {
           reply: cleanLeakedJsonArtifacts(parsed.reply),
           escalate: Boolean(parsed.escalate),
-          summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : ''
+          summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : '',
+          verdictType: normalizeVerdictType(parsed.verdictType)
         };
       }
     } catch (e) {}
   }
 
-  // 3. Truncated/broken JSON recovery: extract "reply", "escalate", "summary" fields directly
+  // 3. Truncated/broken JSON recovery: extract "reply", "escalate", "summary", "verdictType" fields directly
   const replyMatch = cleaned.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/);
   if (replyMatch && replyMatch[1] !== undefined) {
     const escMatch = cleaned.match(/"escalate"\s*:\s*(true|false)/i);
     const sumMatch = cleaned.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)/);
+    const verdictMatch = cleaned.match(/"verdictType"\s*:\s*"([a-z_]+)"/i);
     return {
       reply: cleanLeakedJsonArtifacts(unescapeJsonFragment(replyMatch[1])),
       escalate: escMatch ? escMatch[1].toLowerCase() === 'true' : false,
-      summary: sumMatch ? cleanLeakedJsonArtifacts(unescapeJsonFragment(sumMatch[1])) : ''
+      summary: sumMatch ? cleanLeakedJsonArtifacts(unescapeJsonFragment(sumMatch[1])) : '',
+      verdictType: normalizeVerdictType(verdictMatch ? verdictMatch[1] : 'info')
     };
   }
 
@@ -330,7 +395,8 @@ function parseSupportAiJson(rawText) {
   return {
     reply: cleanLeakedJsonArtifacts(cleaned),
     escalate: false,
-    summary: ''
+    summary: '',
+    verdictType: 'info'
   };
 }
 
@@ -419,24 +485,43 @@ function clearHistory(telegramId) {
 }
 
 /**
- * Ask Gemini Support AI with daily 20-question limit and real DB context.
+ * Ask Gemini Support AI ("Live Admin Judge" — Multimodal Vision + 13 Real Liga Precedents)
+ * with daily 20-question limit and real-time DB context.
+ *
+ * @param {string|number} telegramId
+ * @param {string} userMessage
+ * @param {object|null} tgUser
+ * @param {object} options - { imageBase64?: string, imageMimeType?: string, isGroup?: boolean }
  */
-async function askSupportAi(telegramId, userMessage, tgUser = null) {
+async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}) {
   const tgId = String(telegramId || '').trim();
-  const lang = getUserLang(db, tgId);
-  const cleanMsg = String(userMessage || '').trim();
+  const lang = options.lang ? options.lang : getUserLang(db, tgId);
+  const isGroup = Boolean(options.isGroup);
+  const rawBase64 = options.imageBase64 ? String(options.imageBase64).replace(/^data:[^;]+;base64,/i, '').trim() : '';
+  const hasImage = rawBase64.length > 32;
+  const imageMimeType = String(options.imageMimeType || 'image/jpeg').trim() || 'image/jpeg';
+
+  const defaultImagePrompt = lang === 'pt'
+    ? 'Analise este print e dê a decisão oficial clara como administrador da liga.'
+    : (lang === 'en'
+      ? 'Inspect this screenshot and give a clear, decisive league admin ruling.'
+      : "Skrinshotni ko'rib vaziyat bo'yicha aniq admin qarorini chiqarib bering.");
+  const cleanMsg = String(userMessage || '').trim() || (hasImage ? defaultImagePrompt : '');
 
   // 1. Check daily quota (20/day in Asia/Tashkent)
   const usageBefore = getDailyUsage(tgId);
   if (usageBefore.count >= DAILY_LIMIT) {
     const limitReply = lang === 'pt'
       ? `Seu limite diário de ajuda com IA (${DAILY_LIMIT}/${DAILY_LIMIT}) acabou. Se for um assunto importante, toque no botão «👨‍💻 Admin ao vivo».`
-      : `Bugungi AI yordam limitingiz (${DAILY_LIMIT}/${DAILY_LIMIT}) tugadi. Muhim masala bo'lsa «👨‍💻 Jonli admin» tugmasini bosing.`;
+      : (lang === 'en'
+        ? `Your daily AI support limit (${DAILY_LIMIT}/${DAILY_LIMIT}) has been reached. For urgent issues, tap «👨‍💻 Live Admin».`
+        : `Bugungi AI yordam limitingiz (${DAILY_LIMIT}/${DAILY_LIMIT}) tugadi. Muhim masala bo'lsa «👨‍💻 Jonli admin» tugmasini bosing.`);
     return {
       limitReached: true,
       reply: limitReply,
       escalate: false,
       summary: '',
+      verdictType: 'info',
       used: usageBefore.count,
       limit: DAILY_LIMIT,
       remaining: 0,
@@ -445,51 +530,132 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
   }
 
   const ctxData = buildPlayerContext(tgId, lang);
-  const keywordEscalate = detectEscalationKeyword(cleanMsg);
+  // Note: when an image is provided (e.g. W.O. / chat screenshot), let Vision judge first instead of blindly escalating every "3:0" mention!
+  const keywordEscalate = hasImage ? false : detectEscalationKeyword(cleanMsg);
 
   // Increment usage count for this real question
   const usageAfter = incrementDailyUsage(tgId);
 
-  // 2. Call Gemini API with automatic fallback chain: gemini-helium -> gemini-4-hydrogen -> gemini-2.5-flash
+  // 2. Call Gemini API with automatic fallback chain: gemini-helium -> gemini-4-hydrogen -> gemini-2.5-flash -> gemini-3.5-flash-lite
   let aiReply = '';
   let aiEscalate = keywordEscalate;
   let aiSummary = cleanMsg.slice(0, 140);
+  let aiVerdictType = keywordEscalate ? 'escalate_admin' : 'info';
   let modelUsed = null;
 
   if (config.geminiApiKey) {
+    const targetLangLabel = lang === 'pt'
+      ? 'Português do Brasil (pt-BR)'
+      : (lang === 'en' ? 'English (natural, crisp)' : "O'zbek tili (lotin alifbosida)");
+    const offTopicReply = lang === 'pt'
+      ? 'Eu ajudo apenas com assuntos da EFOOTBALL SUPERLIGA.'
+      : (lang === 'en'
+        ? 'I only assist with EFOOTBALL SUPERLIGA matters.'
+        : "Men faqat EFOOTBALL SUPERLIGA bo'yicha yordam beraman.");
+
+    const groupRuleLine = isGroup
+      ? `GURUH REJIMI (JUDA MUHIM): Hozir rasmiy Telegram guruhida /pes buyrug'iga javob beryapsan. Javobing MAKSIMUM 3–6 qator, juda ixcham, lo'nda va aniq bo'lsin — ortiqcha uzun matn yozma!`
+      : '';
+
     const systemInstruction = [
-      `Sen EFOOTBALL SUPERLIGA rasmiy Telegram botining samimiy va tajribali AI admin yordamchisisan.`,
-      `QAT'IY QOIDALAR:`,
-      `1. Javobingni FAQAT foydalanuvchining tilida yoz: ${lang === 'pt' ? 'Português do Brasil (pt-BR)' : "O'zbek tili (lotin alifbosida)"}.`,
-      `2. Xuddi tirik, samimiy admin yozgandek tabiiy, lo'nda va tushunarli javob ber.`,
-      `3. FORMATLASH QOIDALARI (JUDA MUHIM):`,
+      `Sen EFOOTBALL SUPERLIGA rasmiy Telegram botining tajribali, adolatli va qat'iy "TIRIK ADMIN SUDYA" (AI Admin Judge) yordamchisisiz.`,
+      `Shunchaki passiv maslahatchi emassan — o'yinchilar tashlagan skrinshotlarni (Telegram chat skrinshoti, eFootball natija ekrani, Mini App kartasi) ko'zing bilan diqqat bilan tahlil qilib, tajribali liga adminidek aniq, qat'iy va adolatli qaror chiqarasan.`,
+      ``,
+      `ASOSIY QOIDALAR:`,
+      `1. Javobingni FAQAT foydalanuvchining tilida yoz: ${targetLangLabel}.`,
+      `2. FORMATLASH QOIDALARI:`,
       `   - Sarlavha va muhim so'zlar uchun Telegram HTML <b>...</b> tegidan foydalan.`,
-      `   - Har bir bo'lim va paragraf orasida albatta bo'sh qator (ikki marta Enter) qo'y — matn bir-biriga yopishib qolmasin.`,
-      `   - Ro'yxatlar uchun faqat toza punkt belgisi (• ) ishlat.`,
-      `   - Ortiqcha "/" (slash), markdown "###", "**", yoki texnik belgilar ishlatma.`,
-      `4. FAQAT EFOOTBALL SUPERLIGA (qoidalar, jadval, o'yinlar, dedlayn, Puskas, ChL, Chellenj Liga, bo'sh slotlar, VIP imkoniyatlari, bot va Mini App) haqida yordam ber. Begona mavzularda (she'r, matematika, uy ishi, kod yozish, tarix, ob-havo va h.k.) qat'iyan rad et va aynan shunday javob ber: "${lang === 'pt' ? 'Eu ajudo apenas com assuntos da EFOOTBALL SUPERLIGA.' : "Men faqat EFOOTBALL SUPERLIGA bo'yicha yordam beraman."}"`,
-      `5. VIP NARXLARINI HECH QACHON AYTMA (so'm, UZS, KGS, dollar, real narxi aytilmasin!). Agar foydalanuvchi VIP narxi yoki sotib olish haqida so'rasa, VIP imkoniyatlarini va chempionlarga bepul berilishini ayt, ulanish uchun jonli adminga yo'naltir va "escalate": true qil.`,
-      `6. HECH QACHON o'zboshimchalik bilan natija o'zgartirish, 3:0 texnik g'alaba yozish, jarimani olib tashlash yoki VIP yoqishga va'da berma — buni faqat jonli Admin amalga oshirishini tushuntir.`,
-      `7. Agar foydalanuvchi nizo (dispute), texnik mag'lubiyat (0:3), shikoyat, to'lov yoki VIP olish, skrinshot xatosi yoki jonli admin bilan bog'lanishni so'rasa, "escalate": true qil va "summary" maydoniga admin uchun o'zbekcha 1 jumlalik qisqa xulosa yoz.`,
+      `   - Har bir bo'lim va paragraf orasida bo'sh qator (ikki marta Enter) qo'y — matn yopishib qolmasin.`,
+      `   - Ro'yxatlar uchun faqat toza punkt (• ) ishlat; markdown "###", "**", ortiqcha "/" ishlatma.`,
+      `3. FAQAT EFOOTBALL SUPERLIGA bo'yicha yordam ber. Begona mavzularda (she'r, matematika, kod, ob-havo, uy ishi) qat'iyan rad etib aynan shunday yoz: "${offTopicReply}"`,
+      `4. VIP NARXLARINI HECH QACHON AYTMA (so'm, UZS, KGS, dollar, real narxi mutlaqo aytilmasin!). VIP narxi/sotib olish so'ralsa, imkoniyatlar va chempionlarga bepul berilishini ayt, ulanish uchun jonli adminga yo'naltir ("escalate": true, "verdictType": "escalate_admin").`,
+      `5. HECH QACHON o'zboshimchalik bilan natija o'zgartirish, 3:0 ni o'zing bazaga yozish, jarimani bekor qilish yoki VIP yoqishga va'da berma — buni faqat jonli Admin amalga oshirishini yoki o'yinchi Mini App orqali o'zi yuklashi kerakligini tushuntir.`,
+      groupRuleLine,
+      ``,
+      `SKRINSHOTNI KO'RISH (VISION) VA 13 TA REAL ADMIN SUDYA QOIDALARI (QAT'IY AMAL QIL!):`,
+      `Skrinshot berilgan bo'lsa avvalo diqqat bilan tekshir: telefon yuqori status-bar soati, chat xabar vaqtlari, 1 ta ptichka (✓ o'qilmagan) vs 2 ta ptichka (✓✓ o'qilgan), raqibning "last seen" holati, eFootball xona ID si, "Итог матча" / hisob ekrani, Mini App holati va yozishma mazmuni.`,
+      ``,
+      `QOIDALAR:`,
+      `1) QAT'IY 23:30 DEDLAYN QOIDASI (ERTAROQ WIN BERILMAYDI):`,
+      `   - Raqib necha soatdan beri javob bermagan bo'lsa ham yoki oxirgi marta kecha onlayn bo'lgan bo'lsa ham, Toshkent vaqti bilan 23:30 gacha HECH QACHON texnik g'alaba (3:0) tasdiqlanmaydi.`,
+      `   - 23:30 dan oldingi qat'iy hukm (verdictType: "wait_deadline", escalate: false): "23:30 gacha kuting. Ungacha raqib yozmasa yoki o'ynamasa, 23:25–23:30 oralig'ida oxirgi chat skrinshotini olib botga 3:0 qilib yuklaysiz — Win olasiz."`,
+      `   - Agar skrinshot teparoqda qolgan bo'lsa yoki yozishmaning pastki qismi kesilib qolgan bo'lsa, albatta eng oxirgi (pastki) yozishma skrinshotini so'ra (raqib oxirgi daqiqada "hoz 10 min" deb yozgan bo'lishi mumkin).`,
+      ``,
+      `2) 23:25–23:30+ DA TEXNIK G'ALABA (3:0) TEKSHIRUVI:`,
+      `   - Skrinshotda telefon soati 23:25–23:30+ (yoki 00:00+), o'yinchi kun davomida/bir necha marta yozgan, xabarlar 1 ptichka (✓) yoki raqib javob bermagan bo'lsa -> Qat'iy hukm (verdictType: "tech_win_approved_guide", escalate: false): "Bo'ldi, Win sizniki. Mini Appga kirib 3:0 qilib aynan shu raqib yozmagan Telegram chat skrinshotini yuklang — tasdiqlanadi."`,
+      ``,
+      `3) NOTO'G'RI SKRINSHOT TEKSHIRUVI (3:0 UCHUN O'YIN EKRANI EMAS!):`,
+      `   - Agar o'yinchi o'ynalmagan 3:0 texnik g'alaba uchun eFootball ichidagi tasodifiy kadr/menyu yoki boshqa rasm ko'rsatgan/yuklagan bo'lsa -> Qat'iy tanbeh (verdictType: "wrong_screenshot", escalate: false): "O'yin bo'lmadiku! Texnik g'alaba (3:0) uchun o'yin ichidagi rasm emas, raqib yozmagani yoki rozilik bergani ko'ringan Telegram chat skrinshotini yuklashingiz shart!"`,
+      ``,
+      `4) KECH YOZISH QOIDASI (DEDLAYNGA 1 SOATDAN KAM QOLGANDA BIRINCHI MUROJAAT):`,
+      `   - Skrinshotda o'yinchining o'zi raqibga birinchi marta 22:30 dan keyin (masalan, 23:17 da) "Go" deb yozgani ko'rinsa -> Qat'iy ogohlantirish (verdictType: "warning", escalate: false): "Qoida bo'yicha dedlaynga 1 soatdan kam vaqt qolganda birinchi marta 'Go' deyish mumkin emas! Keyingi safar ertaroq harakat qiling, aks holda siz ham jarimaga tortilasiz. Hozir 23:30 gacha kuting."`,
+      ``,
+      `5) RAQIBNING OCHIQ ROZILIGI YOKI RAD ETISHI:`,
+      `   - Chat skrinshotida raqib ochiqchasiga "o'zizga win beraqolin", "win olavering" desa yoki dedlayngacha o'ynashdan bosh tortsa ("ertaga o'ynaylik, hoz iloji yo'q") -> Darhol 3:0 texnik g'alaba huquqi beriladi (verdictType: "tech_win_approved_guide", escalate: false): aynan o'sha chat skrinshotini Mini Appga 3:0 qilib yuklashi kerak.`,
+      ``,
+      `6) O'YIN O'RTASIDA INTERNET UZILISHI (1-TAYM / O'RTA DAQIQALAR, RAQIB DAVOM ETTIRMOQCHI):`,
+      `   - Raqibning interneti uzilib qolgani uchun darhol texnik g'alaba berilmaydi!`,
+      `   - Qat'iy hukm (verdictType: "resume_match", escalate: false): "O'yinlar oxirigacha tugashi shart! Qayerda to'xtagan bo'lsa, o'sha hisobdan qolgan daqiqalarni tezroq qayta kirib o'ynab tugatib qo'yinglar."`,
+      ``,
+      `7) O'YIN OXIRIDA (80'+ DAQIQADA) INTERNET UZILISHI:`,
+      `   - Yutqazayotgan o'yinchi (masalan 3:7) yutayotgan raqibning interneti 80'+ daqiqada uzilgani uchun texnik g'alaba ololmaydi.`,
+      `   - Hukm (verdictType: "escalate_admin", escalate: true): Ikkala tomon ham eshitiladi — jonli adminga uzatiladi. Agar yutayotgan tomon qayta o'ynashga ko'nmasa, o'sha amaldagi hisob kuchda qoladi (yoki qolgan daqiqalar o'ynaladi).`,
+      ``,
+      `8) SVET O'CHISHI VA O'ZARO KELISHILGAN HISOB:`,
+      `   - Dedlayndan keyin o'ynashga faqat admin dedlaynni cho'zsa ruxsat bor, aks holda yo'q.`,
+      `   - Agar chat skrinshotida ikkala o'yinchi svet yonmasa ma'lum hisobga (masalan 4:3) o'zaro rozi bo'lgani aniq ko'rinsa -> "Svet dedlayngacha yonmasa, ikkalangiz kelishgan o'sha hisobni kiritaveringlar."`,
+      ``,
+      `9) O'YNALGAN O'YIN — RAQIB BOTDA TASDIQLAMAYAPTI YOKI ADASHIB RAD ETDI (disputed):`,
+      `   - Agar eFootball "Итог матча" / yakuniy hisob skrinshoti + chatda xona ID si va "botga tasdiqlang" xabari ko'rinsa -> o'sha haqiqiy raqib bilan o'ynaganini aniqlashtir va jonli adminga tasdiqlash uchun uzat (verdictType: "escalate_admin", escalate: true).`,
+      `   - Agar chat skrinshotida raqib adashib "Rad etish" tugmasini bosib yuborgani ("unisini bosvotudm, yana tashen") ko'rinsa va Mini Appda "Admin ko'rib chiqishi kutilmoqda" (disputed) bo'lib qolgan bo'lsa -> "Qayta yuklab bo'lmaydi, chunki o'yin bahsli holatga o'tgan. Skrinshotda raqib adashib rad etgani aniq ko'rinyapti — jonli adminga uzatdim, tezda tasdiqlab beradi." (verdictType: "escalate_admin", escalate: true).`,
+      ``,
+      `10) DEDLAYNGACHA ISTALGAN VAQT HISOBGA O'TADI:`,
+      `   - O'yinchi "raqib oxirgi 1 soatda kirdi" deb shikoyat qilsa -> "23:30 gacha o'ynashga ulgursangiz bo'ldi, tezroq xona ochib o'ynab qo'yinglar." (verdictType: "info", escalate: false).`,
+      ``,
+      `11) TUR YOPILGANDAN KEYIN KECH YUKLASH:`,
+      `   - Qat'iy ogohlantir ("Dedlayn vaqtini bilasiz, tezroq harakat qiling. Keyingi safar natija bekor bo'ladi") va zarur bo'lsa jonli adminga uzat (verdictType: "warning" yoki "escalate_admin", escalate: true agar natijani qo'lda kiritish kerak bo'lsa).`,
+      ``,
+      `12) TEZ-TEZ UCHRAYDIGAN TEXNIK HOLATLAR:`,
+      `   - Durang: Liga turlarida oddiy holat — hisob va skrinshotni odatdagidek yuklash kerak.`,
+      `   - Puskas video xatosi (>20s / >20MB): Profil -> Puskas bo'limiga kirib, videoni 20 soniyadan qisqa qilib qirqib qayta yuklash kerak.`,
+      `   - Yangi o'yinchi / @username yo'qligi: @Efootbal_League_bot orqali qoidalarni o'qish va raqiblar topishi uchun Telegram sozlamalaridan albatta @username qo'yish shart.`,
+      `   - Raqibni topolmayapti: Real bazadan (JORIY O'YNALMAGAN O'YIN) raqibning aniq klubi va @username ini darhol ber.`,
+      `   - Hisob/ID ulanmagan ("Ro'yxatdan o'tmadingiz" / "Dam olasiz" / ochko ko'rinmayapti): Jonli adminga uzat (verdictType: "escalate_admin", escalate: true).`,
+      ``,
+      `13) OHANG VA USLUB:`,
+      `   - Qisqa, aniq, xotirjam, adolatli va qat'iy tirik admin uslubi ("Bemalol, ishimiz shu").`,
+      `   - Ortiqcha uzr so'rash, robotcha uzun kirish gaplari va ikkilanish bo'lmasin.`,
+      `   - Da'vo/shikoyat bor-u lekin dalil (skrinshot) yuborilmagan bo'lsa, avval aniq qilib skrinshot so'ra.`,
+      `   - "summary" maydoniga har doim admin uchun o'zbekcha 1 jumlalik aniq xulosa yoz.`,
       ``,
       `HOZIRGI REAL BAZA MA'LUMOTLARI:`,
       ctxData.contextBlock
-    ].join('\n');
+    ].filter(Boolean).join('\n');
 
-    const history = getHistory(tgId);
+    const history = isGroup ? [] : getHistory(tgId);
+    const userParts = [{ text: cleanMsg }];
+    if (hasImage) {
+      userParts.push({
+        inlineData: {
+          mimeType: imageMimeType,
+          data: rawBase64
+        }
+      });
+    }
+
     const contents = [
       ...history.map(h => ({
         role: h.role === 'model' ? 'model' : 'user',
         parts: [{ text: h.text }]
       })),
-      { role: 'user', parts: [{ text: cleanMsg }] }
+      { role: 'user', parts: userParts }
     ];
 
     const basePayload = {
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents,
       generationConfig: {
-        temperature: 0.35,
+        temperature: 0.3,
         maxOutputTokens: 8192,
         responseMimeType: 'application/json',
         responseSchema: {
@@ -497,9 +663,13 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
           properties: {
             reply: { type: 'STRING' },
             escalate: { type: 'BOOLEAN' },
-            summary: { type: 'STRING' }
+            summary: { type: 'STRING' },
+            verdictType: {
+              type: 'STRING',
+              enum: VALID_VERDICT_TYPES
+            }
           },
-          required: ['reply', 'escalate', 'summary']
+          required: ['reply', 'escalate', 'summary', 'verdictType']
         }
       }
     };
@@ -507,13 +677,13 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
     let lastErr = null;
     for (const modelName of GEMINI_MODEL_CHAIN) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 16000);
+      const timer = setTimeout(() => controller.abort(), hasImage ? 25000 : 16000);
       try {
         const modelPayload = {
           ...basePayload,
           generationConfig: {
             ...basePayload.generationConfig,
-            ...(modelName !== 'gemini-2.5-flash' ? { thinkingConfig: { thinkingBudget: 512 } } : {})
+            ...(modelName !== 'gemini-2.5-flash' ? { thinkingConfig: { thinkingBudget: hasImage ? 1024 : 512 } } : {})
           }
         };
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
@@ -539,7 +709,8 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
         const parsed = parseSupportAiJson(rawText);
         if (parsed && parsed.reply) {
           aiReply = sanitizeNoVipPrice(parsed.reply, lang);
-          aiEscalate = Boolean(parsed.escalate) || keywordEscalate;
+          aiVerdictType = normalizeVerdictType(parsed.verdictType);
+          aiEscalate = Boolean(parsed.escalate) || aiVerdictType === 'escalate_admin' || keywordEscalate;
           aiSummary = String(parsed.summary || cleanMsg).trim().slice(0, 220);
         }
         if (!aiReply) throw new Error(`${modelName} produced empty cleaned reply`);
@@ -566,21 +737,28 @@ async function askSupportAi(telegramId, userMessage, tgUser = null) {
     if (aiEscalate) {
       aiReply = lang === 'pt'
         ? 'Sua solicitação requer atenção de um administrador. Encaminhei sua mensagem ao admin ao vivo!'
-        : "Sizning murojaatingiz jonli admin tekshiruvini talab qiladi. Xabaringiz adminga yuborildi, tez orada javob olasiz!";
+        : (lang === 'en'
+          ? 'Your request requires a live admin review. I have forwarded your message to the admin team!'
+          : "Sizning murojaatingiz jonli admin tekshiruvini talab qiladi. Xabaringiz adminga yuborildi, tez orada javob olasiz!");
     } else {
       aiReply = lang === 'pt'
         ? 'No momento o assistente de IA está temporariamente indisponível. Consulte o Regulamento Oficial ou toque em «👨‍💻 Admin ao vivo».'
-        : "Hozircha AI yordamchi vaqtincha band. Rasmiy qoidalarni ko'rishingiz yoki «👨‍💻 Jonli adminga yozish» tugmasi orqali murojaat qoldirishingiz mumkin.";
+        : (lang === 'en'
+          ? 'The AI assistant is temporarily busy. Please check the Official Rules or tap «👨‍💻 Live Admin».'
+          : "Hozircha AI yordamchi vaqtincha band. Rasmiy qoidalarni ko'rishingiz yoki «👨‍💻 Jonli adminga yozish» tugmasi orqali murojaat qoldirishingiz mumkin.");
     }
   }
 
-  pushHistory(tgId, 'user', cleanMsg);
-  pushHistory(tgId, 'model', aiReply);
+  if (!isGroup) {
+    pushHistory(tgId, 'user', hasImage ? `[Skrinshot] ${cleanMsg}` : cleanMsg);
+    pushHistory(tgId, 'model', aiReply);
+  }
 
   return {
     limitReached: false,
     reply: aiReply,
     escalate: aiEscalate,
+    verdictType: aiVerdictType,
     summary: aiSummary || cleanMsg.slice(0, 180),
     modelUsed,
     used: usageAfter.count,
@@ -697,14 +875,24 @@ function formatSupportPlayerMention({ username, firstName, playerName, telegramI
 }
 
 /**
- * Extract an explicit round number mentioned by the user (UZ & PT-BR).
- * Examples: "9-tur", "8 turga", "15-tur natijasi", "rodada 9", "9ª rodada".
+ * Extract an explicit round number mentioned by the user (UZ, EN & PT-BR).
+ * Examples: "9-tur", "8 turga", "round 9", "9th round", "rodada 9", "9ª rodada".
  */
 function extractRequestedRound(text = '') {
   const s = String(text || '');
   const mUz = s.match(/(?:^|[^\d])(\d{1,2})\s*[-–]?\s*tur(?:da|ga|ni|ning|i)?\b/i);
   if (mUz) {
     const n = parseInt(mUz[1], 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 60) return n;
+  }
+  const mEn1 = s.match(/\bround\s*#?\s*(\d{1,2})\b/i);
+  if (mEn1) {
+    const n = parseInt(mEn1[1], 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 60) return n;
+  }
+  const mEn2 = s.match(/(?:^|[^\d])(\d{1,2})(?:st|nd|rd|th)\s*round\b/i);
+  if (mEn2) {
+    const n = parseInt(mEn2[1], 10);
     if (Number.isFinite(n) && n >= 1 && n <= 60) return n;
   }
   const mPt1 = s.match(/\brodada\s*#?\s*(\d{1,2})\b/i);
@@ -721,40 +909,40 @@ function extractRequestedRound(text = '') {
 }
 
 /**
- * Detect whether a user's message is asking to submit a match score (UZ & PT-BR).
- * Deliberately ignores W.O./technical win/dispute/complaint requests so those escalate to Live Admin.
+ * Detect whether a user's message is asking to submit a match score (UZ, EN & PT-BR).
+ * Deliberately ignores W.O./technical win/dispute/complaint requests so those go to the AI Judge / Live Admin.
  */
 function detectScoreSubmissionIntent(text = '', inPendingFlow = false) {
   const s = String(text || '').trim();
   if (!s) return false;
 
   // Never intercept technical win / dispute / complaint / rule questions as score entry
-  const isDisputeOrWo = /\b(texnik|w\.?o\.?|wo\b|nizo|bahsli|shikoyat|rad\s*et|raqib\s*kirmadi|kirmayapti|aldamchi|disputa|reclama[çc][aã]o|derrota\s*t[eé]cnica|vit[oó]ria\s*t[eé]cnica|advers[aá]rio\s*n[aã]o\s*(entrou|apareceu))\b/i.test(s);
+  const isDisputeOrWo = /\b(texnik|w\.?o\.?|wo\b|walkover|nizo|bahsli|shikoyat|rad\s*et|raqib\s*kirmadi|kirmayapti|yozmayapti|javob\s*bermayapti|internet\s*uzil|svet\s*o['’]?ch|aldamchi|dispute|complaint|opponent\s*not\s*(?:reply|respond|answer)|technical\s*(?:win|loss)|disputa|reclama[çc][aã]o|derrota\s*t[eé]cnica|vit[oó]ria\s*t[eé]cnica|advers[aá]rio\s*n[aã]o\s*(entrou|apareceu))\b/i.test(s);
   if (isDisputeOrWo) return false;
 
   // If user is already inside Step 1 ("write your score"), check for score or affirmative/cancel
   if (inPendingFlow) {
     if (/(?:^|[^\d])(\d{1,2})\s*[:\-–xX]\s*(\d{1,2})(?:$|[^\d])/.test(s)) return true;
-    if (/^(ha|xa|yes|sim|to['’]?g['’]?ri|aynan|shunday)\b/i.test(s)) return true;
+    if (/^(ha|xa|yes|yeah|sim|to['’]?g['’]?ri|aynan|shunday)\b/i.test(s)) return true;
     if (extractRequestedRound(s) !== null) return true;
   }
 
   // Question about HOW rules work (not requesting submission right now)
-  const isPureQuestion = /\b(qanday\s+(kirit|yoz|o['’]?yna)|qoidalar|reglament|como\s+(funciona|registrar|enviar)|quais\s+s[aã]o\s+as\s+regras)\b/i.test(s)
+  const isPureQuestion = /\b(qanday\s+(kirit|yoz|o['’]?yna)|qoidalar|reglament|how\s+(?:to|do\s+i)\s+(?:submit|enter|play)|rules|como\s+(funciona|registrar|enviar)|quais\s+s[aã]o\s+as\s+regras)\b/i.test(s)
     && !/(?:^|[^\d])(\d{1,2})\s*[:\-–xX]\s*(\d{1,2})(?:$|[^\d])/.test(s);
   if (isPureQuestion) return false;
 
-  // Explicit score entry command phrases (UZ & PT-BR)
-  if (/\b(natija(?:ni|m|mni)?\s*(?:kirit|yoz|qo['’]?y|saqla)|hisob(?:ni|im|imni)?\s*(?:kirit|yoz|qo['’]?y|saqla)|o['’]?yin\s*natija(?:si|sini)?\s*(?:kirit|yoz)|kiritib\s*ber|yozib\s*qo['’]?y|yozib\s*ber|registrar\s*(?:o\s*)?(?:placar|resultado)|lan[çc]ar\s*(?:o\s*)?(?:placar|resultado)|colocar\s*(?:o\s*)?(?:placar|resultado)|enviar\s*(?:o\s*)?(?:placar|resultado)|inserir\s*(?:o\s*)?(?:placar|resultado))\b/i.test(s)) {
+  // Explicit score entry command phrases (UZ, EN & PT-BR)
+  if (/\b(natija(?:ni|m|mni)?\s*(?:kirit|yoz|qo['’]?y|saqla)|hisob(?:ni|im|imni)?\s*(?:kirit|yoz|qo['’]?y|saqla)|o['’]?yin\s*natija(?:si|sini)?\s*(?:kirit|yoz)|kiritib\s*ber|yozib\s*qo['’]?y|yozib\s*ber|(?:submit|enter|record|log|save)\s*(?:my\s*|the\s*)?(?:score|result)|registrar\s*(?:o\s*)?(?:placar|resultado)|lan[çc]ar\s*(?:o\s*)?(?:placar|resultado)|colocar\s*(?:o\s*)?(?:placar|resultado)|enviar\s*(?:o\s*)?(?:placar|resultado)|inserir\s*(?:o\s*)?(?:placar|resultado))\b/i.test(s)) {
     return true;
   }
 
-  // Score pattern combined with match outcome or round mention (e.g., "3-1 yutdim", "2:2 durang", "9-tur 3-1", "ganhei 3-1")
+  // Score pattern combined with match outcome or round mention (e.g., "3-1 yutdim", "I won 3-1", "2:2 draw")
   const hasScorePair = /(?:^|[^\d])(\d{1,2})\s*[:\-–xX]\s*(\d{1,2})(?:$|[^\d])/.test(s);
   if (hasScorePair) {
-    const looksLikeTimeOrRange = /\b(soat|gacha|o['’]?rin|lugar|colocado|daqiqa|min|tur\s*davom|toshkent|hor[aá]rio)\b/i.test(s);
+    const looksLikeTimeOrRange = /\b(soat|gacha|o['’]?rin|lugar|colocado|daqiqa|min|tur\s*davom|toshkent|hor[aá]rio|tashkent|deadline|pm|am)\b/i.test(s);
     if (!looksLikeTimeOrRange) {
-      if (/\b(yutdim|yutdik|yutqazdim|yutqazdik|durang|g['’]?alaba|mag['’]?lub|o['’]?ynadik|bo['’]?ldi|hisob|natija|ganhei|venci|perdi|empatei|empate|placar|resultado|jogo|partida)\b/i.test(s) || extractRequestedRound(s) !== null) {
+      if (/\b(yutdim|yutdik|yutqazdim|yutqazdik|durang|g['’]?alaba|mag['’]?lub|o['’]?ynadik|bo['’]?ldi|hisob|natija|won|beat|lost|draw|drew|tied|score|result|match|ganhei|venci|perdi|empatei|empate|placar|resultado|jogo|partida)\b/i.test(s) || extractRequestedRound(s) !== null) {
         return true;
       }
     }
@@ -772,12 +960,14 @@ function detectScoreSubmissionIntent(text = '', inPendingFlow = false) {
  */
 function extractMatchScores(text = '', match = null, isHome = true) {
   const s = String(text || '');
-  // Strip explicit round tokens like "9-tur" so "9-tur" is never confused with a score
+  // Strip explicit round tokens like "9-tur" or "Round 9" so they are never confused with a score
   const cleaned = s
     .replace(/\b\d{1,2}\s*[-–]?\s*tur(?:da|ga|ni|ning|i)?\b/gi, ' ')
+    .replace(/\bround\s*#?\s*\d{1,2}\b/gi, ' ')
+    .replace(/\b\d{1,2}(?:st|nd|rd|th)\s*round\b/gi, ' ')
     .replace(/\b\d{1,2}\s*[ªa°]?\s*rodada\b/gi, ' ')
     .replace(/\brodada\s*#?\s*\d{1,2}\b/gi, ' ')
-    .replace(/\b\d{1,2}\s*:\s*\d{2}\s*(?:gacha|da|soat|utc|h)\b/gi, ' ');
+    .replace(/\b\d{1,2}\s*:\s*\d{2}\s*(?:gacha|da|soat|utc|h|pm|am)\b/gi, ' ');
 
   const scoreMatch = cleaned.match(/(?:^|[^\d])(\d{1,2})\s*[:\-–xX]\s*(\d{1,2})(?:$|[^\d])/);
   if (!scoreMatch) return null;
@@ -838,8 +1028,8 @@ function extractMatchScores(text = '', match = null, isHome = true) {
   }
 
   // 2. Win/Loss verbs
-  const saidWon = /\b(yutdim|yutdik|g['’]?alaba|ganhei|venci)\b/i.test(lower);
-  const saidLost = /\b(yutqazdim|yutqazdik|mag['’]?lub|perdi)\b/i.test(lower);
+  const saidWon = /\b(yutdim|yutdik|g['’]?alaba|won|beat|ganhei|venci)\b/i.test(lower);
+  const saidLost = /\b(yutqazdim|yutqazdik|mag['’]?lub|lost|perdi)\b/i.test(lower);
 
   let myScore = n1;
   let oppScore = n2;
@@ -882,6 +1072,8 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
   const tgId = String(telegramId || '').trim();
   const userLang = lang || (dbRef ? 'uz' : getUserLang(database, tgId));
   const isPt = userLang === 'pt';
+  const isEn = userLang === 'en';
+  const pick = (uz, en, pt) => (isPt ? pt : (isEn ? en : uz));
 
   const part = getLeagueAndParticipantForSupport(database, tgId);
   if (!part) {
@@ -889,9 +1081,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       ok: false,
       code: 'NOT_REGISTERED',
       stage: 'rejected',
-      htmlReply: isPt
-        ? `❌ <b>Você ainda não está inscrito em nenhuma liga ativa.</b>\n\nPara registrar resultados, entre primeiro em uma liga pelo Mini App.`
-        : `❌ <b>Siz hali faol ligada ro'yxatdan o'tmagansiz.</b>\n\nNatija kiritish uchun avval Mini App orqali ligaga qo'shiling.`
+      htmlReply: pick(
+        `❌ <b>Siz hali faol ligada ro'yxatdan o'tmagansiz.</b>\n\nNatija kiritish uchun avval Mini App orqali ligaga qo'shiling.`,
+        `❌ <b>You are not registered in an active league yet.</b>\n\nJoin a league via the Mini App first to submit scores.`,
+        `❌ <b>Você ainda não está inscrito em nenhuma liga ativa.</b>\n\nPara registrar resultados, entre primeiro em uma liga pelo Mini App.`
+      )
     };
   }
 
@@ -917,9 +1111,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       stage: 'rejected',
       requestedRound: targetRound,
       currentRound,
-      htmlReply: isPt
-        ? `❌ <b>A ${targetRound}ª rodada ainda não foi aberta (fechada).</b>\n\nNão é possível registrar resultado em rodada fechada! No momento apenas a <b>${currentRound}ª rodada</b> está aberta.`
-        : `❌ <b>${targetRound}-tur hali ochilmagan (yopiq).</b>\n\nYopiq turga natija kiritish mumkin emas! Hozir faqat <b>${currentRound}-tur</b> ochiq.`
+      htmlReply: pick(
+        `❌ <b>${targetRound}-tur hali ochilmagan (yopiq).</b>\n\nYopiq turga natija kiritish mumkin emas! Hozir faqat <b>${currentRound}-tur</b> ochiq.`,
+        `❌ <b>Round ${targetRound} is not open yet (closed).</b>\n\nYou cannot submit scores for a closed round! Only <b>Round ${currentRound}</b> is currently open.`,
+        `❌ <b>A ${targetRound}ª rodada ainda não foi aberta (fechada).</b>\n\nNão é possível registrar resultado em rodada fechada! No momento apenas a <b>${currentRound}ª rodada</b> está aberta.`
+      )
     };
   }
 
@@ -930,9 +1126,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       stage: 'rejected',
       requestedRound: targetRound,
       currentRound,
-      htmlReply: isPt
-        ? `❌ <b>A ${targetRound}ª rodada está fechada no momento.</b>\n\nNão é possível registrar resultado em rodada fechada! Aguarde o admin abrir a próxima rodada (rodada atual: <b>${currentRound}ª rodada</b>).`
-        : `❌ <b>${targetRound}-tur hali ochilmagan (yopiq).</b>\n\nYopiq turga natija kiritish mumkin emas! Hozirgi holatda faqat faol ochiq turga natija kiritiladi (joriy tur: <b>${currentRound}-tur</b>).`
+      htmlReply: pick(
+        `❌ <b>${targetRound}-tur hali ochilmagan (yopiq).</b>\n\nYopiq turga natija kiritish mumkin emas! Hozirgi holatda faqat faol ochiq turga natija kiritiladi (joriy tur: <b>${currentRound}-tur</b>).`,
+        `❌ <b>Round ${targetRound} is currently closed.</b>\n\nYou cannot submit results in a closed round! Wait for an admin to open the next round (current round: <b>Round ${currentRound}</b>).`,
+        `❌ <b>A ${targetRound}ª rodada está fechada no momento.</b>\n\nNão é possível registrar resultado em rodada fechada! Aguarde o admin abrir a próxima rodada (rodada atual: <b>${currentRound}ª rodada</b>).`
+      )
     };
   }
 
@@ -963,9 +1161,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       stage: 'rejected',
       requestedRound: targetRound,
       currentRound,
-      htmlReply: isPt
-        ? `ℹ️ Na <b>${targetRound}ª rodada</b> você não tem partida agendada (ou está de folga nesta rodada).`
-        : `ℹ️ Sizda <b>${targetRound}-tur</b> uchun belgilangan uchrashuv topilmadi (yoki bu turda dam olasiz).`
+      htmlReply: pick(
+        `ℹ️ Sizda <b>${targetRound}-tur</b> uchun belgilangan uchrashuv topilmadi (yoki bu turda dam olasiz).`,
+        `ℹ️ You have no scheduled match in <b>Round ${targetRound}</b> (or you have a BYE this round).`,
+        `ℹ️ Na <b>${targetRound}ª rodada</b> você não tem partida agendada (ou está de folga nesta rodada).`
+      )
     };
   }
 
@@ -981,9 +1181,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       code: 'ALREADY_FINISHED',
       stage: 'rejected',
       match,
-      htmlReply: isPt
-        ? `✅ <b>O resultado da ${match.round}ª rodada já foi registrado e confirmado</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).\n\nNão é possível registrar novamente. Se houver algum erro no placar, toque no botão «👨‍💻 Falar com Admin ao vivo».`
-        : `✅ <b>${match.round}-tur natijangiz allaqachon kiritilgan va tasdiqlangan</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).\n\nQayta kiritib bo'lmaydi. Agar hisobda xatolik bo'lsa, «👨‍💻 Jonli adminga yozish» tugmasini bosing.`
+      htmlReply: pick(
+        `✅ <b>${match.round}-tur natijangiz allaqachon kiritilgan va tasdiqlangan</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).\n\nQayta kiritib bo'lmaydi. Agar hisobda xatolik bo'lsa, «👨‍💻 Jonli adminga yozish» tugmasini bosing.`,
+        `✅ <b>Your Round ${match.round} result is already submitted and confirmed</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).\n\nIt cannot be re-submitted. If there's a mistake, tap «👨‍💻 Live Admin».`,
+        `✅ <b>O resultado da ${match.round}ª rodada já foi registrado e confirmado</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).\n\nNão é possível registrar novamente. Se houver algum erro no placar, toque no botão «👨‍💻 Falar com Admin ao vivo».`
+      )
     };
   }
 
@@ -993,9 +1195,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       code: 'ALREADY_SUBMITTED',
       stage: 'rejected',
       match,
-      htmlReply: isPt
-        ? `⏳ <b>O resultado da ${match.round}ª rodada</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) já foi enviado e aguarda a confirmação do adversário.`
-        : `⏳ <b>${match.round}-tur natijasi</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) allaqachon kiritilgan va raqib tasdig'ini kutyapti.`
+      htmlReply: pick(
+        `⏳ <b>${match.round}-tur natijasi</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) allaqachon kiritilgan va raqib tasdig'ini kutyapti.`,
+        `⏳ <b>Round ${match.round} result</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) has already been submitted and is waiting for your opponent's confirmation.`,
+        `⏳ <b>O resultado da ${match.round}ª rodada</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) já foi enviado e aguarda a confirmação do adversário.`
+      )
     };
   }
 
@@ -1006,9 +1210,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       stage: 'rejected',
       match,
       escalateSuggested: true,
-      htmlReply: isPt
-        ? `⚠️ A partida da <b>${match.round}ª rodada</b> (<b>${homeClub} vs ${awayClub}</b>) está em <b>disputa</b>.\n\nAguarde a decisão do admin ou toque em «👨‍💻 Falar com Admin ao vivo».`
-        : `⚠️ <b>${match.round}-tur</b> uchrashuvi (<b>${homeClub} vs ${awayClub}</b>) hozir <b>bahsli (nizo)</b> holatda.\n\nYechim uchun «👨‍💻 Jonli adminga yozish» tugmasini bosing.`
+      htmlReply: pick(
+        `⚠️ <b>${match.round}-tur</b> uchrashuvi (<b>${homeClub} vs ${awayClub}</b>) hozir <b>bahsli (nizo)</b> holatda.\n\nYechim uchun «👨‍💻 Jonli adminga yozish» tugmasini bosing.`,
+        `⚠️ Your <b>Round ${match.round}</b> match (<b>${homeClub} vs ${awayClub}</b>) is currently <b>disputed</b>.\n\nWait for admin review or tap «👨‍💻 Live Admin».`,
+        `⚠️ A partida da <b>${match.round}ª rodada</b> (<b>${homeClub} vs ${awayClub}</b>) está em <b>disputa</b>.\n\nAguarde a decisão do admin ou toque em «👨‍💻 Falar com Admin ao vivo».`
+      )
     };
   }
 
@@ -1018,9 +1224,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       code: 'MATCH_CANCELLED',
       stage: 'rejected',
       match,
-      htmlReply: isPt
-        ? `🚫 A partida da <b>${match.round}ª rodada</b> (<b>${homeClub} vs ${awayClub}</b>) foi cancelada.`
-        : `🚫 <b>${match.round}-tur</b> uchrashuvi (<b>${homeClub} vs ${awayClub}</b>) bekor qilingan.`
+      htmlReply: pick(
+        `🚫 <b>${match.round}-tur</b> uchrashuvi (<b>${homeClub} vs ${awayClub}</b>) bekor qilingan.`,
+        `🚫 Your <b>Round ${match.round}</b> match (<b>${homeClub} vs ${awayClub}</b>) has been cancelled.`,
+        `🚫 A partida da <b>${match.round}ª rodada</b> (<b>${homeClub} vs ${awayClub}</b>) foi cancelada.`
+      )
     };
   }
 
@@ -1032,9 +1240,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       stage: 'rejected',
       requestedRound: match.round,
       currentRound,
-      htmlReply: isPt
-        ? `❌ <b>A ${match.round}ª rodada já foi encerrada (fechada).</b>\n\nNo momento apenas a <b>${currentRound}ª rodada</b> está aberta para envio de placar. Se precisar ajustar uma rodada anterior, toque em «👨‍💻 Falar com Admin ao vivo».`
-        : `❌ <b>${match.round}-tur yopilgan.</b>\n\nHozir faqat joriy <b>${currentRound}-tur</b> ochiq. Eski tur bo'yicha yordam kerak bo'lsa «👨‍💻 Jonli adminga yozish» tugmasini bosing.`
+      htmlReply: pick(
+        `❌ <b>${match.round}-tur yopilgan.</b>\n\nHozir faqat joriy <b>${currentRound}-tur</b> ochiq. Eski tur bo'yicha yordam kerak bo'lsa «👨‍💻 Jonli adminga yozish» tugmasini bosing.`,
+        `❌ <b>Round ${match.round} is already closed.</b>\n\nOnly <b>Round ${currentRound}</b> is currently open for score entry. For an earlier round, tap «👨‍💻 Live Admin».`,
+        `❌ <b>A ${match.round}ª rodada já foi encerrada (fechada).</b>\n\nNo momento apenas a <b>${currentRound}ª rodada</b> está aberta para envio de placar. Se precisar ajustar uma rodada anterior, toque em «👨‍💻 Falar com Admin ao vivo».`
+      )
     };
   }
 
@@ -1044,9 +1254,11 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
       code: 'MATCH_NOT_SCHEDULED',
       stage: 'rejected',
       match,
-      htmlReply: isPt
-        ? `ℹ️ Esta partida da <b>${match.round}ª rodada</b> está com status <b>${escapeHtml(match.status)}</b>. Para alterar, fale com o admin ao vivo.`
-        : `ℹ️ <b>${match.round}-tur</b> o'yiningiz hozir <b>${escapeHtml(match.status)}</b> holatida. Zarur bo'lsa «👨‍💻 Jonli adminga yozish» tugmasini bosing.`
+      htmlReply: pick(
+        `ℹ️ <b>${match.round}-tur</b> o'yiningiz hozir <b>${escapeHtml(match.status)}</b> holatida. Zarur bo'lsa «👨‍💻 Jonli adminga yozish» tugmasini bosing.`,
+        `ℹ️ Your <b>Round ${match.round}</b> match is currently in status <b>${escapeHtml(match.status)}</b>. Contact Live Admin if you need help.`,
+        `ℹ️ Esta partida da <b>${match.round}ª rodada</b> está com status <b>${escapeHtml(match.status)}</b>. Para alterar, fale com o admin ao vivo.`
+      )
     };
   }
 
@@ -1066,16 +1278,23 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
   // Step 1: Ask player to confirm opponent & enter score
   if (!scores) {
     const screenshotLine = screenshotUrl
-      ? (isPt ? `\n\n📸 <i>Print recebido e salvo para esta partida!</i>` : `\n\n📸 <i>Skrinshot qabul qilindi va ushbu o'yinga biriktirildi!</i>`)
+      ? pick(
+        `\n\n📸 <i>Skrinshot qabul qilindi va ushbu o'yinga biriktirildi!</i>`,
+        `\n\n📸 <i>Screenshot received and attached to this match!</i>`,
+        `\n\n📸 <i>Print recebido e salvo para esta partida!</i>`
+      )
       : '';
-    const htmlReply = isPt
-      ? `Siz <b>Liga ${escapeHtml(leagueCode)} — ${myClub}</b>.`
-          .replace('Siz ', 'Você joga pela ') +
-        `\n\nSeu adversário na <b>${match.round}ª rodada</b> atual: <b>${oppClub}</b> (${oppMention}).${screenshotLine}\n\n` +
-        `A partida foi mesmo contra esse adversário? Se <b>Sim</b>, escreva o placar (exemplo: <code>3-1</code> — primeiro os seus gols, ou <code>${homeClub} 3-1 ${awayClub}</code>).`
-      : `Siz <b>${escapeHtml(leagueCode)} Liga — ${myClub}</b> jamoasisiz.\n\n` +
+    const htmlReply = pick(
+      `Siz <b>${escapeHtml(leagueCode)} Liga — ${myClub}</b> jamoasisiz.\n\n` +
         `Joriy <b>${match.round}-tur</b>dagi raqibingiz: <b>${oppClub}</b> (${oppMention}).${screenshotLine}\n\n` +
-        `O'yin aynan shu raqib bilan bo'ldimi? Agar <b>Ha</b> bo'lsa, hisobni yozing (masalan: <code>3-1</code> — birinchi sizning golingiz, yoki <code>${homeClub} 3-1 ${awayClub}</code>).`;
+        `O'yin aynan shu raqib bilan bo'ldimi? Agar <b>Ha</b> bo'lsa, hisobni yozing (masalan: <code>3-1</code> — birinchi sizning golingiz, yoki <code>${homeClub} 3-1 ${awayClub}</code>).`,
+      `You are <b>League ${escapeHtml(leagueCode)} — ${myClub}</b>.\n\n` +
+        `Your current <b>Round ${match.round}</b> opponent: <b>${oppClub}</b> (${oppMention}).${screenshotLine}\n\n` +
+        `Was your match against this opponent? If <b>Yes</b>, reply with the score (e.g. <code>3-1</code> — your goals first, or <code>${homeClub} 3-1 ${awayClub}</code>).`,
+      `Você joga pela <b>Liga ${escapeHtml(leagueCode)} — ${myClub}</b>.\n\n` +
+        `Seu adversário na <b>${match.round}ª rodada</b> atual: <b>${oppClub}</b> (${oppMention}).${screenshotLine}\n\n` +
+        `A partida foi mesmo contra esse adversário? Se <b>Sim</b>, escreva o placar (exemplo: <code>3-1</code> — primeiro os seus gols, ou <code>${homeClub} 3-1 ${awayClub}</code>).`
+    );
 
     return {
       ok: true,
@@ -1091,16 +1310,20 @@ function evaluateAiMatchSubmission(telegramId, { rawText = '', requestedRound = 
   // Step 2: Show Home vs Away scoreboard clearly with inline confirmation buttons!
   const { homeScore, awayScore } = scores;
   const screenshotTag = screenshotUrl
-    ? (isPt ? `\n📸 <i>Print anexado</i>\n` : `\n📸 <i>Skrinshot biriktirilgan</i>\n`)
+    ? pick(`\n📸 <i>Skrinshot biriktirilgan</i>\n`, `\n📸 <i>Screenshot attached</i>\n`, `\n📸 <i>Print anexado</i>\n`)
     : '';
 
-  const htmlReply = isPt
-    ? `📋 <b>Confira e confirme (${match.round}ª rodada):</b>\n\n` +
+  const htmlReply = pick(
+    `📋 <b>Tekshirib tasdiqlang (${match.round}-tur):</b>\n\n` +
+      `<b>${homeClub}</b>  <b>${homeScore} : ${awayScore}</b>  <b>${awayClub}</b>\n${screenshotTag}\n` +
+      `Natijani bazaga kiritaymi?`,
+    `📋 <b>Please review and confirm (Round ${match.round}):</b>\n\n` +
+      `<b>${homeClub}</b>  <b>${homeScore} : ${awayScore}</b>  <b>${awayClub}</b>\n${screenshotTag}\n` +
+      `Submit this result now?`,
+    `📋 <b>Confira e confirme (${match.round}ª rodada):</b>\n\n` +
       `<b>${homeClub}</b>  <b>${homeScore} : ${awayScore}</b>  <b>${awayClub}</b>\n${screenshotTag}\n` +
       `Posso registrar este resultado no sistema?`
-    : `📋 <b>Tekshirib tasdiqlang (${match.round}-tur):</b>\n\n` +
-      `<b>${homeClub}</b>  <b>${homeScore} : ${awayScore}</b>  <b>${awayClub}</b>\n${screenshotTag}\n` +
-      `Natijani bazaga kiritaymi?`;
+  );
 
   return {
     ok: true,
@@ -1126,6 +1349,8 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
   const tgId = String(telegramId || '').trim();
   const userLang = lang || (dbRef ? 'uz' : getUserLang(database, tgId));
   const isPt = userLang === 'pt';
+  const isEn = userLang === 'en';
+  const pick = (uz, en, pt) => (isPt ? pt : (isEn ? en : uz));
 
   const mId = parseInt(matchId, 10);
   const hScore = parseInt(homeScore, 10);
@@ -1135,9 +1360,7 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
     return {
       ok: false,
       code: 'INVALID_INPUT',
-      htmlReply: isPt
-        ? '❌ Placar ou partida inválidos.'
-        : "❌ Noto'g'ri hisob yoki uchrashuv raqami."
+      htmlReply: pick("❌ Noto'g'ri hisob yoki uchrashuv raqami.", '❌ Invalid score or match ID.', '❌ Placar ou partida inválidos.')
     };
   }
 
@@ -1165,7 +1388,7 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
       return {
         ok: false,
         code: 'MATCH_NOT_FOUND',
-        htmlReply: isPt ? '❌ Partida não encontrada.' : '❌ Uchrashuv topilmadi.'
+        htmlReply: pick('❌ Uchrashuv topilmadi.', '❌ Match not found.', '❌ Partida não encontrada.')
       };
     }
 
@@ -1175,9 +1398,11 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
       return {
         ok: false,
         code: 'NOT_PARTICIPANT',
-        htmlReply: isPt
-          ? '⛔ Apenas os dois jogadores desta partida podem registrar o placar.'
-          : '⛔ Faqat shu uchrashuv ishtirokchilari natija kirita oladi.'
+        htmlReply: pick(
+          '⛔ Faqat shu uchrashuv ishtirokchilari natija kirita oladi.',
+          '⛔ Only the two players in this match can submit the score.',
+          '⛔ Apenas os dois jogadores desta partida podem registrar o placar.'
+        )
       };
     }
 
@@ -1196,9 +1421,11 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
       return {
         ok: false,
         code: 'ROUND_NOT_OPEN',
-        htmlReply: isPt
-          ? `❌ <b>A ${match.round}ª rodada está fechada.</b>\n\nNão é possível registrar resultado em rodada fechada! Rodada aberta atual: <b>${curRound}ª rodada</b>.`
-          : `❌ <b>${match.round}-tur hali ochilmagan (yopiq).</b>\n\nYopiq turga natija kiritish mumkin emas! Hozir faqat <b>${curRound}-tur</b> ochiq.`
+        htmlReply: pick(
+          `❌ <b>${match.round}-tur hali ochilmagan (yopiq).</b>\n\nYopiq turga natija kiritish mumkin emas! Hozir faqat <b>${curRound}-tur</b> ochiq.`,
+          `❌ <b>Round ${match.round} is closed.</b>\n\nYou cannot submit a result for a closed round! Current open round: <b>Round ${curRound}</b>.`,
+          `❌ <b>A ${match.round}ª rodada está fechada.</b>\n\nNão é possível registrar resultado em rodada fechada! Rodada aberta atual: <b>${curRound}ª rodada</b>.`
+        )
       };
     }
 
@@ -1207,9 +1434,11 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
       return {
         ok: false,
         code: 'ALREADY_FINISHED',
-        htmlReply: isPt
-          ? `✅ <b>O resultado da ${match.round}ª rodada já foi confirmado</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).`
-          : `✅ <b>${match.round}-tur natijangiz allaqachon kiritilgan va tasdiqlangan</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).`
+        htmlReply: pick(
+          `✅ <b>${match.round}-tur natijangiz allaqachon kiritilgan va tasdiqlangan</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).`,
+          `✅ <b>Round ${match.round} result is already confirmed</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).`,
+          `✅ <b>O resultado da ${match.round}ª rodada já foi confirmado</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>).`
+        )
       };
     }
 
@@ -1217,9 +1446,11 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
       return {
         ok: false,
         code: 'ALREADY_SUBMITTED',
-        htmlReply: isPt
-          ? `⏳ <b>O resultado da ${match.round}ª rodada</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) já foi enviado e aguarda a confirmação do adversário.`
-          : `⏳ <b>${match.round}-tur natijasi</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) allaqachon kiritilgan va raqib tasdig'ini kutyapti.`
+        htmlReply: pick(
+          `⏳ <b>${match.round}-tur natijasi</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) allaqachon kiritilgan va raqib tasdig'ini kutyapti.`,
+          `⏳ <b>Round ${match.round} result</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) is already submitted and waiting for opponent confirmation.`,
+          `⏳ <b>O resultado da ${match.round}ª rodada</b> (<b>${homeClub} ${match.home_score}:${match.away_score} ${awayClub}</b>) já foi enviado e aguarda a confirmação do adversário.`
+        )
       };
     }
 
@@ -1227,9 +1458,11 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
       return {
         ok: false,
         code: 'MATCH_NOT_SCHEDULED',
-        htmlReply: isPt
-          ? `❌ Esta partida não está mais disponível para envio (status: ${escapeHtml(match.status)}).`
-          : `❌ Bu uchrashuvga natija kiritib bo'lmaydi (holat: ${escapeHtml(match.status)}).`
+        htmlReply: pick(
+          `❌ Bu uchrashuvga natija kiritib bo'lmaydi (holat: ${escapeHtml(match.status)}).`,
+          `❌ This match is no longer open for score entry (status: ${escapeHtml(match.status)}).`,
+          `❌ Esta partida não está mais disponível para envio (status: ${escapeHtml(match.status)}).`
+        )
       };
     }
 
@@ -1270,9 +1503,11 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
       awayScore: aScore,
       status: 'submitted',
       screenshotUrl: finalScreenshot,
-      htmlReply: isPt
-        ? `✅ <b>Resultado da ${match.round}ª rodada</b> (<b>${homeClub} ${hScore}:${aScore} ${awayClub}</b>) registrado!\n\nAssim que seu adversário confirmar, o placar entrará automaticamente na tabela.`
-        : `✅ <b>${match.round}-tur natijasi</b> (<b>${homeClub} ${hScore}:${aScore} ${awayClub}</b>) kiritildi!\n\nRaqibingiz tasdiqlashi bilan turnir jadvaliga tushadi.`
+      htmlReply: pick(
+        `✅ <b>${match.round}-tur natijasi</b> (<b>${homeClub} ${hScore}:${aScore} ${awayClub}</b>) kiritildi!\n\nRaqibingiz tasdiqlashi bilan turnir jadvaliga tushadi.`,
+        `✅ <b>Round ${match.round} result</b> (<b>${homeClub} ${hScore}:${aScore} ${awayClub}</b>) submitted!\n\nAs soon as your opponent confirms, it will appear on the standings.`,
+        `✅ <b>Resultado da ${match.round}ª rodada</b> (<b>${homeClub} ${hScore}:${aScore} ${awayClub}</b>) registrado!\n\nAssim que seu adversário confirmar, o placar entrará automaticamente na tabela.`
+      )
     };
   })();
 
@@ -1309,11 +1544,16 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
 module.exports = {
   DAILY_LIMIT,
   GEMINI_MODEL_CHAIN,
+  VALID_VERDICT_TYPES,
+  PES_COMMAND_REGEX,
+  parsePesCommand,
   getTashkentDateKey,
   getDailyUsage,
   incrementDailyUsage,
+  formatDeadlineTashkent,
   buildPlayerContext,
   detectEscalationKeyword,
+  sanitizeNoVipPrice,
   detectScoreSubmissionIntent,
   extractRequestedRound,
   extractMatchScores,

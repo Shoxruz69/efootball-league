@@ -425,7 +425,7 @@ async function checkDailyTashkentReminders(nowDate = new Date()) {
           const lang = getUserLang(db, tg);
           const oppTag = formatClubWithUserHtml(rec.opp);
           const agreedVal = m.agreed_time
-            ? (m.agreed_time === 'now' ? (lang === 'pt' ? 'Agora' : 'Hozir') : String(m.agreed_time))
+            ? (m.agreed_time === 'now' ? (lang === 'pt' ? 'Agora' : (lang === 'en' ? 'Now' : 'Hozir')) : String(m.agreed_time))
             : '';
           const agreedLine = agreedVal
             ? t(lang, 'bot.reminderAgreedLine', { time: escapeHtml(agreedVal) })

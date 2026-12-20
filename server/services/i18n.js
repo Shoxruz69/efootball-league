@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 
 const LOCALES_DIR = path.join(__dirname, '..', '..', 'locales');
-const SUPPORTED_LANGS = ['uz', 'pt'];
+const SUPPORTED_LANGS = ['uz', 'en', 'pt'];
 const DEFAULT_LANG = 'uz';
 
 const cache = {};
@@ -24,6 +24,7 @@ function loadLocale(lang) {
 function normalizeLang(raw) {
   const s = String(raw || '').trim().toLowerCase();
   if (s === 'pt' || s.startsWith('pt-') || s.startsWith('pt_')) return 'pt';
+  if (s === 'en' || s.startsWith('en-') || s.startsWith('en_')) return 'en';
   return DEFAULT_LANG;
 }
 

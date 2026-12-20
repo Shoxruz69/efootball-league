@@ -19,7 +19,17 @@ const { t, getUserLang } = require('../services/i18n');
 const ALLOWED_TIME_SLOTS = ['now', '16:00', '17:00', '18:00', '19:00', '20:00', '21:00', '22:00'];
 
 function formatTimeSlotLabel(slot, lang = 'uz') {
-  return slot === 'now' ? (lang === 'pt' ? 'Agora' : 'Hozir') : String(slot || '');
+  if (slot !== 'now') return String(slot || '');
+  if (lang === 'pt') return 'Agora';
+  if (lang === 'en') return 'Now';
+  return 'Hozir';
+}
+
+function formatLeagueLabel(code, lang = 'uz') {
+  const c = String(code || 'A').toUpperCase();
+  if (lang === 'pt') return `Liga ${c}`;
+  if (lang === 'en') return `League ${c}`;
+  return `${c} Liga`;
 }
 
 // Ping opponent via Telegram bot (for opponents without @username or direct call-out)
@@ -469,189 +479,28 @@ router.get('/table/standings', (req, res) => {
   }
 });
 
-// Mutual match postponement vote (both players click "O'yinni qoldirish" -> status = 'postponed')
+// Mutual player postponement is disabled: matches can ONLY be postponed by admins.
 router.post('/:id/postpone-vote', requireAuth, async (req, res) => {
   try {
-    const matchId = parseInt(req.params.id, 10);
-    if (!Number.isFinite(matchId)) {
-      return res.status(400).json({ success: false, message: "Noto'g'ri uchrashuv ID." });
-    }
-
     const telegramId = String(req.telegramUser?.id || '').trim();
-    const cancelVote = Boolean(req.body?.cancel);
-
-    const match = db.prepare(`
-      SELECT
-        m.*,
-        l.code as league_code, l.name as league_name, l.current_round as league_current_round,
-        h.player_name as home_name, h.club_name as home_club, h.telegram_id as home_tg,
-        a.player_name as away_name, a.club_name as away_club, a.telegram_id as away_tg
-      FROM matches m
-      JOIN leagues l ON m.league_id = l.id
-      JOIN participants h ON m.home_participant_id = h.id
-      JOIN participants a ON m.away_participant_id = a.id
-      WHERE m.id = ?
-    `).get(matchId);
-
-    if (!match) {
-      return res.status(404).json({ success: false, message: 'Uchrashuv topilmadi.' });
-    }
-
-    const isHome = Boolean(telegramId && String(match.home_tg) === telegramId);
-    const isAway = Boolean(telegramId && String(match.away_tg) === telegramId);
-
-    if (!isHome && !isAway) {
-      return res.status(403).json({
-        success: false,
-        message: "O'yinni qoldirish tugmasini faqat shu uchrashuvdagi ikki o'yinchi bosa oladi."
-      });
-    }
-
-    if (match.status === 'finished' || match.status === 'cancelled') {
-      return res.status(400).json({
-        success: false,
-        message: "Yakunlangan yoki bekor qilingan o'yinni qoldirib bo'lmaydi."
-      });
-    }
-
-    if (match.status === 'postponed') {
-      return res.json({
-        success: true,
-        postponed: true,
-        home_postpone_req: 1,
-        away_postpone_req: 1,
-        message: "Bu o'yin allaqachon qoldirilgan."
-      });
-    }
-
-    let nextHomeReq = Number(match.home_postpone_req) ? 1 : 0;
-    let nextAwayReq = Number(match.away_postpone_req) ? 1 : 0;
-
-    if (isHome) nextHomeReq = cancelVote ? 0 : 1;
-    if (isAway) nextAwayReq = cancelVote ? 0 : 1;
-
-    const leagueLabel = `${(match.league_code || 'A').toUpperCase()} Liga`;
-    const homeLabel = match.home_club || match.home_name || 'Mezbon';
-    const awayLabel = match.away_club || match.away_name || 'Mehmon';
-    const myLabel = isHome ? homeLabel : awayLabel;
-    const oppTg = isHome ? String(match.away_tg || '') : String(match.home_tg || '');
-
-    if (nextHomeReq === 1 && nextAwayReq === 1) {
-      // BOTH players agreed -> officially postpone the match!
-      db.prepare(`
-        UPDATE matches
-        SET status = 'postponed',
-            home_score = NULL,
-            away_score = NULL,
-            home_confirmed = 0,
-            away_confirmed = 0,
-            home_postpone_req = 1,
-            away_postpone_req = 1,
-            updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `).run(matchId);
-
-      checkAndAdvanceRound(match.league_id);
-      broadcast({ type: 'standings_updated', leagueId: match.league_id });
-      if (typeof broadcastMatchEvent === 'function') {
-        broadcastMatchEvent(matchId, {
-          status: 'postponed',
-          home_score: null,
-          away_score: null,
-          home_postpone_req: 1,
-          away_postpone_req: 1
-        });
-      }
-
-      // Notify BOTH players (in their preferred language) & ALL admins
-      const leagueCodeUpper = (match.league_code || 'A').toUpperCase();
-      for (const tgId of [match.home_tg, match.away_tg]) {
-        const tgStr = String(tgId || '').trim();
-        if (!/^\d+$/.test(tgStr)) continue;
-        const pLang = getUserLang(db, tgStr);
-        const pLeague = pLang === 'pt' ? `Liga ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`;
-        const playerMsg = t(pLang, 'bot.postponeAgreedPlayer', {
-          league: escapeHtml(pLeague),
-          round: match.round,
-          home: escapeHtml(homeLabel),
-          away: escapeHtml(awayLabel)
-        });
-        const appBtn = config.miniAppUrl && config.miniAppUrl.startsWith('https://')
-          ? { inline_keyboard: [[createAppButton(t(pLang, 'bot.openMatchesBtn'), config.miniAppUrl)]] }
-          : null;
-        sendTelegramNotification(tgStr, playerMsg, appBtn).catch(() => {});
-      }
-
-      const adminMsg =
-        `⏸ <b>O'yin qoldirildi (${escapeHtml(leagueLabel)} • ${match.round}-tur)</b>\n\n` +
-        `⚔️ <b>${escapeHtml(homeLabel)}</b> vs <b>${escapeHtml(awayLabel)}</b>\n` +
-        `📌 Sabab: Har ikki o'yinchi o'yinni qoldirish tugmasini bosdi.\n` +
-        `Admin Panel -> Turlar va Hisob bo'limida ko'rishingiz mumkin.`;
-      const adminBtn = config.miniAppUrl && config.miniAppUrl.startsWith('https://')
-        ? { inline_keyboard: [[createAppButton('⚙️ Admin Panelni ochish', `${config.miniAppUrl}?tab=admin`)]] }
-        : null;
-
-      for (const aId of (config.adminId || [])) {
-        if (/^\d+$/.test(String(aId))) {
-          sendTelegramNotification(String(aId), adminMsg, adminBtn).catch(() => {});
-        }
-      }
-
-      return res.json({
-        success: true,
-        postponed: true,
-        waitingOpponent: false,
-        home_postpone_req: 1,
-        away_postpone_req: 1,
-        message: "Har ikki o'yinchi roziligi bilan o'yin qoldirildi!"
-      });
-    }
-
-    // Only 1 player voted (or withdrew vote)
-    db.prepare(`
-      UPDATE matches
-      SET home_postpone_req = ?,
-          away_postpone_req = ?,
-          updated_at = CURRENT_TIMESTAMP
-      WHERE id = ?
-    `).run(nextHomeReq, nextAwayReq, matchId);
-
-    if (typeof broadcastMatchEvent === 'function') {
-      broadcastMatchEvent(matchId, {
-        status: match.status,
-        home_postpone_req: nextHomeReq,
-        away_postpone_req: nextAwayReq
-      });
-    }
-
-    if (!cancelVote && /^\d+$/.test(oppTg)) {
-      const oppLang = getUserLang(db, oppTg);
-      const leagueCodeUpper = (match.league_code || 'A').toUpperCase();
-      const oppLeague = oppLang === 'pt' ? `Liga ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`;
-      const oppMsg = t(oppLang, 'bot.postponeRequestedOpp', {
-        league: escapeHtml(oppLeague),
-        round: match.round,
-        requester: escapeHtml(myLabel)
-      });
-      const oppBtn = config.miniAppUrl && config.miniAppUrl.startsWith('https://')
-        ? { inline_keyboard: [[createAppButton(t(oppLang, 'bot.openMatchBtn'), `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]] }
-        : null;
-      sendTelegramNotification(oppTg, oppMsg, oppBtn).catch(() => {});
-    }
-
-    return res.json({
-      success: true,
-      postponed: false,
-      waitingOpponent: !cancelVote,
-      home_postpone_req: nextHomeReq,
-      away_postpone_req: nextAwayReq,
-      message: cancelVote
-        ? "O'yinni qoldirish so'rovingiz bekor qilindi."
-        : "So'rovingiz yuborildi (1/2). Raqibingiz ham 'O'yinni qoldirish' tugmasini bossa o'yin qoldiriladi."
+    const userLang = getUserLang(db, telegramId);
+    const forbiddenMessages = {
+      uz: "O'yinni qoldirish faqat admin ruxsati bilan amalga oshiriladi.",
+      en: 'Postponing a match is only allowed with admin approval.',
+      pt: 'O adiamento de partidas só é permitido com aprovação do admin.'
+    };
+    return res.status(403).json({
+      success: false,
+      code: 'ADMIN_ONLY_POSTPONE',
+      message: forbiddenMessages[userLang] || forbiddenMessages.uz
     });
   } catch (err) {
     console.error('Match postpone-vote xatoligi:', err);
-    return res.status(500).json({ success: false, message: "O'yinni qoldirishda xatolik yuz berdi." });
+    return res.status(403).json({
+      success: false,
+      code: 'ADMIN_ONLY_POSTPONE',
+      message: "O'yinni qoldirish faqat admin ruxsati bilan amalga oshiriladi."
+    });
   }
 });
 
@@ -856,7 +705,7 @@ router.post('/:id/confirm-time', requireAuth, async (req, res) => {
       if (!/^\d+$/.test(tgStr)) continue;
       const pLang = getUserLang(db, tgStr);
       const pTime = formatTimeSlotLabel(match.proposed_time, pLang);
-      const pLeague = pLang === 'pt' ? `Liga ${leagueCodeUpper}` : `${leagueCodeUpper} Liga`;
+      const pLeague = formatLeagueLabel(leagueCodeUpper, pLang);
       const agreedMsg = t(pLang, 'bot.timeAgreed', {
         time: escapeHtml(pTime),
         league: escapeHtml(pLeague),
