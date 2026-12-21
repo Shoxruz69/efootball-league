@@ -678,8 +678,9 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
       const geminiRes = await callGeminiGenerateContent(basePayload, {
         thinkingBudget: hasImage ? 1024 : 512,
         timeoutMs: hasImage ? 22000 : 14000,
-        recoveryRetries: 1,
-        retryDelayMs: 900,
+        recoveryRetries: 3,
+        retryDelayMs: 800,
+        maxRetryDelayMs: 4000,
         tag: 'SupportAI',
         validateResponse: (rawText, modelName) => {
           const parsed = parseSupportAiJson(rawText);

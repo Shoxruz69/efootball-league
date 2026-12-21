@@ -275,10 +275,13 @@ async function callGeminiGenerateContent(payload, options = {}) {
   const firstHit = await trySequence(pass1Models, 'pass1');
   if (firstHit) return firstHit;
 
-  // Pass 2+: short backoff recovery retry ONLY if transient 503/429/timeout occurred
+  // Pass 2+: exponential backoff recovery retries ONLY if transient 503/429/timeout occurred
+  // Delays: retryDelayMs * 2^(r-1) + jitter (e.g. ~800ms -> ~1600ms -> ~3200ms for 3 retries)
+  const maxRetryDelayMs = Number(options.maxRetryDelayMs) || 8000;
   for (let r = 1; r <= recoveryRetries && sawTransient; r++) {
-    const jitter = Math.floor(Math.random() * 350);
-    const delay = retryDelayMs * r + jitter;
+    const jitter = options.noJitter ? 0 : Math.floor(Math.random() * 250);
+    const expBase = retryDelayMs * Math.pow(2, r - 1);
+    const delay = Math.min(maxRetryDelayMs, expBase) + jitter;
     await sleepImpl(delay);
 
     const recoveryList = RECOVERY_PRIORITY_MODELS.filter((m) => baseModels.includes(m));

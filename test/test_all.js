@@ -735,27 +735,29 @@ async function runTests() {
   const reordered = getOrderedModels(['m-a', 'm-b', 'm-c']);
   assert.strictEqual(reordered[0], 'm-c', 'Keyingi so‘rovda sog‘lom model birinchi sinab ko‘rilishi kerak');
 
-  // 16b. All models return 503 on Pass 1 -> jittered backoff recovery pass succeeds on Pass 2!
+  // 16b. All models return 503 -> 3 exponential backoff recovery retries (50ms -> 100ms -> 200ms) succeed on retry #3!
   resetAllCooldowns();
   let callCount16b = 0;
-  let sleepCalled16b = 0;
+  const retryDelays16b = [];
   const hit16b = await callGeminiGenerateContent(
     { contents: [{ role: 'user', parts: [{ text: 'test spike' }] }] },
     {
       apiKey: 'mock-key',
       models: ['gemini-helium', 'gemini-flash-lite-latest'],
-      recoveryRetries: 1,
+      recoveryRetries: 3,
       retryDelayMs: 50,
+      noJitter: true,
       silent: true,
-      sleepImpl: async () => { sleepCalled16b++; },
+      sleepImpl: async (ms) => { retryDelays16b.push(ms); },
       fetchImpl: async () => {
         callCount16b++;
-        if (callCount16b <= 2) return makeMockRes(503, { error: { code: 503, message: 'high demand' } });
+        // Pass 1 (2 calls) + retry1 (2 calls) + retry2 (2 calls) = 6 failures; retry3 call #7 succeeds!
+        if (callCount16b <= 6) return makeMockRes(503, { error: { code: 503, message: 'high demand' } });
         return makeMockRes(200, { candidates: [{ content: { parts: [{ text: '{"reply":"Recovered"}' }] } }] });
       }
     }
   );
-  assert.strictEqual(sleepCalled16b, 1, 'Pass 1 to‘liq 503 bo‘lganda recovery backoff chaqirilishi kerak');
+  assert.deepStrictEqual(retryDelays16b, [50, 100, 200], 'Exponential backoff 3 marta (50 -> 100 -> 200ms) ishlashi kerak');
   assert.strictEqual(hit16b.modelUsed, 'gemini-flash-lite-latest');
   assert.ok(hit16b.text.includes('Recovered'));
 
