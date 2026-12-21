@@ -685,14 +685,14 @@ const StandingsView = {
         ? UI.withdrawnBadgeHtml(22)
         : UI.clubLogoHtml(p.club_logo, displayClub, p.club_badge_color, 22);
       const vipBadgeHtml = isVipRow
-        ? `<b class="tag-vip tag-vip-crown">${UI.icon('crown', 10)}<span>VIP</span></b>`
+        ? `<b class="tag-vip tag-vip-crown is-micro">${UI.icon('crown', 9)}<span>VIP</span></b>`
         : '';
       const titlesHtml = (!isWithdrawn && !isVacant)
-        ? UI.reigningTitleBadgesHtml(p.reigning_titles, Boolean(p.ucl_direct_qualified), { compact: true })
+        ? UI.reigningTitleBadgesHtml(p.reigning_titles, Boolean(p.ucl_direct_qualified), { compact: true, micro: true })
         : '';
       const youBadgeHtml = `<b class="tag-siz">${this.escape(this.tr('ui.standings.youBadge', 'SIZ'))}</b>`;
-      const rowBadgesHtml = (!isWithdrawn && !isVacant)
-        ? `${vipBadgeHtml}${titlesHtml}${isMe ? youBadgeHtml : ''}`
+      const microBadgesHtml = (!isWithdrawn && !isVacant)
+        ? `${vipBadgeHtml}${titlesHtml}`
         : '';
 
       return `
@@ -711,19 +711,20 @@ const StandingsView = {
             <span class="table-club-text">
               <span class="table-club-title-line">
                 <em>${this.escape(displayClub)}</em>
+                ${!isWithdrawn && !isVacant && isMe ? youBadgeHtml : ''}
                 ${isVacant ? `<b class="tag-vacant">${this.escape(this.tr('ui.standings.vacantBadge', "BO'SH"))}</b>` : ''}
                 ${isWithdrawn && !isGenericWithdrawn ? `<b class="tag-withdrawn">${this.escape(this.tr('ui.standings.withdrawnBadge', 'Chiqib ketgan'))}</b>` : ''}
               </span>
               ${isWithdrawn ? `
-                <small class="table-player-sub"><span>${this.escape(this.tr('ui.standings.withdrawnSub', 'Turnirdan chetlatilgan'))}</span></small>
+                <small class="table-player-sub"><span class="table-player-handle">${this.escape(this.tr('ui.standings.withdrawnSub', 'Turnirdan chetlatilgan'))}</span></small>
               ` : isVacant ? `
-                <small class="table-player-sub"><span style="color:var(--cyan);">${this.escape(this.tr('ui.standings.vacantSub', "Bo'sh o'rin — kirish mumkin"))}</span></small>
-              ` : (showSubPlayer ? `
+                <small class="table-player-sub"><span class="table-player-handle" style="color:var(--cyan);">${this.escape(this.tr('ui.standings.vacantSub', "Bo'sh o'rin — kirish mumkin"))}</span></small>
+              ` : ((showSubPlayer || microBadgesHtml) ? `
                 <small class="table-player-sub">
-                  <span>${this.escape(p.player_name)}</span>
+                  ${showSubPlayer ? `<span class="table-player-handle">${this.escape(p.player_name)}</span>` : ''}
+                  ${microBadgesHtml}
                 </small>
               ` : '')}
-              ${rowBadgesHtml ? `<span class="table-player-badges">${rowBadgesHtml}</span>` : ''}
             </span>
           </span>
           ${statCells}

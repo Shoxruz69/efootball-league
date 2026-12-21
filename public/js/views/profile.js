@@ -186,7 +186,7 @@ const ProfileView = {
               ${this.escape(this.tr('ui.profile.puskasSub', 'Takroriy efirdan maksimal 20 soniyalik gol videosini yuklang'))}
             </div>
           </div>
-          <button type="button" class="pill on" id="btnProfilePuskas" style="padding:7px 12px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openPuskasModal()">
+          <button type="button" class="pill on" id="btnProfilePuskas" style="padding:8px 14px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openPuskasModal()">
             ${UI.icon('upload', 13)}
             <span>${this.escape(this.tr('ui.profile.puskasUploadBtn', 'Yuklash'))}</span>
           </button>
@@ -306,11 +306,11 @@ const ProfileView = {
               </div>
             </div>
             ${isVip ? `
-              <button type="button" class="pill on" style="padding:7px 12px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openVipFutureRoundsModal('${this.escape(divCode)}')">
+              <button type="button" class="pill on" style="padding:8px 14px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openVipFutureRoundsModal('${this.escape(divCode)}')">
                 ${this.escape(this.tr('ui.profile.vipFutureBtn', 'Kelajak turlar'))}
               </button>
             ` : `
-              <button type="button" class="pill vip-chip-btn" style="padding:7px 12px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openVipModal()">
+              <button type="button" class="pill vip-chip-btn" style="padding:8px 14px;font-size:12px;min-height:36px;flex-shrink:0;" onclick="if(window.ExtrasView) ExtrasView.openVipModal()">
                 ${this.escape(this.tr('ui.profile.vipGetBtn', 'Batafsil'))}
               </button>
             `}

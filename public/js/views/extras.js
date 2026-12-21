@@ -498,7 +498,7 @@ const ExtrasView = {
               ` : ''}
               <div class="puskas-card-foot">
                 <span style="font-size:12px;color:var(--text-secondary);">${this.escape(this.tr('ui.puskas.votesLabel', 'Ovozlar:'))} <b style="color:#fff;" id="puskasVotes_${g.id}">${g.votes_count || 0}</b></span>
-                <button type="button" class="pill ${g.has_voted ? 'on' : ''}" id="puskasVoteBtn_${g.id}" style="min-height:32px;padding:4px 12px;font-size:12px;" onclick="ExtrasView.votePuskas(${g.id})">
+                <button type="button" class="pill ${g.has_voted ? 'on' : ''}" id="puskasVoteBtn_${g.id}" style="min-height:34px;padding:8px 14px;font-size:12px;" onclick="ExtrasView.votePuskas(${g.id})">
                   ${UI.icon('star', 13)}
                   <span>${this.escape(g.has_voted ? this.tr('ui.puskas.votedBtn', 'Ovoz berildi') : this.tr('ui.puskas.voteBtn', 'Ovoz berish'))}</span>
                 </button>

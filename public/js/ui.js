@@ -423,6 +423,7 @@ const UI = {
    */
   reigningTitleBadgesHtml(titles = [], uclDirectQualified = false, options = {}) {
     const compact = options.compact !== false;
+    const micro = Boolean(options.micro);
     const list = Array.isArray(titles) ? titles : [];
     const parts = [];
     const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
@@ -438,13 +439,24 @@ const UI = {
         cls = 'title-badge-challenge';
         iconName = 'shield';
       }
-      const text = window.I18n?.localizeTitle
+      let text = window.I18n?.localizeTitle
         ? I18n.localizeTitle(t, compact)
         : (compact ? (t.short_label || t.label || kind) : (t.label || t.short_label || kind));
+      if (micro) {
+        const tk = String(t.title_key || '');
+        if (tk.startsWith('league_')) {
+          text = tk.replace('league_', '').toUpperCase();
+        } else if (tk === 'ucl') {
+          text = 'ChL';
+        } else if (tk === 'challenge') {
+          text = 'CH';
+        }
+      }
       const fullTitle = window.I18n?.localizeTitle ? I18n.localizeTitle(t, false) : (t.label || text);
+      const sizeCls = micro ? 'is-compact is-micro' : (compact ? 'is-compact' : 'is-full');
       parts.push(
-        `<span class="title-badge-pill ${cls} ${compact ? 'is-compact' : 'is-full'}" title="${this.escape(fullTitle)}">` +
-        `${this.icon(iconName, compact ? 10 : 12)}` +
+        `<span class="title-badge-pill ${cls} ${sizeCls}" title="${this.escape(fullTitle)}">` +
+        `${this.icon(iconName, micro ? 9 : (compact ? 10 : 12))}` +
         `<span>${this.escape(text)}</span>` +
         `</span>`
       );
@@ -452,10 +464,11 @@ const UI = {
 
     if (uclDirectQualified) {
       const tooltip = tr('ui.titles.chlTicketTooltip', "Keyingi mavsum Chempionlar Ligasiga to'g'ridan-to'g'ri yo'llanma");
-      const label = compact ? tr('ui.titles.chlTicketShort', 'ChL') : tr('ui.titles.chlTicket', "ChL yo'llanmasi");
+      const label = (micro || compact) ? tr('ui.titles.chlTicketShort', 'ChL') : tr('ui.titles.chlTicket', "ChL yo'llanmasi");
+      const sizeCls = micro ? 'is-compact is-micro' : (compact ? 'is-compact' : 'is-full');
       parts.push(
-        `<span class="title-badge-pill title-badge-chl-ticket ${compact ? 'is-compact' : 'is-full'}" title="${this.escape(tooltip)}">` +
-        `${this.icon('ticket', compact ? 10 : 12)}` +
+        `<span class="title-badge-pill title-badge-chl-ticket ${sizeCls}" title="${this.escape(tooltip)}">` +
+        `${this.icon('ticket', micro ? 9 : (compact ? 10 : 12))}` +
         `<span>${this.escape(label)}</span>` +
         `</span>`
       );

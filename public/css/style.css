@@ -226,7 +226,7 @@ svg.i {
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 4px 16px 20px;
+  padding: 16px 14px calc(env(safe-area-inset-bottom, 0px) + 96px);
   -webkit-overflow-scrolling: touch;
   scroll-behavior: smooth;
 }
@@ -443,7 +443,8 @@ svg.i {
    -------------------------------------------------------------------------- */
 .table-box {
   border-radius: 14px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: visible;
   box-shadow: var(--table-shadow);
   background: var(--row);
   border: 1px solid var(--border);
@@ -453,14 +454,16 @@ svg.i {
 .table-data-row {
   display: grid;
   align-items: center;
-  padding: 0 8px;
+  padding: 6px 6px;
   gap: 2px;
 }
 
 .table-header-row {
   font-size: 11px;
   font-weight: 600;
-  height: 36px;
+  min-height: 36px;
+  height: auto;
+  border-radius: 14px 14px 0 0;
   color: var(--text-secondary);
   background: #141419;
   border-bottom: 1px solid var(--border);
@@ -511,9 +514,12 @@ svg.i {
   }
 }
 
-/* Table Rows: 56px high, compact 8-col mobile typography */
+/* Table Rows: auto-height, min 52px, zero vertical clipping */
 .table-data-row {
-  height: 56px;
+  height: auto !important;
+  min-height: 52px;
+  padding: 9px 6px;
+  overflow: visible !important;
   background: var(--row);
   border-bottom: 1px solid rgba(0, 0, 0, 0.55);
   font-size: 13px;
@@ -525,6 +531,7 @@ svg.i {
 
 .table-data-row:last-child {
   border-bottom: none;
+  border-radius: 0 0 14px 14px;
 }
 
 .table-data-row:nth-child(2n) {
@@ -3406,14 +3413,17 @@ select.form-control option {
 /* Standings Rows with Club Logo + ChL/Challenge Zone Borders */
 .table-data-row.table-row-clickable {
   cursor: pointer;
-  padding: 0 10px;
+  height: auto !important;
+  min-height: 52px;
+  padding: 9px 6px;
+  overflow: visible !important;
   position: relative;
-  font-size: 14px;
+  font-size: 13.5px;
 }
 
 .table-header-row {
-  padding: 0 10px;
-  font-size: 11.5px;
+  padding: 6px 6px;
+  font-size: 11px;
 }
 
 .table-data-row.table-row-clickable:hover {
@@ -8989,7 +8999,7 @@ select.form-control option {
 }
 
 body.has-preview-banner .app-container {
-  padding-top: 44px;
+  padding-top: calc(env(safe-area-inset-top, 0px) + 52px);
 }
 
 .admin-preview-pill-btn {
@@ -9073,7 +9083,7 @@ body,
 .table-box,
 .view-section {
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* 1. Profile Hero Card (Bug A): stack top row + badges cleanly, never clip */
@@ -9139,27 +9149,82 @@ body,
   word-break: break-word;
 }
 
-/* 2. Standings Club Cell & Compact Wrapping Badges (Bug C) */
-.table-club-cell {
+/* 2. Standings Compact 2-Line Auto-Height Row & Micro Badges */
+.table-data-row,
+.table-data-row.table-row-clickable,
+.standing-row,
+.table-row,
+.table-box tr {
+  height: auto !important;
+  min-height: 52px;
+  padding: 9px 6px;
+  overflow: visible !important;
+}
+
+.table-data-row > span,
+.table-box td {
+  vertical-align: middle;
+}
+
+.table-club-cell,
+.club-cell {
   min-width: 0;
-  overflow: hidden;
+  height: auto !important;
+  overflow: visible !important;
 }
 
 .table-club-text {
   min-width: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+
+.table-club-title-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.table-club-title-line em {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.table-club-title-line .tag-siz {
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  height: 16px;
+  line-height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-left: 0;
 }
 
 .table-player-sub {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
+  margin-top: 0;
+  line-height: 1.25;
 }
 
-.table-player-sub > span {
-  display: block;
+.table-player-sub > span.table-player-handle,
+.table-player-sub > span:first-child {
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
   white-space: nowrap;
@@ -9167,29 +9232,55 @@ body,
   text-overflow: ellipsis;
 }
 
-.table-player-badges {
-  display: flex;
-  flex-wrap: wrap;
+.table-player-sub .tag-vip,
+.table-player-sub .tag-vip-crown,
+.table-player-sub .title-badge-pill,
+.title-badge-pill.is-micro {
+  font-size: 9px;
+  padding: 1px 5px;
+  height: 16px;
+  line-height: 14px;
+  border-radius: 4px;
+  gap: 2px;
+  display: inline-flex;
   align-items: center;
-  gap: 3px;
-  margin-top: 2px;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
+  flex-shrink: 0;
+  margin-left: 0;
 }
 
-.table-player-badges .tag-vip,
-.table-player-badges .tag-vip-crown,
-.table-player-badges .tag-siz,
-.table-player-badges .title-badge-pill,
-.table-player-badges .title-badge-pill.is-compact {
-  font-size: 9.5px;
-  padding: 1px 5px;
-  line-height: 1.2;
-  margin-left: 0;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* Global Safety Audit: prevent fixed-height vertical text clipping & guarantee comfortable button padding */
+.cup-banners-grid {
+  margin-top: 4px;
+}
+
+.cup-banner-card {
+  height: auto;
+  min-height: 114px;
+  padding: 12px;
+}
+
+.white-card,
+.match-card,
+.admin-card,
+.admin-player-card,
+.admin-round-card,
+.puskas-card,
+.modal-dialog {
+  height: auto;
+}
+
+.pill,
+.btn {
+  padding: 8px 14px;
+}
+
+.bottom-nav-bar .pill {
+  padding: 8px 6px;
+}
+
+#mainContent {
+  padding-top: 16px;
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
 }
 
 /* 3. Playoff Overlay Topbar, Empty CTA Banner & Centered Title (Bugs D, E, F) */
