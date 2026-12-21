@@ -19,11 +19,11 @@ const { scheduleNeonSync } = require('./neonSync');
 const { escapeHtml, notifyBothPlayersOfResult } = require('./botNotifier');
 const { isRoundLockedForLeague } = require('./roundManager');
 const { broadcast, broadcastMatchEvent } = require('./websocket');
+const { GEMINI_MODEL_CHAIN, callGeminiGenerateContent } = require('./geminiClient');
 
 const DAILY_LIMIT = 20;
 const HISTORY_TTL_MS = 30 * 60 * 1000;
 const MAX_HISTORY_TURNS = 6;
-const GEMINI_MODEL_CHAIN = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
 const VALID_VERDICT_TYPES = [
   'info',
   'wait_deadline',
@@ -674,60 +674,33 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
       }
     };
 
-    let lastErr = null;
-    for (const modelName of GEMINI_MODEL_CHAIN) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), hasImage ? 25000 : 16000);
-      try {
-        const modelPayload = {
-          ...basePayload,
-          generationConfig: {
-            ...basePayload.generationConfig,
-            ...(modelName !== 'gemini-2.5-flash' ? { thinkingConfig: { thinkingBudget: hasImage ? 1024 : 512 } } : {})
+    try {
+      const geminiRes = await callGeminiGenerateContent(basePayload, {
+        thinkingBudget: hasImage ? 1024 : 512,
+        timeoutMs: hasImage ? 22000 : 14000,
+        recoveryRetries: 1,
+        retryDelayMs: 900,
+        tag: 'SupportAI',
+        validateResponse: (rawText, modelName) => {
+          const parsed = parseSupportAiJson(rawText);
+          const cleaned = parsed && parsed.reply ? sanitizeNoVipPrice(parsed.reply, lang) : '';
+          if (!cleaned) {
+            throw new Error(`${modelName} produced empty cleaned reply`);
           }
-        };
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify(modelPayload)
-        });
-
-        if (!response.ok) {
-          const errBody = await response.text().catch(() => '');
-          throw new Error(`${modelName} HTTP ${response.status}: ${errBody.slice(0, 180)}`);
+          return { parsed, cleaned };
         }
+      });
 
-        const data = await response.json();
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        // Prefer non-thought text part when thinking models return multiple parts
-        const textPart = parts.find(p => p && typeof p.text === 'string' && !p.thought) || parts.find(p => p && typeof p.text === 'string');
-        const rawText = textPart?.text || '';
-        if (!rawText) throw new Error(`${modelName} returned empty text`);
-
-        const parsed = parseSupportAiJson(rawText);
-        if (parsed && parsed.reply) {
-          aiReply = sanitizeNoVipPrice(parsed.reply, lang);
-          aiVerdictType = normalizeVerdictType(parsed.verdictType);
-          aiEscalate = Boolean(parsed.escalate) || aiVerdictType === 'escalate_admin' || keywordEscalate;
-          aiSummary = String(parsed.summary || cleanMsg).trim().slice(0, 220);
-        }
-        if (!aiReply) throw new Error(`${modelName} produced empty cleaned reply`);
-        modelUsed = modelName;
-        break;
-      } catch (err) {
-        lastErr = err;
-        console.warn(`⚠️ [SupportAI] Model ${modelName} failed, trying fallback:`, err.message);
-      } finally {
-        clearTimeout(timer);
-      }
-    }
-
-    if (!aiReply && lastErr) {
-      console.error('⚠️ [SupportAI] All Gemini models failed:', lastErr.message);
+      const { parsed, cleaned } = geminiRes.parsed;
+      aiReply = cleaned;
+      aiVerdictType = normalizeVerdictType(parsed.verdictType);
+      aiEscalate = Boolean(parsed.escalate) || aiVerdictType === 'escalate_admin' || keywordEscalate;
+      aiSummary = String(parsed.summary || cleanMsg).trim().slice(0, 220);
+      modelUsed = geminiRes.modelUsed;
+    } catch (err) {
+      console.error('⚠️ [SupportAI] All Gemini models failed:', err.message);
       if (typeof db.logSystemError === 'function') {
-        db.logSystemError('bot', 'supportAiService:gemini', lastErr.message, lastErr.stack || '');
+        db.logSystemError('bot', 'supportAiService:gemini', err.message, err.stack || '');
       }
     }
   }

@@ -14,10 +14,10 @@ const config = require('../config');
 const db = require('../db');
 const { sendTelegramNotification, escapeHtml } = require('./botNotifier');
 const { getNeonStatus, scheduleNeonSync } = require('./neonSync');
+const { GEMINI_MODEL_CHAIN, callGeminiGenerateContent } = require('./geminiClient');
 
 let healthSchedulerTimer = null;
 let checkInFlight = false;
-const GEMINI_MODEL_CHAIN = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
 
 function getTashkentNow(now = new Date()) {
   const shifted = new Date(now.getTime() + 5 * 60 * 60 * 1000);
@@ -259,59 +259,31 @@ async function analyzeWithGemini(snapshot, label) {
     }
   };
 
-  let lastErr = null;
-  for (const modelName of GEMINI_MODEL_CHAIN) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 18000);
-    try {
-      const modelPayload = {
-        ...basePayload,
-        generationConfig: {
-          ...basePayload.generationConfig,
-          ...(modelName !== 'gemini-2.5-flash' ? { thinkingConfig: { thinkingBudget: 1024 } } : {})
+  try {
+    const res = await callGeminiGenerateContent(basePayload, {
+      thinkingBudget: 1024,
+      timeoutMs: 18000,
+      recoveryRetries: 1,
+      retryDelayMs: 900,
+      tag: 'HealthMonitor',
+      validateResponse: (raw, modelName) => {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(raw.trim());
+        } catch (e) {
+          const m = raw.match(/\{[\s\S]*\}/);
+          if (m) parsed = JSON.parse(m[0]);
         }
-      };
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify(modelPayload)
-      });
-
-      if (!res.ok) {
-        const txt = await res.text().catch(() => '');
-        throw new Error(`${modelName} HTTP ${res.status}: ${txt.slice(0, 180)}`);
-      }
-
-      const data = await res.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const textPart = parts.find(p => p && typeof p.text === 'string' && !p.thought) || parts.find(p => p && typeof p.text === 'string');
-      const raw = textPart?.text || '';
-      if (!raw) throw new Error(`${modelName} returned empty text`);
-
-      let parsed = null;
-      try {
-        parsed = JSON.parse(raw.trim());
-      } catch (e) {
-        const m = raw.match(/\{[\s\S]*\}/);
-        if (m) parsed = JSON.parse(m[0]);
-      }
-      if (parsed && typeof parsed === 'object') {
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error(`${modelName} returned non-JSON output`);
+        }
         parsed.modelUsed = modelName;
         return parsed;
       }
-      throw new Error(`${modelName} returned non-JSON output`);
-    } catch (err) {
-      lastErr = err;
-      console.warn(`⚠️ [HealthMonitor] Model ${modelName} failed, trying fallback:`, err.message);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  if (lastErr) {
-    console.error('⚠️ [HealthMonitor] All Gemini models failed:', lastErr.message);
+    });
+    return res.parsed;
+  } catch (err) {
+    console.error('⚠️ [HealthMonitor] All Gemini models failed:', err.message);
   }
   return null;
 }

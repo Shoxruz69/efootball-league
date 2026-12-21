@@ -32,6 +32,13 @@ const {
   createAppButton,
   sanitizeReplyMarkupForChat
 } = require('../server/services/botNotifier');
+const {
+  GEMINI_MODEL_CHAIN: CLIENT_MODEL_CHAIN,
+  callGeminiGenerateContent,
+  isModelInCooldown,
+  getOrderedModels,
+  resetAllCooldowns
+} = require('../server/services/geminiClient');
 
 // Create isolated in-memory test database so production DB is never modified
 const db = new Database(':memory:');
@@ -691,6 +698,94 @@ async function runTests() {
   assert.deepStrictEqual(parsePesCommand('oddiy guruh xabari /pes emas'), { matched: false, query: '' });
   assert.deepStrictEqual(parsePesCommand('/pes2026 salom'), { matched: false, query: '' });
   console.log('✅ Test 15: /pes komanda parseri barcha holatlarda aniq ishladi');
+
+  // Test 16: Resilient Gemini Client (HTTP 503 failover, cooldown, backoff recovery pass, 404 skip & thinkingConfig 400 fallback)
+  console.log('\n▶ Test 16: Gemini HTTP 503 failover, cooldown va recovery retry mexanizmi tekshirilmoqda...');
+  assert.ok(!CLIENT_MODEL_CHAIN.includes('gemini-2.5-flash'), 'Eskirgan 404 gemini-2.5-flash zanjirda bo‘lmasligi kerak');
+  assert.ok(CLIENT_MODEL_CHAIN.includes('gemini-helium'), 'Asosiy gemini-helium zanjirda bo‘lishi kerak');
+  assert.ok(CLIENT_MODEL_CHAIN.includes('gemini-flash-lite-latest'), 'gemini-flash-lite-latest fallback bo‘lishi kerak');
+  assert.ok(CLIENT_MODEL_CHAIN.includes('gemini-3-flash-preview'), 'gemini-3-flash-preview fallback bo‘lishi kerak');
+
+  resetAllCooldowns();
+  const makeMockRes = (status, bodyObj) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    async text() { return typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj); },
+    async json() { return bodyObj; }
+  });
+
+  // 16a. First two models return 503 -> seamless failover to 3rd model + cooldown applied
+  const hit16a = await callGeminiGenerateContent(
+    { contents: [{ role: 'user', parts: [{ text: 'test' }] }] },
+    {
+      apiKey: 'mock-key',
+      models: ['m-a', 'm-b', 'm-c'],
+      silent: true,
+      sleepImpl: async () => {},
+      fetchImpl: async (url) => {
+        if (url.includes('/m-a:')) return makeMockRes(503, { error: { code: 503, message: 'high demand' } });
+        if (url.includes('/m-b:')) return makeMockRes(503, { error: { code: 503, message: 'high demand' } });
+        return makeMockRes(200, { candidates: [{ content: { parts: [{ text: '{"reply":"OK"}' }] } }] });
+      }
+    }
+  );
+  assert.strictEqual(hit16a.modelUsed, 'm-c');
+  assert.strictEqual(isModelInCooldown('m-a'), true, '503 bergan model vaqtincha cooldown ga tushishi kerak');
+  assert.strictEqual(isModelInCooldown('m-c'), false);
+  const reordered = getOrderedModels(['m-a', 'm-b', 'm-c']);
+  assert.strictEqual(reordered[0], 'm-c', 'Keyingi so‘rovda sog‘lom model birinchi sinab ko‘rilishi kerak');
+
+  // 16b. All models return 503 on Pass 1 -> jittered backoff recovery pass succeeds on Pass 2!
+  resetAllCooldowns();
+  let callCount16b = 0;
+  let sleepCalled16b = 0;
+  const hit16b = await callGeminiGenerateContent(
+    { contents: [{ role: 'user', parts: [{ text: 'test spike' }] }] },
+    {
+      apiKey: 'mock-key',
+      models: ['gemini-helium', 'gemini-flash-lite-latest'],
+      recoveryRetries: 1,
+      retryDelayMs: 50,
+      silent: true,
+      sleepImpl: async () => { sleepCalled16b++; },
+      fetchImpl: async () => {
+        callCount16b++;
+        if (callCount16b <= 2) return makeMockRes(503, { error: { code: 503, message: 'high demand' } });
+        return makeMockRes(200, { candidates: [{ content: { parts: [{ text: '{"reply":"Recovered"}' }] } }] });
+      }
+    }
+  );
+  assert.strictEqual(sleepCalled16b, 1, 'Pass 1 to‘liq 503 bo‘lganda recovery backoff chaqirilishi kerak');
+  assert.strictEqual(hit16b.modelUsed, 'gemini-flash-lite-latest');
+  assert.ok(hit16b.text.includes('Recovered'));
+
+  // 16c. HTTP 404 permanently skips model & HTTP 400 thinkingConfig auto-retries without thinkingConfig
+  resetAllCooldowns();
+  let m400Calls = 0;
+  const hit16c = await callGeminiGenerateContent(
+    { contents: [{ role: 'user', parts: [{ text: 'test 400' }] }] },
+    {
+      apiKey: 'mock-key',
+      models: ['m-dead-404', 'm-no-think'],
+      thinkingBudget: 512,
+      silent: true,
+      sleepImpl: async () => {},
+      fetchImpl: async (url, init) => {
+        if (url.includes('/m-dead-404:')) return makeMockRes(404, { error: { code: 404, message: 'not found' } });
+        m400Calls++;
+        const body = JSON.parse(init.body);
+        if (body.generationConfig && body.generationConfig.thinkingConfig) {
+          return makeMockRes(400, { error: { code: 400, message: 'Unknown name thinkingConfig' } });
+        }
+        return makeMockRes(200, { candidates: [{ content: { parts: [{ text: '{"reply":"NoThinkOK"}' }] } }] });
+      }
+    }
+  );
+  assert.strictEqual(hit16c.modelUsed, 'm-no-think');
+  assert.strictEqual(m400Calls, 2);
+  assert.ok(!getOrderedModels(['m-dead-404', 'm-no-think']).includes('m-dead-404'), '404 model ro‘yxatdan chiqarilishi kerak');
+  resetAllCooldowns();
+  console.log('✅ Test 16: Gemini 503 failover, adaptiv cooldown, backoff recovery retry va 404/400 himoyasi muvaffaqiyatli o‘tdi');
 
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');

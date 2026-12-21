@@ -17,8 +17,8 @@ const config = require('../config');
 const db = require('../db');
 const { sendTelegramNotification, escapeHtml } = require('./botNotifier');
 const { scheduleNeonSync } = require('./neonSync');
+const { GEMINI_MODEL_CHAIN, callGeminiGenerateContent } = require('./geminiClient');
 
-const GEMINI_MODEL_CHAIN = ['gemini-helium', 'gemini-4-hydrogen', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
 const VALID_CATEGORIES = new Set(['announcement', 'rule', 'faq', 'issue', 'general']);
 const VALID_SOURCES = new Set(['channel', 'group', 'support']);
 
@@ -228,47 +228,25 @@ async function analyzeDailyCommunityWithGemini({ dateKey, channelMsgs, groupMsgs
     }
   };
 
-  let lastErr = null;
-  for (const modelName of GEMINI_MODEL_CHAIN) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 22000);
-    try {
-      const modelPayload = {
-        ...basePayload,
-        generationConfig: {
-          ...basePayload.generationConfig,
-          ...(modelName !== 'gemini-2.5-flash' ? { thinkingConfig: { thinkingBudget: 1024 } } : {})
+  try {
+    const res = await callGeminiGenerateContent(basePayload, {
+      thinkingBudget: 1024,
+      timeoutMs: 22000,
+      recoveryRetries: 1,
+      retryDelayMs: 900,
+      tag: 'AILearning',
+      validateResponse: (raw, modelName) => {
+        let parsed = null;
+        const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+        try {
+          parsed = JSON.parse(cleaned);
+        } catch (e) {
+          const m = cleaned.match(/\{[\s\S]*\}/);
+          if (m) parsed = JSON.parse(m[0]);
         }
-      };
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify(modelPayload)
-      });
-
-      if (!res.ok) {
-        const txt = await res.text().catch(() => '');
-        throw new Error(`${modelName} HTTP ${res.status}: ${txt.slice(0, 180)}`);
-      }
-
-      const data = await res.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const textPart = parts.find(p => p && typeof p.text === 'string' && !p.thought) || parts.find(p => p && typeof p.text === 'string');
-      const raw = textPart?.text || '';
-      if (!raw) throw new Error(`${modelName} returned empty text`);
-
-      let parsed = null;
-      const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-      try {
-        parsed = JSON.parse(cleaned);
-      } catch (e) {
-        const m = cleaned.match(/\{[\s\S]*\}/);
-        if (m) parsed = JSON.parse(m[0]);
-      }
-
-      if (parsed && typeof parsed === 'object') {
+        if (!parsed || typeof parsed !== 'object') {
+          throw new Error(`${modelName} returned invalid JSON`);
+        }
         return {
           modelUsed: modelName,
           new_facts: Array.isArray(parsed.new_facts) ? parsed.new_facts : [],
@@ -277,22 +255,15 @@ async function analyzeDailyCommunityWithGemini({ dateKey, channelMsgs, groupMsgs
           insights_and_tips: Array.isArray(parsed.insights_and_tips) ? parsed.insights_and_tips : []
         };
       }
-      throw new Error(`${modelName} returned invalid JSON`);
-    } catch (err) {
-      lastErr = err;
-      console.warn(`⚠️ [AILearning] Model ${modelName} failed, trying fallback:`, err.message);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  if (lastErr) {
-    console.error('⚠️ [AILearning] All Gemini models failed:', lastErr.message);
+    });
+    return res.parsed;
+  } catch (err) {
+    console.error('⚠️ [AILearning] All Gemini models failed:', err.message);
     if (typeof db.logSystemError === 'function') {
-      db.logSystemError('backend', 'aiLearningService:gemini', lastErr.message, lastErr.stack || '');
+      db.logSystemError('backend', 'aiLearningService:gemini', err.message, err.stack || '');
     }
+    return null;
   }
-  return null;
 }
 
 /**

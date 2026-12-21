@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const config = require('../config');
+const { callGeminiGenerateContent } = require('./geminiClient');
 
 let Tesseract = null;
 try {
@@ -92,35 +93,36 @@ Javobni FAQAT quyidagi JSON formatida qaytaring, boshqa hech qanday so'z yoki ma
 }
 `;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${config.geminiApiKey}`;
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{
-        parts: [
-          { text: prompt },
-          { inline_data: { mime_type: mimeType, data: base64Image } }
-        ]
-      }],
-      generationConfig: {
-        temperature: 0.1,
-        response_mime_type: "application/json"
+  const res = await callGeminiGenerateContent({
+    contents: [{
+      role: 'user',
+      parts: [
+        { text: prompt },
+        { inlineData: { mimeType, data: base64Image } }
+      ]
+    }],
+    generationConfig: {
+      temperature: 0.1,
+      maxOutputTokens: 1024,
+      responseMimeType: 'application/json'
+    }
+  }, {
+    thinkingBudget: 0,
+    timeoutMs: 14000,
+    recoveryRetries: 1,
+    retryDelayMs: 600,
+    tag: 'OCR',
+    validateResponse: (rawText, modelName) => {
+      const cleaned = rawText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const parsed = JSON.parse(cleaned);
+      if (!parsed || typeof parsed !== 'object') {
+        throw new Error(`${modelName} returned invalid OCR JSON`);
       }
-    })
+      return parsed;
+    }
   });
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Gemini API HTTP ${response.status}: ${errorText}`);
-  }
-
-  const data = await response.json();
-  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) throw new Error('Gemini bo\'sh javob qaytardi');
-
-  const parsed = JSON.parse(rawText.trim());
+  const parsed = res.parsed;
 
   return {
     success: true,
