@@ -614,6 +614,18 @@ const API = {
       body: JSON.stringify(data)
     });
   },
+  adminGenerateMotw(data = {}) {
+    return this.request('/api/admin/ai-media/motw', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+  adminGenerateRoundRecap(data = {}) {
+    return this.request('/api/admin/ai-media/recap', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
   adminSendPoster({ imageBase64, caption = '', filename = 'efootball_poster.png', asDocument = false }) {
     return this.request('/api/admin/poster/send-to-me', {
       method: 'POST',

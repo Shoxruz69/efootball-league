@@ -1075,6 +1075,10 @@ function startNotificationsScheduler() {
       const { runNightlyRefereeAndInactiveChecks } = require('./aiAnalyticsService');
       runNightlyRefereeAndInactiveChecks().catch(() => {});
     } catch (e) {}
+    try {
+      const { checkAgreedTimeReminders } = require('./matchmakerService');
+      checkAgreedTimeReminders().catch(() => {});
+    } catch (e) {}
   }, 60 * 1000);
   if (typeof schedulerTimer.unref === 'function') {
     schedulerTimer.unref();

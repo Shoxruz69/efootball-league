@@ -859,6 +859,12 @@ router.post('/leagues/:leagueId/next-round', async (req, res) => {
       notifiedCount = notifRes?.sent || 0;
     }
 
+    // Non-blocking AI Match of the Week draft sent to live admins for approval (never auto-posted to channel!)
+    try {
+      const { generateMatchOfTheWeekPost } = require('../services/aiMediaService');
+      generateMatchOfTheWeekPost(league.id, nextRound, { sendToAdmins: true }).catch(() => {});
+    } catch (motwErr) {}
+
     broadcast({
       type: 'round_advanced',
       leagueId: league.id,
@@ -888,18 +894,19 @@ router.post('/leagues/:leagueId/next-round', async (req, res) => {
   }
 });
 
-// 6c-3. Auto-Notification Toggles Endpoint (Admin Panel -> Sozlamalar)
+// 6c-3. Auto-Notification & Group Moderation Toggles Endpoint (Admin Panel -> Sozlamalar)
 router.put('/notifications/settings', (req, res) => {
   try {
-    const { reminders_enabled, events_enabled } = req.body || {};
+    const { reminders_enabled, events_enabled, group_moderation_enabled } = req.body || {};
     const saved = db.setNotificationSettings({
       reminders_enabled: reminders_enabled !== undefined ? Boolean(reminders_enabled) : undefined,
-      events_enabled: events_enabled !== undefined ? Boolean(events_enabled) : undefined
+      events_enabled: events_enabled !== undefined ? Boolean(events_enabled) : undefined,
+      group_moderation_enabled: group_moderation_enabled !== undefined ? Boolean(group_moderation_enabled) : undefined
     });
     return res.json({
       success: true,
       notificationSettings: saved,
-      message: 'Avto-bildirishnoma sozlamalari saqlandi'
+      message: 'Bot va moderatsiya sozlamalari saqlandi'
     });
   } catch (err) {
     console.error('Bildirishnoma sozlamalarini saqlashda xatolik:', err);
@@ -3120,6 +3127,32 @@ router.post('/playoffs/:type/advance', (req, res) => {
     const { bracket, winner, nextStage } = advancePlayoffMatch(req.params.type, req.body || {});
     broadcast({ type: 'playoffs_updated', playoffType: bracket.type });
     broadcast({ type: 'cups_updated', cupType: bracket.type.toLowerCase() });
+
+    // Trigger post-match UEFA press conference interview for ChL (UCL) playoff winners
+    try {
+      if (bracket.type === 'UCL' && winner && winner.participant_id) {
+        const wRow = db.prepare('SELECT telegram_id, club_name, player_name FROM participants WHERE id = ?').get(winner.participant_id);
+        const matchObj = req.body?.match_id ? bracket.matchesById?.[req.body.match_id] : null;
+        const hScore = Number(req.body?.home_score ?? matchObj?.home_score ?? 1);
+        const aScore = Number(req.body?.away_score ?? matchObj?.away_score ?? 0);
+        const homeWon = matchObj?.home?.participant_id === winner.participant_id;
+        const { maybeRequestPostMatchInterview } = require('../services/aiMediaService');
+        maybeRequestPostMatchInterview({
+          leagueId: null,
+          leagueCode: 'UCL',
+          round: 0,
+          homeClub: matchObj?.home?.club_name || winner.club_name,
+          awayClub: matchObj?.away?.club_name || 'Raqib',
+          homeTg: homeWon ? wRow?.telegram_id : '',
+          awayTg: homeWon ? '' : wRow?.telegram_id,
+          homeScore: homeWon ? Math.max(hScore, aScore, 1) : Math.min(hScore, aScore),
+          awayScore: homeWon ? Math.min(hScore, aScore) : Math.max(hScore, aScore, 1),
+          isPlayoff: true,
+          playoffLabel: `Chempionlar Ligasi (${matchObj?.stage || 'Pley-off'})`
+        }).catch(() => {});
+      }
+    } catch (intErr) {}
+
     res.json({
       success: true,
       bracket,
@@ -3675,6 +3708,61 @@ router.delete('/ai-learning/knowledge/:id', (req, res) => {
     res.json({ success: true, message: 'Bilim bazadan o‘chirildi.' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// ============================================================================
+// AI CHANNEL JOURNALIST (Match of the Week & Round Recap — Admin Approval Only!)
+// ============================================================================
+router.post('/ai-media/motw', async (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Faqat adminlar ruxsatiga ega.' });
+    }
+    const league = resolveLeague(req.body?.league_code || req.body?.league_id || 'A');
+    if (!league) {
+      return res.status(404).json({ success: false, message: 'Liga topilmadi.' });
+    }
+    const round = req.body?.round ? parseInt(req.body.round, 10) : (league.current_round || 1);
+    const { generateMatchOfTheWeekPost } = require('../services/aiMediaService');
+    const result = await generateMatchOfTheWeekPost(league.id, round, { sendToAdmins: true });
+    res.json({
+      success: true,
+      draftId: result.draftId,
+      roundNumber: result.roundNumber,
+      leagueCode: result.leagueCode,
+      postHtml: result.postHtml,
+      message: `${result.leagueCode} Liga ${result.roundNumber}-tur markaziy o'yini anonsi tayyorlandi va Telegram botingizga tasdiqlash uchun yuborildi!`
+    });
+  } catch (err) {
+    console.error('AI MOTW yaratishda xatolik:', err);
+    res.status(400).json({ success: false, message: err.message || "Markaziy o'yin anonsini yaratib bo'lmadi." });
+  }
+});
+
+router.post('/ai-media/recap', async (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({ success: false, message: 'Faqat adminlar ruxsatiga ega.' });
+    }
+    const league = resolveLeague(req.body?.league_code || req.body?.league_id || 'A');
+    if (!league) {
+      return res.status(404).json({ success: false, message: 'Liga topilmadi.' });
+    }
+    const round = req.body?.round ? parseInt(req.body.round, 10) : (league.current_round || 1);
+    const { generateRoundRecapPost } = require('../services/aiMediaService');
+    const result = await generateRoundRecapPost(league.id, round, { sendToAdmins: true });
+    res.json({
+      success: true,
+      draftId: result.draftId,
+      roundNumber: result.roundNumber,
+      leagueCode: result.leagueCode,
+      postHtml: result.postHtml,
+      message: `${result.leagueCode} Liga ${result.roundNumber}-tur sharhi tayyorlandi va Telegram botingizga tasdiqlash uchun yuborildi!`
+    });
+  } catch (err) {
+    console.error('AI Tur sharhi yaratishda xatolik:', err);
+    res.status(400).json({ success: false, message: err.message || 'Tur sharhini yaratib bo‘lmadi.' });
   }
 });
 

@@ -467,6 +467,17 @@ router.post('/confirm/:id', requireAuth, async (req, res) => {
         updateTrustScore(match.away_participant_id, 2, 'played_on_time');
       } catch (e) { }
 
+      // Post-match UEFA Press Conference interview prompt if 5+ goals scored (non-blocking)
+      try {
+        const { maybeRequestPostMatchInterview } = require('../services/aiMediaService');
+        maybeRequestPostMatchInterview({
+          match,
+          homeScore: match.home_score,
+          awayScore: match.away_score,
+          isPlayoff: false
+        }).catch(() => {});
+      } catch (e) { }
+
       // Notify BOTH players that result is officially confirmed (with club names)
       const { notifyResultConfirmed } = require('../services/botNotifier');
       const scoreText = `${match.home_score} : ${match.away_score}`;

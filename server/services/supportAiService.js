@@ -25,12 +25,14 @@ const {
   buildAnalyticsContextForPlayer,
   updateTrustScore
 } = require('./aiAnalyticsService');
+const { getLeagueRecords } = require('./aiMediaService');
+const { sendMatchmakerInvites } = require('./matchmakerService');
 
 const DAILY_LIMIT = 20;
 const HISTORY_TTL_MS = 30 * 60 * 1000;
 const MAX_HISTORY_TURNS = 6;
 const AI_PING_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes per match anti-spam
-const VALID_ACTION_TYPES = ['none', 'ping_opponent', 'show_match_card'];
+const VALID_ACTION_TYPES = ['none', 'ping_opponent', 'show_match_card', 'start_matchmaker'];
 const aiPingMatchCooldowns = new Map(); // matchId -> lastPingTimestamp
 const lateWarningAppliedMap = new Map(); // `${participantId}:${dateKey}` -> true
 const VALID_VERDICT_TYPES = [
@@ -245,6 +247,16 @@ function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
     ? ['', analytics.contextText]
     : [];
 
+  let recordsBlock = [];
+  if (league && league.id) {
+    try {
+      const rec = getLeagueRecords(league.id);
+      if (rec && rec.summaryText) {
+        recordsBlock = ['', `LIGA REKORDLAR KITOBI (MAVSUM REKORDLARI):`, rec.summaryText];
+      }
+    } catch (e) {}
+  }
+
   return {
     lang,
     participant,
@@ -267,6 +279,7 @@ function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
       `- Chellenj Liga g'olibi: ${vipRewards.challenge}`,
       `- Ko'chma nishon qoidasi: ${vipRewards.rotatingRule}`,
       ...analyticsBlock,
+      ...recordsBlock,
       ...knowledgeBlock,
       ``,
       `RASMIY REGLAMENT (${lang.toUpperCase()}):`,
@@ -374,6 +387,12 @@ function detectPingOpponentIntent(text = '') {
   const s = String(text || '').toLowerCase();
   if (!s) return false;
   return /\b(uyg['’]?ot(?:ib)?|chaqir(?:ib)?|ping|eslat(?:ib)?|raqibim\s*(?:javob\s*bermayapti|yozmayapti|uxlayapti|kirmayapti)|wake\s*up\s*(?:my\s*)?opponent|remind\s*(?:my\s*)?opponent|chamar\s*advers[aá]rio|acordar\s*advers[aá]rio)\b/i.test(s);
+}
+
+function detectMatchmakerIntent(text = '') {
+  const s = String(text || '').toLowerCase();
+  if (!s) return false;
+  return /\b(vaqt\s*kelish|soat\s*kelish|qachon\s*o['’]?yna|matchmaker|schedule\s*time|agree\s*(?:on\s*)?time|combinar\s*hor[aá]rio)\b/i.test(s);
 }
 
 /**
@@ -694,6 +713,7 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
       `     • 🏆 <b>ChLga chiqish imkoniyati va nima qilish kerakligi</b>`,
       ``,
       `15) HARAKAT QILUVCHI AI (SAFE ACTION TOOL-CALLING):`,
+      `   - Agar o'yinchi "raqib bilan vaqt kelisha olmayapman / vaqt kelishib ber" desa va JORIY O'YNALMAGAN O'YIN statusi "scheduled" bo'lsa -> "action": { "type": "start_matchmaker", "note": "Vaqt kelishtirish tugmalarini yuborish" } qaytar.`,
       `   - Agar o'yinchi "raqibim javob bermayapti, uyg'otib qo'y / chaqirib ber / eslatma yubor" desa va JORIY O'YNALMAGAN O'YIN statusi "scheduled" bo'lsa -> "action": { "type": "ping_opponent", "note": "Raqibga eslatma yuborish" } qaytar.`,
       `   - Agar o'yinchi joriy o'yin kartasini yoki raqib kontaktini ko'rsatishni so'rasa -> "action": { "type": "show_match_card", "note": "O'yin kartasi" } qaytar.`,
       `   - Boshqa barcha oddiy savollarda -> "action": { "type": "none" } qaytar.`,
@@ -794,14 +814,13 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
     }
   }
 
-  // Deterministic ping_opponent action fallback when player explicitly asks to wake opponent
-  if (
-    aiAction.type === 'none' &&
-    !isGroup &&
-    ctxData.activeMatch?.status === 'scheduled' &&
-    detectPingOpponentIntent(cleanMsg)
-  ) {
-    aiAction = { type: 'ping_opponent', note: 'Opponent wake-up requested' };
+  // Deterministic action fallbacks (Matchmaker & Ping Opponent) when scheduled match exists
+  if (aiAction.type === 'none' && !isGroup && ctxData.activeMatch?.status === 'scheduled') {
+    if (detectMatchmakerIntent(cleanMsg)) {
+      aiAction = { type: 'start_matchmaker', note: 'Matchmaker requested' };
+    } else if (detectPingOpponentIntent(cleanMsg)) {
+      aiAction = { type: 'ping_opponent', note: 'Opponent wake-up requested' };
+    }
   }
 
   // Trust Score hook: if Vision AI Judge issues a late-contact warning (-5 once per day per participant)
@@ -976,6 +995,19 @@ async function executeSupportAiAction(telegramId, action, { participant = null, 
       extraButtons.push([createAppButton('📱 O‘yin kartasini ochish', `${config.miniAppUrl}?match_id=${match.id}&view=matches`)]);
     }
     return { executed: true, type: 'show_match_card', matchId: match.id, noticeHtml: cardHtml, extraButtons };
+  }
+
+  if (act.type === 'start_matchmaker') {
+    if (match.status !== 'scheduled') {
+      return { executed: false, type: 'start_matchmaker', reason: 'match_not_scheduled' };
+    }
+    const mmRes = await sendMatchmakerInvites(match, { initiatorTgId: tgId });
+    const noticeHtml = lang === 'pt'
+      ? `🤝 <b>Botões de horário enviados!</b> Enviamos opções (20:00, 21:00, 22:00, 22:30) para você e <b>${escapeHtml(oppClub)}</b>.`
+      : (lang === 'en'
+        ? `🤝 <b>Matchmaker sent!</b> We sent time buttons (20:00, 21:00, 22:00, 22:30) to both you and <b>${escapeHtml(oppClub)}</b>.`
+        : `🤝 <b>Vaqt kelishish tugmalari yuborildi!</b> Sizga va <b>${escapeHtml(oppClub)}</b> ga 20:00 / 21:00 / 22:00 / 22:30 tugmalari jo'natildi — ikkalangiz mos vaqtni belgilang!`);
+    return { executed: mmRes.sentCount > 0, type: 'start_matchmaker', matchId: match.id, noticeHtml };
   }
 
   return { executed: false, type: act.type };

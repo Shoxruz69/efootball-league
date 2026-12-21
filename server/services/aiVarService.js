@@ -12,8 +12,10 @@
  */
 const crypto = require('crypto');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const https = require('https');
+const { execFile } = require('child_process');
 const db = require('../db');
 const config = require('../config');
 const { callGeminiGenerateContent } = require('./geminiClient');
@@ -543,6 +545,186 @@ async function notifyAdminsOfVarAlert(match, varResult, { homeScore, awayScore, 
   }
 }
 
+// ============================================================================
+// AI PUSKAS EXPERT (3-FRAME FFMPEG EXTRACTION + GEMINI VISION GOAL RATING)
+// ============================================================================
+let ffmpegAvailableCache = null;
+
+function execFilePromise(cmd, args, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: timeoutMs }, (err, stdout, stderr) => {
+      if (err) return reject(err);
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+async function isFfmpegAvailable() {
+  if (ffmpegAvailableCache !== null) return ffmpegAvailableCache;
+  try {
+    await execFilePromise('ffmpeg', ['-version'], 2500);
+    ffmpegAvailableCache = true;
+  } catch (e) {
+    ffmpegAvailableCache = false;
+  }
+  return ffmpegAvailableCache;
+}
+
+async function extractVideoFramesAtPct(videoPath, durationSec = 10, percentages = [0.25, 0.5, 0.75]) {
+  const hasFfmpeg = await isFfmpegAvailable();
+  if (!hasFfmpeg || !videoPath || !fs.existsSync(videoPath)) {
+    return [];
+  }
+
+  const safeDur = Math.max(1, Number(durationSec) || 10);
+  const frames = [];
+  const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  for (let i = 0; i < percentages.length; i++) {
+    const pct = percentages[i];
+    const ts = Math.max(0.2, Number((safeDur * pct).toFixed(2)));
+    const outPath = path.join(os.tmpdir(), `puskas_frame_${stamp}_${i}.jpg`);
+    try {
+      await execFilePromise('ffmpeg', [
+        '-y', '-ss', String(ts), '-i', videoPath,
+        '-frames:v', '1', '-q:v', '4', '-vf', 'scale=640:-1', outPath
+      ], 7000);
+      if (fs.existsSync(outPath)) {
+        const buf = fs.readFileSync(outPath);
+        if (buf.length > 100) {
+          frames.push({ mimeType: 'image/jpeg', data: buf.toString('base64') });
+        }
+      }
+    } catch (e) {
+      // Ignore individual frame failure
+    } finally {
+      try { if (fs.existsSync(outPath)) fs.unlinkSync(outPath); } catch (e) {}
+    }
+  }
+
+  return frames;
+}
+
+/**
+ * Evaluate a Puskas goal video with Gemini Vision:
+ * - Extracts 3 frames at 25%, 50%, 75% via ffmpeg if installed; otherwise sends small video inline (<=8MB)
+ * - Confirms whether it is genuine eFootball gameplay footage (flags spam/unrelated videos for admin)
+ * - Generates an expert rating (e.g. "9.1/10") and 1-sentence Uzbek commentary
+ * - Strictly fail-open so players are never blocked if Gemini/ffmpeg is unavailable
+ */
+async function evaluatePuskasGoalVideo(videoPath, options = {}) {
+  const apiKey = options.apiKey !== undefined ? options.apiKey : config.geminiApiKey;
+  if (!apiKey || options.skipGemini === true || !videoPath || !fs.existsSync(videoPath)) {
+    return {
+      evaluated: false,
+      isEfootballGoal: true,
+      aiRating: null,
+      aiComment: null,
+      rejectAdvice: ''
+    };
+  }
+
+  try {
+    const mediaParts = [];
+    const frames = await extractVideoFramesAtPct(videoPath, options.durationSec || 12, [0.25, 0.5, 0.75]);
+
+    if (frames.length > 0) {
+      for (const f of frames) {
+        mediaParts.push({ inlineData: { mimeType: f.mimeType, data: f.data } });
+      }
+    } else {
+      // Fallback when ffmpeg binary is not present: inline short video clip (<= 8 MB)
+      const stat = fs.statSync(videoPath);
+      if (stat.size > 0 && stat.size <= 8 * 1024 * 1024) {
+        const buf = fs.readFileSync(videoPath);
+        const mimeType = String(options.mimeType || 'video/mp4').trim() || 'video/mp4';
+        mediaParts.push({ inlineData: { mimeType, data: buf.toString('base64') } });
+      }
+    }
+
+    if (mediaParts.length === 0) {
+      return { evaluated: false, isEfootballGoal: true, aiRating: null, aiComment: null, rejectAdvice: '' };
+    }
+
+    const title = String(options.title || 'Puskas goli').trim();
+    const club = String(options.clubName || options.playerName || '').trim();
+
+    const payload = {
+      systemInstruction: {
+        parts: [{
+          text: [
+            `Sen EFOOTBALL SUPERLIGA Puskas Sovrini AI Ekspertisan.`,
+            `Yuborilgan video/kadrlarni ko'rib quyidagilarni bahola va faqat JSON qaytar:`,
+            `1. isEfootballGoal: Bu haqiqiy eFootball / PES futbol o'yini goli yoki takroriy efirimi? Agar begona video, selfi, reklama yoki futbolga aloqasiz spam bo'lsa false qil.`,
+            `2. rating: Agar haqiqiy gol bo'lsa "7.5/10" dan "9.9/10" gacha adolatli ekspert bahosi ber (masalan "9.1/10"). Agar spam bo'lsa "0/10".`,
+            `3. comment: O'zbek tilida (lotin alifbosida) 1 ta qisqa, jonli sharh yoz (masalan: "Uzoq masofadan chiroyli zarba!").`,
+            `4. rejectAdvice: Agar isEfootballGoal === false bo'lsa, admin uchun qisqa o'zbekcha sabab yoz, aks holda bo'sh qoldir.`
+          ].join('\n')
+        }]
+      },
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: `Puskas nominanti: "${title}"${club ? ` (${club})` : ''}. Video kadrlari/klipini tekshirib bahola.` },
+            ...mediaParts
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.3,
+        maxOutputTokens: 600,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: 'OBJECT',
+          properties: {
+            isEfootballGoal: { type: 'BOOLEAN' },
+            rating: { type: 'STRING' },
+            comment: { type: 'STRING' },
+            rejectAdvice: { type: 'STRING' }
+          },
+          required: ['isEfootballGoal', 'rating', 'comment']
+        }
+      }
+    };
+
+    const res = await callGeminiGenerateContent(payload, {
+      apiKey,
+      thinkingBudget: 256,
+      timeoutMs: 18000,
+      recoveryRetries: 1,
+      retryDelayMs: 600,
+      tag: 'PuskasAI',
+      fetchImpl: options.fetchImpl,
+      sleepImpl: options.sleepImpl,
+      silent: Boolean(options.silent),
+      validateResponse: (rawText) => {
+        const parsed = parseVarVisionJson(rawText);
+        if (!parsed || typeof parsed.isEfootballGoal !== 'boolean') {
+          throw new Error('Invalid PuskasAI JSON');
+        }
+        return parsed;
+      }
+    });
+
+    const v = res.parsed;
+    return {
+      evaluated: true,
+      framesUsed: frames.length,
+      isEfootballGoal: Boolean(v.isEfootballGoal),
+      aiRating: String(v.rating || '').trim().slice(0, 16) || null,
+      aiComment: String(v.comment || '').trim().slice(0, 180) || null,
+      rejectAdvice: String(v.rejectAdvice || '').trim().slice(0, 200),
+      modelUsed: res.modelUsed
+    };
+  } catch (err) {
+    if (!options.silent) {
+      console.warn('⚠️ [PuskasAI] Evaluation skipped (fail-open):', err.message);
+    }
+    return { evaluated: false, isEfootballGoal: true, aiRating: null, aiComment: null, rejectAdvice: '' };
+  }
+}
+
 module.exports = {
   cacheUploadedScreenshotBuffer,
   getCachedScreenshotBuffer,
@@ -551,5 +733,6 @@ module.exports = {
   checkDuplicateScreenshotHash,
   storeScreenshotHash,
   verifyMatchScreenshot,
-  notifyAdminsOfVarAlert
+  notifyAdminsOfVarAlert,
+  evaluatePuskasGoalVideo
 };

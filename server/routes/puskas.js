@@ -13,6 +13,7 @@ const { sendTelegramNotification, escapeHtml, createAppButton } = require('../se
 const { archiveMediaToTelegram } = require('../services/telegramMedia');
 const { parseMp4DurationSec } = require('../services/videoDuration');
 const { getUserLang } = require('../services/i18n');
+const { evaluatePuskasGoalVideo } = require('../services/aiVarService');
 
 const MAX_VIDEO_SIZE = 20 * 1024 * 1024; // 20MB (Telegram Bot API cloud archive limit)
 const ALLOWED_VIDEO_MIMES = new Map([
@@ -65,7 +66,7 @@ router.get('/', (req, res) => {
   try {
     const telegramId = req.isAuthenticated ? String(req.telegramUser?.id || '') : '';
     const rows = db.prepare(`
-      SELECT id, league_id, participant_id, player_name, club_id, club_name, title, video_url, duration_sec, status, votes_count, created_at
+      SELECT id, league_id, participant_id, player_name, club_id, club_name, title, video_url, duration_sec, status, votes_count, ai_rating, ai_comment, ai_is_valid, created_at
       FROM puskas_goals
       WHERE status = 'approved'
       ORDER BY votes_count DESC, id DESC
@@ -182,6 +183,20 @@ router.post('/submit', requireAuth, handleVideoUpload, async (req, res) => {
     const clubId = participant?.club_id || null;
     const clubName = participant?.club_name || '';
 
+    // AI Puskas Expert: inspect 3 frames (25/50/75%) via ffmpeg + Gemini Vision BEFORE archiving deletes temp file (fail-open!)
+    let aiEval = { evaluated: false, isEfootballGoal: true, aiRating: null, aiComment: null, rejectAdvice: '' };
+    try {
+      aiEval = await evaluatePuskasGoalVideo(uploadedPath, {
+        title,
+        playerName,
+        clubName,
+        durationSec: duration,
+        mimeType: req.file.mimetype || 'video/mp4'
+      });
+    } catch (evalErr) {
+      console.warn('⚠️ [PuskasAI] Fail-open warning:', evalErr.message);
+    }
+
     const archived = await archiveMediaToTelegram(uploadedPath, {
       type: 'video',
       caption: `🎬 <b>Puskas Goli</b>\n👤 ${escapeHtml(playerName)}${clubName ? ` (${escapeHtml(clubName)})` : ''}\n⚽ ${escapeHtml(title)} (${duration}s)`,
@@ -189,10 +204,11 @@ router.post('/submit', requireAuth, handleVideoUpload, async (req, res) => {
     });
     const videoUrl = archived.url;
 
+    const aiIsValidInt = aiEval.evaluated ? (aiEval.isEfootballGoal ? 1 : 0) : null;
     const info = db.prepare(`
       INSERT INTO puskas_goals (
-        league_id, participant_id, telegram_id, player_name, club_id, club_name, title, video_url, duration_sec, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+        league_id, participant_id, telegram_id, player_name, club_id, club_name, title, video_url, duration_sec, status, ai_rating, ai_comment, ai_is_valid
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
     `).run(
       participant?.league_id || null,
       participant?.id || null,
@@ -202,21 +218,32 @@ router.post('/submit', requireAuth, handleVideoUpload, async (req, res) => {
       clubName,
       title,
       videoUrl,
-      duration
+      duration,
+      aiEval.aiRating || null,
+      aiEval.aiComment || null,
+      aiIsValidInt
     );
 
     const created = db.prepare(
-      'SELECT id, player_name, club_id, club_name, title, video_url, duration_sec, status, votes_count, created_at FROM puskas_goals WHERE id = ?'
+      'SELECT id, player_name, club_id, club_name, title, video_url, duration_sec, status, votes_count, ai_rating, ai_comment, ai_is_valid, created_at FROM puskas_goals WHERE id = ?'
     ).get(info.lastInsertRowid);
 
     broadcast({ type: 'puskas_submitted', goalId: created.id });
 
     if (config.adminId && config.adminId.length > 0) {
+      let aiBlock = '';
+      if (aiEval.evaluated) {
+        if (!aiEval.isEfootballGoal) {
+          aiBlock = `\n🚨 <b>AI Ekspert OGOHLANTIRISH (Rad etish tavsiya etiladi):</b> ${escapeHtml(aiEval.rejectAdvice || aiEval.aiComment || 'Haqiqiy eFootball goli emas!')}\n`;
+        } else if (aiEval.aiRating) {
+          aiBlock = `\n⭐ <b>AI Ekspert bahosi:</b> ${escapeHtml(aiEval.aiRating)}${aiEval.aiComment ? ` — ${escapeHtml(aiEval.aiComment)}` : ''}\n`;
+        }
+      }
       const msg = `🎬 <b>Yangi Puskas goli yuklandi! (#${created.id})</b>\n\n` +
         `👤 O‘yinchi: <b>${escapeHtml(playerName)}</b>${clubName ? ` (${escapeHtml(clubName)})` : ''}\n` +
-        `⚽ Sarlavha: <b>${escapeHtml(title)}</b> (${duration}s)\n\n` +
-        `Admin Panel → O‘yinlar & Nizolar bo‘limidan tasdiqlashingiz mumkin.`;
-      const markup = { inline_keyboard: [[createAppButton('⚙️ Admin panelda ko‘rish', `${config.miniAppUrl}?view=admin`)]] };
+        `⚽ Sarlavha: <b>${escapeHtml(title)}</b> (${duration}s)${aiBlock}\n` +
+        `Admin Panel → VIP va Taqdirlash bo‘limidan tasdiqlashingiz mumkin.`;
+      const markup = { inline_keyboard: [[createAppButton('⚙️ Admin panelda ko‘rish', `${config.miniAppUrl}?tab=admin`)]] };
       for (const aId of config.adminId) {
         sendTelegramNotification(aId, msg, markup).catch(() => {});
       }

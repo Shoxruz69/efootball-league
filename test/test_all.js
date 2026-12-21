@@ -1424,6 +1424,161 @@ async function runTests() {
   assert(voiceRes.reply.includes('23:30'), 'Ovozli xabar javobi matnli qaytishi shart');
   console.log('✅ Test 25: Support AI action (ping_opponent + 30 min anti-spam) va golos (audioBase64) tasdiqlandi');
 
+  // ====================================================================
+  // AI SUPER-SKILLS (2-BOSQICH) UNIT TESTS (Media, Matchmaker, Moderator)
+  // ====================================================================
+  const {
+    generateMatchOfTheWeekPost,
+    generateRoundRecapPost,
+    getLeagueRecords
+  } = require('../server/services/aiMediaService');
+  const {
+    recordMatchmakerVote,
+    clearMatchmakerState,
+    checkAgreedTimeReminders
+  } = require('../server/services/matchmakerService');
+  const {
+    inspectGroupMessage,
+    recordGroupWarning
+  } = require('../server/services/groupModeratorService');
+
+  aiDb.exec(`
+    CREATE TABLE IF NOT EXISTS ai_channel_drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      draft_type TEXT NOT NULL,
+      league_id INTEGER,
+      round INTEGER,
+      title TEXT DEFAULT '',
+      post_html TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      published_at DATETIME
+    );
+    CREATE TABLE IF NOT EXISTS group_moderation_warnings (
+      telegram_id TEXT PRIMARY KEY,
+      username TEXT,
+      first_name TEXT DEFAULT '',
+      warn_count INTEGER NOT NULL DEFAULT 0,
+      last_reason TEXT DEFAULT '',
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  try { aiDb.exec('ALTER TABLE matches ADD COLUMN agreed_at TEXT DEFAULT NULL'); } catch (e) {}
+  try { aiDb.exec('ALTER TABLE matches ADD COLUMN reminded_agreed_at TEXT DEFAULT NULL'); } catch (e) {}
+  try { aiDb.exec('ALTER TABLE matches ADD COLUMN updated_at TEXT DEFAULT NULL'); } catch (e) {}
+
+  // Test 26: generateMatchOfTheWeekPost & generateRoundRecapPost
+  console.log('\n▶ Test 26: AI Kanal Jurnalisti (Match of the Week + Round Recap draft) tekshirilmoqda...');
+  const motwRes = await generateMatchOfTheWeekPost(aiLeagueId, 6, {
+    dbRef: aiDb,
+    skipSync: true,
+    skipGemini: true,
+    sendToAdmins: false
+  });
+  assert.strictEqual(motwRes.match.id, mUnplayed1, 'MOTW eng kuchli juftlikni (1-o‘rin Real Madrid vs 2-o‘rin Inter Milan) tanlashi shart');
+  assert.strictEqual(motwRes.rankSum, 3, '1-o‘rin + 2-o‘rin = 3 bo‘lishi kerak');
+  assert(motwRes.postHtml.includes('Real Madrid') && motwRes.postHtml.includes('Inter Milan'));
+  assert(motwRes.postHtml.includes('@efootballleagueuz'));
+  assert(motwRes.draftId > 0, 'Qoralama ai_channel_drafts jadvaliga saqlanishi kerak');
+  const motwDraftRow = aiDb.prepare('SELECT * FROM ai_channel_drafts WHERE id = ?').get(motwRes.draftId);
+  assert.strictEqual(motwDraftRow.status, 'pending', 'Kanalga avtomatik chiqmasdan pending (admin tasdig‘i) holatida turishi shart');
+
+  const recapRes = await generateRoundRecapPost(aiLeagueId, 5, {
+    dbRef: aiDb,
+    skipSync: true,
+    skipGemini: true,
+    sendToAdmins: false
+  });
+  assert.strictEqual(recapRes.matchesCount, 3, '5-turda 3 ta yakunlangan o‘yin bor');
+  assert.strictEqual(recapRes.biggestScoreMatch.score, '5:1', '5-turdagi eng yirik hisob 5:1 bo‘lishi kerak');
+  assert(recapRes.postHtml.includes('TUR SHARHI') && recapRes.postHtml.includes('Real Madrid'));
+  console.log('✅ Test 26: Match of the Week (Top 1 vs 2) va Round Recap postlari pending draft sifatida tasdiqlandi');
+
+  // Test 27: getLeagueRecords
+  console.log('\n▶ Test 27: Liga Rekordlar Kitobi (getLeagueRecords) tekshirilmoqda...');
+  const recs = getLeagueRecords(aiLeagueId, { dbRef: aiDb });
+  assert(recs.biggestWin && recs.biggestWin.margin === 4, 'Eng yirik g‘alaba farqi +4 bo‘lishi kerak');
+  assert.strictEqual(recs.biggestWin.winnerClub, 'Real Madrid');
+  assert(recs.longestWinStreak && recs.longestWinStreak.clubName === 'Real Madrid' && recs.longestWinStreak.streak === 5, 'Eng uzun g‘alabali seriya Real Madrid (5) bo‘lishi kerak');
+  assert(recs.topScoringClub && recs.topScoringClub.clubName === 'Real Madrid' && recs.topScoringClub.goalsFor === 19, 'Eng ko‘p gol urgan klub Real Madrid (19) bo‘lishi kerak');
+  assert(recs.summaryText.includes('Real Madrid'));
+  console.log(`✅ Test 27: Liga rekordlari aniq hisoblandi (${recs.biggestWin.score}, ${recs.longestWinStreak.streak} seriya, ${recs.topScoringClub.goalsFor} gol)`);
+
+  // Test 28: AI Matchmaker (multi-select overlap -> matches.agreed_time + 15-min reminder)
+  console.log('\n▶ Test 28: AI Matchmaker vaqt kesishuvi va 15 daqiqa oldin uyg‘otish tekshirilmoqda...');
+  clearMatchmakerState(mUnplayed1);
+  const v1 = recordMatchmakerVote(mUnplayed1, 'home', '20:00', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(v1.matched, false);
+  const v2 = recordMatchmakerVote(mUnplayed1, 'home', '22:00', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(v2.matched, false);
+  const v3 = recordMatchmakerVote(mUnplayed1, 'away', '21:00', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(v3.matched, false, 'Hali mos vaqt yo‘q');
+  const v4 = recordMatchmakerVote(mUnplayed1, 'away', '22:00', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(v4.matched, true, '22:00 kesishishi bilan avtomatik tasdiqlanishi kerak');
+  assert.strictEqual(v4.agreedTime, '22:00');
+  const mAfterMm = aiDb.prepare('SELECT agreed_time FROM matches WHERE id = ?').get(mUnplayed1);
+  assert.strictEqual(mAfterMm.agreed_time, '22:00', 'matches.agreed_time bazada 22:00 ga saqlanishi shart');
+
+  // Verify 15-minute pre-match reminder fires at 21:50 Asia/Tashkent (16:50 UTC)
+  const woken = [];
+  const fake2150Tashkent = new Date('2026-12-22T16:50:00Z');
+  const rem15 = await checkAgreedTimeReminders(fake2150Tashkent, {
+    dbRef: aiDb,
+    skipSync: true,
+    sendFn: async (tg, msg) => { woken.push({ tg, msg }); return { sent: true }; }
+  });
+  assert.strictEqual(rem15.remindedMatches, 1, '21:50 da 22:00 o‘yini uchun 15 daqiqalik eslatma ishlashi kerak');
+  assert.strictEqual(woken.length, 2, 'Ikkala o‘yinchi ham uyg‘otilishi kerak');
+  // Second run same day MUST NOT double-send
+  const rem15Again = await checkAgreedTimeReminders(fake2150Tashkent, {
+    dbRef: aiDb,
+    skipSync: true,
+    sendFn: async () => ({ sent: true })
+  });
+  assert.strictEqual(rem15Again.remindedMatches, 0, 'Bir kunda qayta eslatma ketmasligi shart');
+  console.log('✅ Test 28: Matchmaker 22:00 kesishuvi va 15 daqiqa oldin eslatma tasdiqlandi');
+
+  // Test 29: Group Moderator (allowed official links vs foreign t.me & profanity + admin bypass + 3-warn escalation)
+  console.log('\n▶ Test 29: Guruh Moderatori (Anti-Spam + Anti-So‘kinish + Admin himoyasi) tekshirilmoqda...');
+  // Official links MUST pass
+  assert.strictEqual(inspectGroupMessage('Rasmiy kanal: https://t.me/efootballleagueuz va bot t.me/Efootbal_League_bot va t.me/efootuzz').violation, false);
+  // Normal player mention & chat MUST pass
+  assert.strictEqual(inspectGroupMessage('@zaabir7 bugun 22:00 da go o‘ynaymizmi?').violation, false);
+  // Foreign t.me link MUST be blocked
+  const foreignLink = inspectGroupMessage('Yangi turnirga kiring https://t.me/boshqa_kanal_123');
+  assert.strictEqual(foreignLink.violation, true);
+  assert.strictEqual(foreignLink.type, 'spam_link');
+  // Private invite link MUST be blocked
+  const foreignInv = inspectGroupMessage('Guruhimizga kiring t.me/+AbCdEf12345');
+  assert.strictEqual(foreignInv.violation, true);
+  assert.strictEqual(foreignInv.type, 'spam_link');
+  // Hidden text_link entity MUST be blocked
+  const hiddenEntity = inspectGroupMessage('Mana buni bosing', {
+    entities: [{ type: 'text_link', url: 'https://t.me/spam_bot_uz' }]
+  });
+  assert.strictEqual(hiddenEntity.violation, true);
+  assert.strictEqual(hiddenEntity.type, 'spam_link');
+  // Profanity (UZ + RU) MUST be blocked
+  const badUz = inspectGroupMessage('Ey jalab nima qilyapsan');
+  assert.strictEqual(badUz.violation, true);
+  assert.strictEqual(badUz.type, 'profanity');
+  const badRu = inspectGroupMessage('Ты блять играть будешь?');
+  assert.strictEqual(badRu.violation, true);
+  assert.strictEqual(badRu.type, 'profanity');
+  // Admin MUST NEVER be restricted!
+  assert.strictEqual(inspectGroupMessage('https://t.me/partner_channel_test', { isAdmin: true }).violation, false);
+  // Disabled toggle MUST skip cleanly
+  assert.strictEqual(inspectGroupMessage('https://t.me/boshqa_kanal_123', { moderationEnabled: false }).violation, false);
+  // 3 warnings trigger admin alert
+  const w1 = recordGroupWarning({ id: '55501', username: 'troll1', first_name: 'Troll' }, 'profanity', { dbRef: aiDb, skipSync: true });
+  const w2 = recordGroupWarning({ id: '55501', username: 'troll1', first_name: 'Troll' }, 'profanity', { dbRef: aiDb, skipSync: true });
+  const w3 = recordGroupWarning({ id: '55501', username: 'troll1', first_name: 'Troll' }, 'profanity', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(w1.shouldNotifyAdmins, false);
+  assert.strictEqual(w2.shouldNotifyAdmins, false);
+  assert.strictEqual(w3.warnCount, 3);
+  assert.strictEqual(w3.shouldNotifyAdmins, true, '3-ogohlantirishda jonli adminlarga signal ketishi shart');
+  console.log('✅ Test 29: Guruh Moderatori (rasmiy linklar ruxsati, begona t.me/ va so‘kinish bloki, 3-ogohlantirish) tasdiqlandi');
+
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');
   console.log('==========================================\n');

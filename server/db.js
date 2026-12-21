@@ -493,6 +493,27 @@ function initSchema() {
 
     CREATE INDEX IF NOT EXISTS idx_screenshot_hashes_sha256
     ON screenshot_hashes(sha256);
+
+    CREATE TABLE IF NOT EXISTS group_moderation_warnings (
+      telegram_id TEXT PRIMARY KEY,
+      username TEXT DEFAULT NULL,
+      first_name TEXT DEFAULT '',
+      warn_count INTEGER NOT NULL DEFAULT 0,
+      last_reason TEXT DEFAULT '',
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_channel_drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      draft_type TEXT NOT NULL, -- 'motw' | 'round_recap' | 'press_conference'
+      league_id INTEGER DEFAULT NULL,
+      round INTEGER DEFAULT NULL,
+      title TEXT DEFAULT '',
+      post_html TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'published' | 'cancelled'
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      published_at DATETIME DEFAULT NULL
+    );
   `);
 
   // Safe additive column migrations for existing databases
@@ -544,6 +565,10 @@ function initSchema() {
     addColumnIfMissing('matches', 'proposed_by_participant_id', 'INTEGER DEFAULT NULL');
     addColumnIfMissing('matches', 'agreed_time', 'TEXT DEFAULT NULL');
     addColumnIfMissing('matches', 'agreed_at', 'DATETIME DEFAULT NULL');
+    addColumnIfMissing('matches', 'reminded_agreed_at', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('puskas_goals', 'ai_rating', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('puskas_goals', 'ai_comment', 'TEXT DEFAULT NULL');
+    addColumnIfMissing('puskas_goals', 'ai_is_valid', 'INTEGER DEFAULT NULL');
     addColumnIfMissing('support_tickets', 'admin_msg_ids_json', "TEXT DEFAULT '[]'");
   } catch (err) {
     console.warn('Database column migration warning:', err.message);
@@ -857,19 +882,22 @@ function getNotificationSettings() {
   try {
     const r1 = db.prepare("SELECT value FROM system_settings WHERE key = 'notif_reminders_enabled'").get();
     const r2 = db.prepare("SELECT value FROM system_settings WHERE key = 'notif_events_enabled'").get();
+    const r3 = db.prepare("SELECT value FROM system_settings WHERE key = 'group_moderation_enabled'").get();
     return {
       reminders_enabled: r1 ? String(r1.value) !== '0' : true,
-      events_enabled: r2 ? String(r2.value) !== '0' : true
+      events_enabled: r2 ? String(r2.value) !== '0' : true,
+      group_moderation_enabled: r3 ? String(r3.value) !== '0' : true
     };
   } catch (e) {
-    return { reminders_enabled: true, events_enabled: true };
+    return { reminders_enabled: true, events_enabled: true, group_moderation_enabled: true };
   }
 }
 
-function setNotificationSettings({ reminders_enabled, events_enabled } = {}) {
+function setNotificationSettings({ reminders_enabled, events_enabled, group_moderation_enabled } = {}) {
   const cur = getNotificationSettings();
   const nextRem = typeof reminders_enabled === 'boolean' ? reminders_enabled : cur.reminders_enabled;
   const nextEvt = typeof events_enabled === 'boolean' ? events_enabled : cur.events_enabled;
+  const nextMod = typeof group_moderation_enabled === 'boolean' ? group_moderation_enabled : cur.group_moderation_enabled;
 
   const tx = db.transaction(() => {
     db.prepare(`
@@ -880,9 +908,21 @@ function setNotificationSettings({ reminders_enabled, events_enabled } = {}) {
       INSERT INTO system_settings (key, value) VALUES ('notif_events_enabled', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(nextEvt ? '1' : '0');
+    db.prepare(`
+      INSERT INTO system_settings (key, value) VALUES ('group_moderation_enabled', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(nextMod ? '1' : '0');
   });
   tx();
-  return { reminders_enabled: nextRem, events_enabled: nextEvt };
+  return { reminders_enabled: nextRem, events_enabled: nextEvt, group_moderation_enabled: nextMod };
+}
+
+function getGroupModerationEnabled() {
+  return getNotificationSettings().group_moderation_enabled;
+}
+
+function setGroupModerationEnabled(enabled) {
+  return setNotificationSettings({ group_moderation_enabled: Boolean(enabled) }).group_moderation_enabled;
 }
 
 function logSystemError(source = 'backend', routeOrView = '', message = '', stackPreview = '') {
@@ -979,6 +1019,8 @@ db.getWaitingRoomLimit = getWaitingRoomLimit;
 db.setWaitingRoomLimit = setWaitingRoomLimit;
 db.getNotificationSettings = getNotificationSettings;
 db.setNotificationSettings = setNotificationSettings;
+db.getGroupModerationEnabled = getGroupModerationEnabled;
+db.setGroupModerationEnabled = setGroupModerationEnabled;
 db.logSystemError = logSystemError;
 db.logCommunityMessage = logCommunityMessage;
 db.pruneOldCommunityMessages = pruneOldCommunityMessages;

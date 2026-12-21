@@ -48,7 +48,7 @@ const TABLES_CONFIG = [
       'home_score', 'away_score', 'status', 'scheduled_date', 'uploader_participant_id',
       'screenshot_url', 'stats_json', 'ai_summary', 'home_confirmed', 'away_confirmed',
       'home_postpone_req', 'away_postpone_req', 'reminded16_at', 'reminded18_at', 'reminded21_at',
-      'proposed_time', 'proposed_by_participant_id', 'agreed_time', 'agreed_at',
+      'proposed_time', 'proposed_by_participant_id', 'agreed_time', 'agreed_at', 'reminded_agreed_at',
       'dispute_reason', 'live_state_json', 'created_at', 'updated_at'
     ]
   },
@@ -95,7 +95,7 @@ const TABLES_CONFIG = [
   {
     name: 'puskas_goals',
     pk: 'id',
-    cols: ['id', 'league_id', 'participant_id', 'telegram_id', 'player_name', 'club_id', 'club_name', 'title', 'video_url', 'duration_sec', 'status', 'votes_count', 'created_at', 'reviewed_at']
+    cols: ['id', 'league_id', 'participant_id', 'telegram_id', 'player_name', 'club_id', 'club_name', 'title', 'video_url', 'duration_sec', 'status', 'votes_count', 'ai_rating', 'ai_comment', 'ai_is_valid', 'created_at', 'reviewed_at']
   },
   {
     name: 'puskas_votes',
@@ -121,6 +121,16 @@ const TABLES_CONFIG = [
     name: 'screenshot_hashes',
     pk: 'id',
     cols: ['id', 'match_id', 'participant_id', 'sha256', 'created_at']
+  },
+  {
+    name: 'group_moderation_warnings',
+    pk: 'telegram_id',
+    cols: ['telegram_id', 'username', 'first_name', 'warn_count', 'last_reason', 'updated_at']
+  },
+  {
+    name: 'ai_channel_drafts',
+    pk: 'id',
+    cols: ['id', 'draft_type', 'league_id', 'round', 'title', 'post_html', 'status', 'created_at', 'published_at']
   },
   {
     name: 'bot_users',
@@ -261,6 +271,7 @@ const PG_SCHEMA_SQL = `
     proposed_by_participant_id INTEGER,
     agreed_time TEXT,
     agreed_at TEXT,
+    reminded_agreed_at TEXT,
     dispute_reason TEXT,
     live_state_json TEXT,
     created_at TEXT,
@@ -373,6 +384,9 @@ const PG_SCHEMA_SQL = `
     duration_sec INTEGER DEFAULT 15,
     status TEXT NOT NULL DEFAULT 'pending',
     votes_count INTEGER NOT NULL DEFAULT 0,
+    ai_rating TEXT,
+    ai_comment TEXT,
+    ai_is_valid INTEGER,
     created_at TEXT,
     reviewed_at TEXT
   );
@@ -422,6 +436,27 @@ const PG_SCHEMA_SQL = `
   );
 
   CREATE INDEX IF NOT EXISTS idx_screenshot_hashes_sha256 ON screenshot_hashes(sha256);
+
+  CREATE TABLE IF NOT EXISTS group_moderation_warnings (
+    telegram_id TEXT PRIMARY KEY,
+    username TEXT,
+    first_name TEXT DEFAULT '',
+    warn_count INTEGER NOT NULL DEFAULT 0,
+    last_reason TEXT DEFAULT '',
+    updated_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS ai_channel_drafts (
+    id INTEGER PRIMARY KEY,
+    draft_type TEXT NOT NULL,
+    league_id INTEGER,
+    round INTEGER,
+    title TEXT DEFAULT '',
+    post_html TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT,
+    published_at TEXT
+  );
 
   CREATE TABLE IF NOT EXISTS bot_users (
     telegram_id TEXT PRIMARY KEY,
@@ -537,6 +572,10 @@ const PG_SCHEMA_SQL = `
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS proposed_by_participant_id INTEGER;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS agreed_time TEXT;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS agreed_at TEXT;
+  ALTER TABLE matches ADD COLUMN IF NOT EXISTS reminded_agreed_at TEXT;
+  ALTER TABLE puskas_goals ADD COLUMN IF NOT EXISTS ai_rating TEXT;
+  ALTER TABLE puskas_goals ADD COLUMN IF NOT EXISTS ai_comment TEXT;
+  ALTER TABLE puskas_goals ADD COLUMN IF NOT EXISTS ai_is_valid INTEGER;
 `;
 
 const PG_GLOBAL_CLUB_INDEX_SQL = `

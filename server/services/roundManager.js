@@ -248,6 +248,11 @@ function checkAndAdvanceRound(leagueId) {
       try {
         const { notifyRoundCompleted, notifySeasonCompleted } = require('./notificationsService');
         notifyRoundCompleted(league.id, league.current_round).catch(() => {});
+        // Non-blocking AI Round Recap draft sent to live admins for approval
+        try {
+          const { generateRoundRecapPost } = require('./aiMediaService');
+          generateRoundRecapPost(league.id, league.current_round, { sendToAdmins: true }).catch(() => {});
+        } catch (recapErr) {}
         if (isLastRound) {
           notifySeasonCompleted(league.id).catch(() => {});
           try {

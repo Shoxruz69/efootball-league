@@ -55,7 +55,8 @@ const AdminView = {
     rulesText: '',
     notificationSettings: {
       reminders_enabled: true,
-      events_enabled: true
+      events_enabled: true,
+      group_moderation_enabled: true
     },
     subscriptionSettings: {
       enabled: true,
@@ -279,7 +280,8 @@ const AdminView = {
       if (overview.notificationSettings) {
         this.state.notificationSettings = {
           reminders_enabled: overview.notificationSettings.reminders_enabled !== false,
-          events_enabled: overview.notificationSettings.events_enabled !== false
+          events_enabled: overview.notificationSettings.events_enabled !== false,
+          group_moderation_enabled: overview.notificationSettings.group_moderation_enabled !== false
         };
       }
       if (overview.subscriptionSettings) {
@@ -570,7 +572,69 @@ const AdminView = {
       panel.innerHTML = `<div class="admin-card"><div class="admin-empty-text">Faqat adminlar uchun ruxsat etilgan.</div></div>`;
       return;
     }
-    panel.innerHTML = this.renderPosterGeneratorCardHtml();
+    const code = this.state.activeLeagueCode || 'A';
+    const curRound = this.state.league?.current_round || 1;
+    const journalistCard = `
+      <div class="admin-card" id="adminAiJournalistCard" style="margin-bottom:14px;">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">AI KANAL JURNALISTI (@efootballleagueuz)</span>
+            <h3 style="display:flex;align-items:center;gap:7px;">
+              ${UI.icon('file-text', 16)}
+              <span>AI Post Generator (${this.escape(code)} Liga • ${curRound}-tur)</span>
+            </h3>
+          </div>
+          <span class="admin-badge badge-cyan">TASDIQ BILAN</span>
+        </div>
+        <p style="font-size:12px;color:var(--text-secondary);margin:0 0 12px;line-height:1.45;">
+          Postlar avtomatik kanalga chiqmaydi — avval Telegram botingizga <b>Kanalga chiqarish / Bekor qilish</b> tugmalari bilan yuboriladi.
+        </p>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button type="button" id="btnAiMotw" class="pill on" style="min-height:40px;font-size:12.5px;display:inline-flex;align-items:center;justify-content:center;gap:6px;" onclick="AdminView.generateAiJournalistPost('motw', this)">
+            ${UI.icon('flame', 15)}
+            <span>Markaziy o'yin anonsi</span>
+          </button>
+          <button type="button" id="btnAiRecap" class="pill" style="min-height:40px;font-size:12.5px;display:inline-flex;align-items:center;justify-content:center;gap:6px;" onclick="AdminView.generateAiJournalistPost('recap', this)">
+            ${UI.icon('file-text', 15)}
+            <span>AI Tur Sharhi yaratish</span>
+          </button>
+        </div>
+        <div id="adminAiJournalistPreview" style="margin-top:10px;"></div>
+      </div>
+    `;
+    panel.innerHTML = journalistCard + this.renderPosterGeneratorCardHtml();
+  },
+
+  async generateAiJournalistPost(kind, btnEl) {
+    const code = this.state.activeLeagueCode || 'A';
+    const round = this.state.league?.current_round || 1;
+    const prevHtml = btnEl ? btnEl.innerHTML : '';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.innerHTML = `${UI.icon('refresh-cw', 14)} <span>Yaratilmoqda...</span>`;
+    }
+    try {
+      const res = kind === 'motw'
+        ? await API.adminGenerateMotw({ league_code: code, round })
+        : await API.adminGenerateRoundRecap({ league_code: code, round });
+      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      UI.toast(res.message || 'Post tayyorlandi va Telegram botingizga yuborildi!', 'success', 4200);
+      const box = document.getElementById('adminAiJournalistPreview');
+      if (box && res.postHtml) {
+        const plainPreview = String(res.postHtml).replace(/<[^>]+>/g, '');
+        box.innerHTML = `
+          <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(25,201,255,0.22);border-radius:12px;padding:12px;font-size:12px;line-height:1.5;color:#dbe4f3;white-space:pre-wrap;">${this.escape(plainPreview)}</div>
+          <div style="font-size:11.5px;color:var(--win);margin-top:6px;">Telegram botingizga tasdiqlash tugmasi bilan yuborildi (#${res.draftId || ''}).</div>
+        `;
+      }
+    } catch (err) {
+      UI.toast(err.message || 'AI post yaratishda xatolik', 'warning', 4000);
+    } finally {
+      if (btnEl) {
+        btnEl.disabled = false;
+        btnEl.innerHTML = prevHtml;
+      }
+    }
   },
 
   // =========================================================================
@@ -2974,6 +3038,17 @@ const AdminView = {
                     <span class="admin-badge badge-cyan">${g.duration_sec || 15}s</span>
                   </div>
                   <div style="font-size:12px;color:var(--text-secondary);margin:4px 0 8px;">${this.escape(g.player_name)} ${g.club_name ? '• ' + this.escape(g.club_name) : ''}</div>
+                  ${g.ai_is_valid === 0 ? `
+                    <div style="display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:10px;background:rgba(255,77,109,0.14);border:1px solid rgba(255,77,109,0.35);color:#ff8ea3;font-size:11.5px;margin-bottom:8px;">
+                      ${UI.icon('alert-triangle', 14)}
+                      <span>AI Ekspert ogohlantirish: Haqiqiy eFootball goli emas (${this.escape(g.ai_comment || 'Rad etish tavsiya etiladi')})</span>
+                    </div>
+                  ` : (g.ai_rating || g.ai_comment ? `
+                    <div style="display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:10px;background:rgba(25,201,255,0.10);border:1px solid rgba(25,201,255,0.24);color:#8fe8ff;font-size:11.5px;margin-bottom:8px;">
+                      ${UI.icon('star', 14)}
+                      <span><b>AI Ekspert bahosi: ${this.escape(g.ai_rating || '')}</b>${g.ai_comment ? ' — ' + this.escape(g.ai_comment) : ''}</span>
+                    </div>
+                  ` : '')}
                   ${safeVid ? `<video class="puskas-video" controls playsinline preload="metadata" src="${this.escape(safeVid)}" style="margin-bottom:8px;"></video>` : ''}
                   <div class="admin-payment-actions">
                     <button type="button" class="admin-pay-approve-btn" onclick="AdminView.resolvePuskas(${g.id}, 'approve')">${UI.icon('check', 13)} <span>Tasdiqlash</span></button>
@@ -3537,9 +3612,10 @@ const AdminView = {
     const regOpen = l.registration_open !== false && l.registration_open !== 0;
     const paidEnabled = Boolean(l.paid_entry_enabled);
     const rulesVal = this.state.rulesText || l.rules || '';
-    const notifCfg = this.state.notificationSettings || { reminders_enabled: true, events_enabled: true };
+    const notifCfg = this.state.notificationSettings || { reminders_enabled: true, events_enabled: true, group_moderation_enabled: true };
     const notifRemindersOn = notifCfg.reminders_enabled !== false;
     const notifEventsOn = notifCfg.events_enabled !== false;
+    const groupModOn = notifCfg.group_moderation_enabled !== false;
     const subCfg = this.state.subscriptionSettings || {
       enabled: true,
       channel_id: '@efootballleagueuz',
@@ -3632,6 +3708,17 @@ const AdminView = {
             </div>
             <span class="admin-switch">
               <input type="checkbox" id="setNotifEvents" ${notifEventsOn ? 'checked' : ''} onchange="AdminView.toggleNotificationSetting()" />
+              <span class="admin-switch-slider"></span>
+            </span>
+          </label>
+
+          <label class="admin-switch-row">
+            <div>
+              <strong>Guruh Avto-Moderatori (Anti-Spam / So'kinish)</strong>
+              <small>Begona t.me linklar va so'kinishni o'chiradi (adminlarga ta'sir qilmaydi)</small>
+            </div>
+            <span class="admin-switch">
+              <input type="checkbox" id="setGroupModeration" ${groupModOn ? 'checked' : ''} onchange="AdminView.toggleNotificationSetting()" />
               <span class="admin-switch-slider"></span>
             </span>
           </label>
@@ -3859,10 +3946,12 @@ const AdminView = {
   async toggleNotificationSetting() {
     const remEl = document.getElementById('setNotifReminders');
     const evEl = document.getElementById('setNotifEvents');
-    const prev = { ...(this.state.notificationSettings || { reminders_enabled: true, events_enabled: true }) };
+    const modEl = document.getElementById('setGroupModeration');
+    const prev = { ...(this.state.notificationSettings || { reminders_enabled: true, events_enabled: true, group_moderation_enabled: true }) };
     const next = {
       reminders_enabled: remEl ? Boolean(remEl.checked) : prev.reminders_enabled,
-      events_enabled: evEl ? Boolean(evEl.checked) : prev.events_enabled
+      events_enabled: evEl ? Boolean(evEl.checked) : prev.events_enabled,
+      group_moderation_enabled: modEl ? Boolean(modEl.checked) : prev.group_moderation_enabled
     };
     this.state.notificationSettings = next;
 
@@ -3872,12 +3961,13 @@ const AdminView = {
         this.state.notificationSettings = res.notificationSettings;
       }
       try { window.TelegramService?.haptic('selection'); } catch (e) {}
-      UI.toast(res.message || 'Avto-bildirishnoma sozlamalari saqlandi', 'success', 2600);
+      UI.toast(res.message || 'Bot va moderatsiya sozlamalari saqlandi', 'success', 2600);
     } catch (err) {
       this.state.notificationSettings = prev;
       if (remEl) remEl.checked = prev.reminders_enabled;
       if (evEl) evEl.checked = prev.events_enabled;
-      UI.toast(err.message || 'Bildirishnoma sozlamasini saqlab bo‘lmadi', 'error');
+      if (modEl) modEl.checked = prev.group_moderation_enabled;
+      UI.toast(err.message || 'Sozlamani saqlab bo‘lmadi', 'error');
     }
   },
 

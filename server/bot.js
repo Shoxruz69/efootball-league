@@ -13,6 +13,22 @@ const { listVacantSlots, vacateLeagueSlot, claimVacantSlot, replaceLeagueSlot } 
 const { findUserParticipant } = require('./services/leagueHelper');
 const { updateTrustScore } = require('./services/aiAnalyticsService');
 const {
+  interviewSessions,
+  publishChannelDraft,
+  cancelChannelDraft,
+  maybeRequestPostMatchInterview,
+  handleInterviewResponse
+} = require('./services/aiMediaService');
+const {
+  buildMatchmakerKeyboard,
+  recordMatchmakerVote,
+  sendMatchmakerInvites
+} = require('./services/matchmakerService');
+const {
+  inspectGroupMessage,
+  recordGroupWarning
+} = require('./services/groupModeratorService');
+const {
   broadcastSessions,
   getTargetLabel,
   getBroadcastRecipients,
@@ -374,7 +390,8 @@ function initBot() {
         { text: t(lang, 'bot.changeLangBtn'), callback_data: 'open_lang_picker' }
       ],
       [
-        { text: t(lang, 'bot.supportBtn'), callback_data: 'support_start' }
+        { text: t(lang, 'bot.supportBtn'), callback_data: 'support_start' },
+        { text: pickLang(lang, '⏰ Vaqt kelishish', '⏰ Match Time', '⏰ Combinar hora'), callback_data: 'mm_start' }
       ]
     ];
 
@@ -1243,7 +1260,8 @@ function initBot() {
       parse_mode: 'HTML',
       reply_markup: {
         inline_keyboard: [
-          [createChatAppButton(ctx, '📱 O‘yin kartasini ochish', `${config.miniAppUrl}?match_id=${nextMatch.id}&view=matches`)]
+          [createChatAppButton(ctx, '📱 O‘yin kartasini ochish', `${config.miniAppUrl}?match_id=${nextMatch.id}&view=matches`)],
+          ...(nextMatch.status === 'scheduled' ? [[{ text: '⏰ Vaqt kelishish', callback_data: 'mm_start' }]] : [])
         ]
       }
     });
@@ -1309,9 +1327,78 @@ function initBot() {
       const isPrivate = chatType === 'private';
 
       // 0. Group / Supergroup handler:
-      //    (a) Silent AI Daily Learning logger (NEVER replies or spams on regular chat!)
-      //    (b) Explicit `/pes <problem>` AI Admin Judge command (text, caption, attached photo, or reply to text/photo)
+      //    (a) Group Auto-Moderator (anti-spam foreign t.me links + profanity — NEVER restricts admins!)
+      //    (b) Silent AI Daily Learning logger (NEVER replies or spams on regular chat!)
+      //    (c) Explicit `/pes <problem>` AI Admin Judge command (text, caption, attached photo, or reply to text/photo/voice)
       if ((chatType === 'group' || chatType === 'supergroup') && ctx.chat?.id && !ctx.from?.is_bot) {
+        const rawGroupText = String(ctx.message?.text || ctx.message?.caption || '').trim();
+        const groupEntities = [
+          ...(Array.isArray(ctx.message?.entities) ? ctx.message.entities : []),
+          ...(Array.isArray(ctx.message?.caption_entities) ? ctx.message.caption_entities : [])
+        ];
+
+        // (a) Group Auto-Moderator (skips all bot admins immediately with 0 latency)
+        if (!isBotAdmin(fromId) && (rawGroupText || groupEntities.length > 0)) {
+          const modEnabled = typeof db.getGroupModerationEnabled === 'function' ? db.getGroupModerationEnabled() : true;
+          const modCheck = inspectGroupMessage(rawGroupText, {
+            isAdmin: false,
+            moderationEnabled: modEnabled,
+            entities: groupEntities
+          });
+
+          if (modCheck.violation) {
+            // Double-check if user is Telegram group admin/creator before deleting
+            let isChatAdmin = false;
+            try {
+              const member = await ctx.telegram.getChatMember(ctx.chat.id, ctx.from.id);
+              if (member && ['creator', 'administrator'].includes(member.status)) {
+                isChatAdmin = true;
+              }
+            } catch (e) {}
+
+            if (!isChatAdmin) {
+              ctx.telegram.deleteMessage(ctx.chat.id, ctx.message.message_id).catch(() => {});
+              const offenderLabel = ctx.from?.username
+                ? `@${escapeHtml(ctx.from.username)}`
+                : `<a href="tg://user?id=${escapeHtml(fromId)}">${escapeHtml(ctx.from?.first_name || "A'zo")}</a>`;
+
+              let warnText = '';
+              if (modCheck.type === 'profanity') {
+                const wRes = recordGroupWarning(ctx.from, modCheck.reason);
+                warnText = `⚠️ ${offenderLabel}, guruhda so'kinish va haqorat taqiqlangan! (Ogohlantirish: <b>${wRes.warnCount}/3</b>)`;
+                if (wRes.shouldNotifyAdmins) {
+                  const adminNotice =
+                    `🚨 <b>Guruh Moderatori: 3 ta ogohlantirish!</b>\n\n` +
+                    `👤 Foydalanuvchi: ${offenderLabel} (ID: <code>${escapeHtml(fromId)}</code>)\n` +
+                    `💬 Guruh: <b>${escapeHtml(ctx.chat.title || String(ctx.chat.id))}</b>\n` +
+                    `📌 Ogohlantirishlar soni: <b>${wRes.warnCount}</b>\n` +
+                    `📝 Oxirgi sabab: ${escapeHtml(modCheck.reason)}`;
+                  for (const aId of (config.adminId || [])) {
+                    if (/^\d+$/.test(String(aId))) {
+                      ctx.telegram.sendMessage(String(aId), adminNotice, { parse_mode: 'HTML' }).catch(() => {});
+                    }
+                  }
+                }
+              } else {
+                warnText = `🚫 ${offenderLabel}, guruhda begona havola va reklama tashlash taqiqlangan!`;
+              }
+
+              try {
+                const warnMsg = await ctx.reply(warnText, { parse_mode: 'HTML', disable_web_page_preview: true });
+                if (warnMsg && warnMsg.message_id) {
+                  const chatIdCopy = ctx.chat.id;
+                  const msgIdCopy = warnMsg.message_id;
+                  const delTimer = setTimeout(() => {
+                    ctx.telegram.deleteMessage(chatIdCopy, msgIdCopy).catch(() => {});
+                  }, 10 * 1000);
+                  if (typeof delTimer.unref === 'function') delTimer.unref();
+                }
+              } catch (e) {}
+              return;
+            }
+          }
+        }
+
         if (isAllowedCommunityChat(ctx.chat.id)) {
           const cleanGroupText = extractCleanCommunityText(ctx.message);
           if (cleanGroupText && typeof db.logCommunityMessage === 'function') {
@@ -1330,7 +1417,6 @@ function initBot() {
         }
 
         // Check for `/pes` command on BOTH text and photo caption
-        const rawGroupText = String(ctx.message?.text || ctx.message?.caption || '').trim();
         const pes = parsePesCommand(rawGroupText);
         if (pes.matched) {
           const lang = getUserLang(db, fromId);
@@ -1562,6 +1648,18 @@ function initBot() {
             }
           );
           return; // Captured cleanly — do not trigger OCR or other message handlers
+        }
+      }
+
+      // 2b. Post-Match UEFA Press Conference Interview Capture (15 min window for winner)
+      if (isPrivate && text && !text.startsWith('/') && interviewSessions.has(fromId)) {
+        const res = await handleInterviewResponse(fromId, text, { sendToAdmins: true });
+        if (res) {
+          await ctx.reply(
+            `🎙️ <b>Rahmat!</b> Fikringiz UEFA matbuot anjumani formatida tayyorlandi va <b>@efootballleagueuz</b> kanaliga chiqarish uchun adminlarga yuborildi!`,
+            { parse_mode: 'HTML' }
+          );
+          return;
         }
       }
 
@@ -1937,6 +2035,16 @@ function initBot() {
           updateTrustScore(match.away_participant_id, 2, 'played_on_time');
         } catch (e) { }
 
+        // Post-match interview prompt if 5+ goals scored
+        try {
+          maybeRequestPostMatchInterview({
+            match,
+            homeScore: match.home_score,
+            awayScore: match.away_score,
+            isPlayoff: false
+          }).catch(() => {});
+        } catch (e) { }
+
         const { notifyResultConfirmed } = require('./services/botNotifier');
         const scoreText = `${match.home_score} : ${match.away_score}`;
         const homeClubLabel = match.home_club || match.home_name;
@@ -2220,6 +2328,160 @@ function initBot() {
       }
     } catch (err) {
       console.error('match_time_accept callback xatoligi:', err);
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+    }
+  });
+
+  // Callback query: Skip post-match interview
+  bot.action('skip_interview', async (ctx) => {
+    const uid = String(ctx.from?.id || '');
+    interviewSessions.delete(uid);
+    await ctx.answerCbQuery("O'tkazib yuborildi").catch(() => {});
+    await ctx.editMessageText("⏭ Intervyu o'tkazib yuborildi. Keyingi o'yinlarda omad!").catch(() => {});
+  });
+
+  // Callback query: Admin approves & publishes AI Channel Draft (`📤 Kanalga chiqarish`)
+  bot.action(/^ai_pub_draft:(\d+)$/, async (ctx) => {
+    try {
+      const adminId = String(ctx.from?.id || '');
+      if (!isBotAdmin(adminId)) {
+        return ctx.answerCbQuery('⛔ Faqat tasdiqlangan adminlar kanalga chiqara oladi.', { show_alert: true });
+      }
+      const draftId = parseInt(ctx.match[1], 10);
+      const pubRes = await publishChannelDraft(draftId);
+      if (!pubRes.ok) {
+        return ctx.answerCbQuery(`⚠️ ${pubRes.message}`, { show_alert: true });
+      }
+      await ctx.answerCbQuery('✅ Kanalga chiqarildi!').catch(() => {});
+      await ctx.editMessageReplyMarkup({ inline_keyboard: [] }).catch(() => {});
+      await ctx.reply(`✅ Post (#${draftId}) <b>${escapeHtml(pubRes.channel)}</b> kanaliga muvaffaqiyatli chiqarildi!`, { parse_mode: 'HTML' }).catch(() => {});
+    } catch (err) {
+      console.error('ai_pub_draft xatoligi:', err);
+      ctx.answerCbQuery(`❌ Kanalga chiqarishda xatolik: ${err.message}`, { show_alert: true }).catch(() => {});
+    }
+  });
+
+  // Callback query: Admin cancels AI Channel Draft (`🗑 Bekor qilish`)
+  bot.action(/^ai_del_draft:(\d+)$/, async (ctx) => {
+    try {
+      const adminId = String(ctx.from?.id || '');
+      if (!isBotAdmin(adminId)) {
+        return ctx.answerCbQuery('⛔ Ruxsat yo‘q.', { show_alert: true });
+      }
+      const draftId = parseInt(ctx.match[1], 10);
+      cancelChannelDraft(draftId);
+      await ctx.answerCbQuery('🗑 Bekor qilindi').catch(() => {});
+      await ctx.editMessageText(`🗑 <b>Kanal posti (#${draftId}) bekor qilindi.</b>`, { parse_mode: 'HTML' }).catch(() => {});
+    } catch (err) {
+      ctx.answerCbQuery('❌ Xatolik.', { show_alert: true }).catch(() => {});
+    }
+  });
+
+  // Callback query: AI Matchmaker Start (`⏰ Vaqt kelishish`)
+  bot.action('mm_start', async (ctx) => {
+    try {
+      const uid = String(ctx.from?.id || '');
+      const lang = getUserLang(db, uid);
+      autoLinkParticipantByUsername(ctx.from);
+      const part = findUserParticipant(uid);
+      if (!part) {
+        return ctx.answerCbQuery(pickLang(lang, "Avval ligaga ro'yxatdan o'ting.", 'Please join a league first.', 'Inscreva-se em uma liga primeiro.'), { show_alert: true });
+      }
+      const league = db.prepare('SELECT id, current_round FROM leagues WHERE id = ?').get(part.league_id);
+      const match = db.prepare(`
+        SELECT m.*,
+          h.player_name as home_name, h.club_name as home_club, h.username as home_username, h.telegram_id as home_tg,
+          a.player_name as away_name, a.club_name as away_club, a.username as away_username, a.telegram_id as away_tg
+        FROM matches m
+        JOIN participants h ON m.home_participant_id = h.id
+        JOIN participants a ON m.away_participant_id = a.id
+        WHERE (m.home_participant_id = ? OR m.away_participant_id = ?)
+          AND m.status = 'scheduled'
+        ORDER BY CASE WHEN m.round = ? THEN 0 ELSE 1 END, m.round ASC, m.id ASC
+        LIMIT 1
+      `).get(part.id, part.id, league?.current_round || 1);
+
+      if (!match) {
+        return ctx.answerCbQuery(pickLang(lang, "Hozirda vaqt kelishiladigan kutilayotgan o'yiningiz yo'q.", 'No scheduled match to arrange right now.', 'Nenhuma partida pendente para combinar horário.'), { show_alert: true });
+      }
+
+      await ctx.answerCbQuery(pickLang(lang, '⏰ Vaqt tugmalari ikkala o‘yinchiga yuborildi!', '⏰ Time options sent to both players!', '⏰ Opções de horário enviadas aos dois jogadores!')).catch(() => {});
+      await sendMatchmakerInvites(match, { initiatorTgId: uid });
+    } catch (err) {
+      console.error('mm_start xatoligi:', err);
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+    }
+  });
+
+  // Callback query: AI Matchmaker Multi-Select Time Slot (`mm_slot:<matchId>:<HH:MM>`)
+  bot.action(/^mm_slot:(\d+):(20:00|21:00|22:00|22:30)$/, async (ctx) => {
+    try {
+      const uid = String(ctx.from?.id || '');
+      const lang = getUserLang(db, uid);
+      const matchId = parseInt(ctx.match[1], 10);
+      const slot = ctx.match[2];
+
+      const match = db.prepare(`
+        SELECT m.*,
+          h.player_name as home_name, h.club_name as home_club, h.username as home_username, h.telegram_id as home_tg,
+          a.player_name as away_name, a.club_name as away_club, a.username as away_username, a.telegram_id as away_tg
+        FROM matches m
+        JOIN participants h ON m.home_participant_id = h.id
+        JOIN participants a ON m.away_participant_id = a.id
+        WHERE m.id = ?
+      `).get(matchId);
+
+      if (!match || match.status !== 'scheduled') {
+        return ctx.answerCbQuery(pickLang(lang, "Bu o'yin endi vaqt kelishish bosqichida emas.", 'This match is no longer open for scheduling.', 'Esta partida não está mais aberta para agendamento.'), { show_alert: true });
+      }
+
+      const isHome = String(match.home_tg) === uid;
+      const isAway = String(match.away_tg) === uid;
+      if (!isHome && !isAway) {
+        return ctx.answerCbQuery('⛔ Faqat shu o‘yin ishtirokchilari tanlay oladi.', { show_alert: true });
+      }
+
+      const side = isHome ? 'home' : 'away';
+      const voteRes = recordMatchmakerVote(matchId, side, slot);
+
+      if (voteRes.matched) {
+        const hClub = escapeHtml(match.home_club || match.home_name || 'Mezbon');
+        const aClub = escapeHtml(match.away_club || match.away_name || 'Mehmon');
+        const confirmedText =
+          `✅ <b>Vaqt kelishildi: ${escapeHtml(voteRes.agreedTime)}!</b>\n\n` +
+          `⚔️ <b>${hClub}</b> vs <b>${aClub}</b> (${match.round}-tur)\n` +
+          `⏰ O'yindan 15 daqiqa oldin bot ikkalangizni ham uyg'otadi!`;
+
+        await ctx.answerCbQuery(`✅ Vaqt kelishildi: ${voteRes.agreedTime}!`).catch(() => {});
+        await ctx.editMessageText(confirmedText, {
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: [[createAppButton('📱 O‘yinni ochish', `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]]
+          }
+        }).catch(() => {});
+
+        // Also notify opponent immediately
+        const oppTg = isHome ? String(match.away_tg || '').trim() : String(match.home_tg || '').trim();
+        if (/^\d+$/.test(oppTg) && oppTg !== uid) {
+          const { sendTelegramNotification } = require('./services/botNotifier');
+          sendTelegramNotification(oppTg, confirmedText, {
+            inline_keyboard: [[createAppButton('📱 O‘yinni ochish', `${config.miniAppUrl}?match_id=${matchId}&view=matches`)]]
+          }).catch(() => {});
+        }
+        return;
+      }
+
+      // Not matched yet -> update this player's checkmarks on keyboard
+      const mySelected = side === 'home' ? voteRes.homeSlots : voteRes.awaySlots;
+      await ctx.answerCbQuery(
+        mySelected.includes(slot)
+          ? pickLang(lang, `✅ ${slot} tanlandi — raqib tanlovi kutilmoqda`, `✅ ${slot} selected`, `✅ ${slot} selecionado`)
+          : pickLang(lang, `⬜ ${slot} bekor qilindi`, `⬜ ${slot} unselected`, `⬜ ${slot} desmarcado`)
+      ).catch(() => {});
+
+      await ctx.editMessageReplyMarkup(buildMatchmakerKeyboard(matchId, mySelected)).catch(() => {});
+    } catch (err) {
+      console.error('mm_slot callback xatoligi:', err);
       ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
     }
   });

@@ -490,6 +490,12 @@ const ExtrasView = {
               ${safeVid ? `
                 <video class="puskas-video" controls playsinline preload="metadata" src="${this.escape(safeVid)}"></video>
               ` : ''}
+              ${(g.ai_rating || g.ai_comment) ? `
+                <div style="display:flex;align-items:flex-start;gap:6px;padding:7px 10px;border-radius:10px;background:rgba(25,201,255,0.08);border:1px solid rgba(25,201,255,0.20);color:#9eeaff;font-size:11.5px;line-height:1.4;margin:8px 0 2px;text-align:left;">
+                  <span style="flex-shrink:0;margin-top:1px;color:#fbbf24;">${UI.icon('star', 13)}</span>
+                  <span><b>AI Ekspert bahosi: ${this.escape(g.ai_rating || '')}</b>${g.ai_comment ? ' — ' + this.escape(g.ai_comment) : ''}</span>
+                </div>
+              ` : ''}
               <div class="puskas-card-foot">
                 <span style="font-size:12px;color:var(--text-secondary);">${this.escape(this.tr('ui.puskas.votesLabel', 'Ovozlar:'))} <b style="color:#fff;" id="puskasVotes_${g.id}">${g.votes_count || 0}</b></span>
                 <button type="button" class="pill ${g.has_voted ? 'on' : ''}" id="puskasVoteBtn_${g.id}" style="min-height:32px;padding:4px 12px;font-size:12px;" onclick="ExtrasView.votePuskas(${g.id})">
