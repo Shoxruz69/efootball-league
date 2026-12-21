@@ -9,8 +9,9 @@ const { analyzeMatchScreenshot } = require('./services/ocrService');
 const { scheduleNeonSync } = require('./services/neonSync');
 const { setArchiveChatId, getArchiveInfo, archiveMediaToTelegram } = require('./services/telegramMedia');
 const { autoLinkParticipantByUsername, syncParticipantTelegramProfile } = require('./middleware/auth');
-const { listVacantSlots } = require('./services/slotService');
+const { listVacantSlots, vacateLeagueSlot, claimVacantSlot, replaceLeagueSlot } = require('./services/slotService');
 const { findUserParticipant } = require('./services/leagueHelper');
+const { updateTrustScore } = require('./services/aiAnalyticsService');
 const {
   broadcastSessions,
   getTargetLabel,
@@ -27,6 +28,7 @@ const {
   evaluateAiMatchSubmission,
   commitAiMatchSubmission,
   askSupportAi,
+  executeSupportAiAction,
   clearHistory: clearSupportHistory,
   createSupportTicket,
   attachTicketAdminMessages,
@@ -91,6 +93,28 @@ async function downloadTelegramPhotoBase64(telegram, photoArray) {
     buffer,
     base64: buffer.toString('base64'),
     mimeType: 'image/jpeg'
+  };
+}
+
+const MAX_SUPPORT_VOICE_SECONDS = 60;
+
+async function downloadTelegramVoiceBase64(telegram, voiceObj) {
+  if (!voiceObj || !voiceObj.file_id) return null;
+  const duration = Number(voiceObj.duration || 0);
+  if (duration > MAX_SUPPORT_VOICE_SECONDS) {
+    const err = new Error('VOICE_TOO_LONG');
+    err.code = 'VOICE_TOO_LONG';
+    err.duration = duration;
+    throw err;
+  }
+  const fileLink = await telegram.getFileLink(voiceObj.file_id);
+  const buffer = await downloadUrlToBuffer(fileLink.href, 6 * 1024 * 1024);
+  return {
+    fileId: voiceObj.file_id,
+    duration,
+    buffer,
+    base64: buffer.toString('base64'),
+    mimeType: String(voiceObj.mime_type || 'audio/ogg').trim() || 'audio/ogg'
   };
 }
 
@@ -1315,16 +1339,31 @@ function initBot() {
           const photoSource = (Array.isArray(ctx.message?.photo) && ctx.message.photo.length > 0)
             ? ctx.message.photo
             : ((Array.isArray(replied?.photo) && replied.photo.length > 0) ? replied.photo : null);
+          const voiceSource = ctx.message?.voice || replied?.voice || null;
 
-          // Bare `/pes` without query, photo, or replied context -> concise usage hint
-          if (!pes.query && !photoSource && !repliedText) {
+          // Bare `/pes` without query, photo, voice, or replied context -> concise usage hint
+          if (!pes.query && !photoSource && !voiceSource && !repliedText) {
             const usageHint = pickLang(
               lang,
-              'Muammoingizni <code>/pes</code> dan keyin yozing. Masalan: <code>/pes raqibim javob bermayapti, nima qilay?</code> (yoki skrinshotga reply qilib <code>/pes</code> yozing).',
-              'Write your issue after <code>/pes</code>. Example: <code>/pes my opponent is not replying, what should I do?</code> (or reply to a screenshot with <code>/pes</code>).',
-              'Escreva sua dúvida após <code>/pes</code>. Exemplo: <code>/pes meu adversário não responde, o que faço?</code> (ou responda a um print com <code>/pes</code>).'
+              'Muammoingizni <code>/pes</code> dan keyin yozing. Masalan: <code>/pes raqibim javob bermayapti, nima qilay?</code> (yoki skrinshot/golosga reply qilib <code>/pes</code> yozing).',
+              'Write your issue after <code>/pes</code>. Example: <code>/pes my opponent is not replying, what should I do?</code> (or reply to a screenshot/voice note with <code>/pes</code>).',
+              'Escreva sua dúvida após <code>/pes</code>. Exemplo: <code>/pes meu adversário não responde, o que faço?</code> (ou responda a um print/áudio com <code>/pes</code>).'
             );
             await ctx.reply(usageHint, {
+              parse_mode: 'HTML',
+              reply_to_message_id: ctx.message.message_id
+            }).catch(() => {});
+            return;
+          }
+
+          if (voiceSource && Number(voiceSource.duration || 0) > MAX_SUPPORT_VOICE_SECONDS) {
+            const tooLongMsg = pickLang(
+              lang,
+              `⏱ Ovozli xabar maksimal <b>${MAX_SUPPORT_VOICE_SECONDS} soniya</b> bo'lishi kerak.`,
+              `⏱ Voice message must be at most <b>${MAX_SUPPORT_VOICE_SECONDS} seconds</b>.`,
+              `⏱ A mensagem de voz deve ter no máximo <b>${MAX_SUPPORT_VOICE_SECONDS} segundos</b>.`
+            );
+            await ctx.reply(tooLongMsg, {
               parse_mode: 'HTML',
               reply_to_message_id: ctx.message.message_id
             }).catch(() => {});
@@ -1374,6 +1413,20 @@ function initBot() {
             }
           }
 
+          let audioBase64 = '';
+          let audioMimeType = 'audio/ogg';
+          if (voiceSource) {
+            try {
+              const vdl = await downloadTelegramVoiceBase64(ctx.telegram, voiceSource);
+              if (vdl && vdl.base64) {
+                audioBase64 = vdl.base64;
+                audioMimeType = vdl.mimeType;
+              }
+            } catch (vErr) {
+              console.warn('⚠️ [/pes] Guruh golosini yuklashda xatolik:', vErr.message);
+            }
+          }
+
           const promptParts = [];
           if (repliedText) {
             const repSender = replied?.from?.username
@@ -1383,6 +1436,13 @@ function initBot() {
           }
           if (pes.query) {
             promptParts.push(pes.query);
+          } else if (audioBase64) {
+            promptParts.push(pickLang(
+              lang,
+              "Ushbu ovozli xabarni (golosni) tinglab, undagi savol yoki muammoga aniq va qisqa admin javobini bering.",
+              'Listen to this voice message and give a clear, concise league admin ruling.',
+              'Ouça esta mensagem de voz e dê a resposta oficial como admin da liga.'
+            ));
           } else if (imageBase64) {
             promptParts.push(pickLang(
               lang,
@@ -1395,6 +1455,8 @@ function initBot() {
           const aiRes = await askSupportAi(fromId, promptParts.join('\n\n'), ctx.from, {
             imageBase64: imageBase64 || undefined,
             imageMimeType,
+            audioBase64: audioBase64 || undefined,
+            audioMimeType,
             isGroup: true
           });
 
@@ -1574,6 +1636,28 @@ function initBot() {
         sSess.escalatedTicketId = null;
 
         let replyBody = formatSafeTelegramHtml(aiRes.reply);
+        let extraActionButtons = [];
+
+        // Safe Tool-Calling Execution (`ping_opponent` | `show_match_card`)
+        if (aiRes.action && aiRes.action.type && aiRes.action.type !== 'none') {
+          try {
+            const actRes = await executeSupportAiAction(fromId, aiRes.action, {
+              participant: aiRes.participant,
+              league: aiRes.league,
+              activeMatch: aiRes.activeMatch,
+              lang
+            });
+            if (actRes?.noticeHtml) {
+              replyBody += `\n\n${actRes.noticeHtml}`;
+            }
+            if (Array.isArray(actRes?.extraButtons) && actRes.extraButtons.length > 0) {
+              extraActionButtons = actRes.extraButtons;
+            }
+          } catch (actErr) {
+            console.warn('⚠️ [SupportAI Action] Execution warning:', actErr.message);
+          }
+        }
+
         if (!aiRes.limitReached) {
           const quotaNote = pickLang(
             lang,
@@ -1601,16 +1685,20 @@ function initBot() {
         }
 
         supportSessions.set(fromId, sSess);
+        const baseMarkup = getSupportReplyMarkup(lang);
+        const combinedMarkup = extraActionButtons.length > 0
+          ? { inline_keyboard: [...extraActionButtons, ...baseMarkup.inline_keyboard] }
+          : baseMarkup;
         try {
           await ctx.reply(replyBody, {
             parse_mode: 'HTML',
-            reply_markup: getSupportReplyMarkup(lang)
+            reply_markup: combinedMarkup
           });
         } catch (htmlErr) {
           // Graceful plain-text fallback if Telegram ever rejects HTML formatting
           const plainFallback = replyBody.replace(/<[^>]+>/g, '');
           await ctx.reply(plainFallback, {
-            reply_markup: getSupportReplyMarkup(lang)
+            reply_markup: combinedMarkup
           });
         }
         return;
@@ -1622,6 +1710,130 @@ function initBot() {
       }
     }
     return typeof next === 'function' ? next() : undefined;
+  });
+
+  // Voice message (Golos) handler for Support AI mode in private chat (max 60 seconds)
+  bot.on('voice', async (ctx) => {
+    try {
+      if (ctx.chat?.type !== 'private') return;
+      const fromId = String(ctx.from?.id || '');
+      if (!fromId || !supportSessions.has(fromId)) return;
+
+      const sSess = supportSessions.get(fromId);
+      if (Date.now() - (sSess.updatedAt || 0) > 2 * 60 * 60 * 1000) {
+        supportSessions.delete(fromId);
+        return;
+      }
+
+      const lang = getUserLang(db, fromId);
+      const voice = ctx.message?.voice;
+      if (!voice || !voice.file_id) return;
+
+      if (Number(voice.duration || 0) > MAX_SUPPORT_VOICE_SECONDS) {
+        await ctx.reply(
+          pickLang(
+            lang,
+            `⏱ Ovozli xabar maksimal <b>${MAX_SUPPORT_VOICE_SECONDS} soniya</b> bo'lishi kerak. Iltimos, qisqaroq golos yuboring yoki matn bilan yozing.`,
+            `⏱ Voice messages can be up to <b>${MAX_SUPPORT_VOICE_SECONDS} seconds</b> long. Please send a shorter voice note or type your message.`,
+            `⏱ Mensagens de voz podem ter no máximo <b>${MAX_SUPPORT_VOICE_SECONDS} segundos</b>. Envie um áudio mais curto ou escreva por texto.`
+          ),
+          { parse_mode: 'HTML', reply_markup: getSupportReplyMarkup(lang) }
+        );
+        return;
+      }
+
+      autoLinkParticipantByUsername(ctx.from);
+      ctx.sendChatAction('typing').catch(() => {});
+
+      const vdl = await downloadTelegramVoiceBase64(ctx.telegram, voice);
+      if (!vdl || !vdl.base64) {
+        throw new Error('Could not download voice note');
+      }
+
+      const aiRes = await askSupportAi(fromId, '', ctx.from, {
+        audioBase64: vdl.base64,
+        audioMimeType: vdl.mimeType,
+        isGroup: false
+      });
+
+      sSess.lastUserMessage = `[Ovozli xabar: ${vdl.duration}s]`;
+      sSess.lastAiSummary = aiRes.summary || sSess.lastUserMessage;
+      sSess.escalatedTicketId = null;
+      sSess.updatedAt = Date.now();
+
+      let replyBody = formatSafeTelegramHtml(aiRes.reply);
+      let extraActionButtons = [];
+
+      if (aiRes.action && aiRes.action.type && aiRes.action.type !== 'none') {
+        try {
+          const actRes = await executeSupportAiAction(fromId, aiRes.action, {
+            participant: aiRes.participant,
+            league: aiRes.league,
+            activeMatch: aiRes.activeMatch,
+            lang
+          });
+          if (actRes?.noticeHtml) {
+            replyBody += `\n\n${actRes.noticeHtml}`;
+          }
+          if (Array.isArray(actRes?.extraButtons) && actRes.extraButtons.length > 0) {
+            extraActionButtons = actRes.extraButtons;
+          }
+        } catch (actErr) {
+          console.warn('⚠️ [SupportAI Voice Action] Warning:', actErr.message);
+        }
+      }
+
+      if (!aiRes.limitReached) {
+        replyBody += pickLang(
+          lang,
+          `\n\n<i>Bugungi AI savollar: ${aiRes.used}/${aiRes.limit}</i>`,
+          `\n\n<i>Daily AI usage: ${aiRes.used}/${aiRes.limit}</i>`,
+          `\n\n<i>Uso diário de IA: ${aiRes.used}/${aiRes.limit}</i>`
+        );
+      }
+
+      if (aiRes.escalate) {
+        const ticket = await escalateToLiveAdmins(ctx, {
+          user: ctx.from,
+          userMessage: `[Ovozli xabar: ${vdl.duration}s]`,
+          aiSummary: aiRes.summary || 'Ovozli murojaat bo‘yicha jonli admin tekshiruvi'
+        });
+        sSess.escalatedTicketId = ticket.id;
+        replyBody += pickLang(
+          lang,
+          `\n\n🚨 <b>Murojaatingiz jonli adminga yuborildi (#${ticket.id}).</b> Tez orada shu yerda javob olasiz.`,
+          `\n\n🚨 <b>Your voice ticket has been sent to Live Admin (#${ticket.id}).</b> Wait for their reply here.`,
+          `\n\n🚨 <b>Sua solicitação de voz foi enviada ao Admin ao vivo (#${ticket.id}).</b> Aguarde a resposta aqui.`
+        );
+      }
+
+      supportSessions.set(fromId, sSess);
+      const baseMarkup = getSupportReplyMarkup(lang);
+      const combinedMarkup = extraActionButtons.length > 0
+        ? { inline_keyboard: [...extraActionButtons, ...baseMarkup.inline_keyboard] }
+        : baseMarkup;
+
+      try {
+        await ctx.reply(replyBody, { parse_mode: 'HTML', reply_markup: combinedMarkup });
+      } catch (htmlErr) {
+        await ctx.reply(replyBody.replace(/<[^>]+>/g, ''), { reply_markup: combinedMarkup });
+      }
+    } catch (err) {
+      console.error('Support voice handler xatoligi:', err.message);
+      if (typeof db.logSystemError === 'function') {
+        db.logSystemError('bot', 'support_voice', err.message, err.stack || '');
+      }
+      const lang = getUserLang(db, ctx.from?.id);
+      await ctx.reply(
+        pickLang(
+          lang,
+          "❌ Ovozli xabarni tushunishda xatolik yuz berdi. Qayta yuboring yoki matn bilan yozing.",
+          '❌ Could not process the voice message. Please try again or send text.',
+          '❌ Erro ao processar o áudio. Tente novamente ou escreva por texto.'
+        ),
+        { reply_markup: getSupportReplyMarkup(lang) }
+      ).catch(() => {});
+    }
   });
 
   // Also support sending a video directly with caption "/set_guide_video" (Admin-only)
@@ -1717,6 +1929,12 @@ function initBot() {
           if (typeof settlePredictions === 'function') {
             settlePredictions(matchId, match.home_score, match.away_score);
           }
+        } catch (e) { }
+
+        // Reward both players' Trust Score (+2, resets missed_rounds_streak)
+        try {
+          updateTrustScore(match.home_participant_id, 2, 'played_on_time');
+          updateTrustScore(match.away_participant_id, 2, 'played_on_time');
         } catch (e) { }
 
         const { notifyResultConfirmed } = require('./services/botNotifier');
@@ -2003,6 +2221,184 @@ function initBot() {
     } catch (err) {
       console.error('match_time_accept callback xatoligi:', err);
       ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+    }
+  });
+
+  // Callback query: 23:30 Night Referee 1-click match decision (Admin-only)
+  bot.action(/^nr_res:(\d+):(home|away|zero)$/, async (ctx) => {
+    try {
+      const adminId = String(ctx.from?.id || '');
+      if (!isBotAdmin(adminId)) {
+        return ctx.answerCbQuery('⛔ Faqat tasdiqlangan adminlar qaror chiqara oladi.', { show_alert: true });
+      }
+
+      const matchId = parseInt(ctx.match[1], 10);
+      const decision = ctx.match[2]; // 'home' | 'away' | 'zero'
+
+      const match = db.prepare(`
+        SELECT m.*,
+          l.code as league_code, l.name as league_name,
+          h.player_name as home_name, h.club_name as home_club, h.telegram_id as home_tg, COALESCE(h.tech_losses, 0) as home_tech_losses,
+          a.player_name as away_name, a.club_name as away_club, a.telegram_id as away_tg, COALESCE(a.tech_losses, 0) as away_tech_losses
+        FROM matches m
+        JOIN leagues l ON m.league_id = l.id
+        JOIN participants h ON m.home_participant_id = h.id
+        JOIN participants a ON m.away_participant_id = a.id
+        WHERE m.id = ?
+      `).get(matchId);
+
+      if (!match) {
+        return ctx.answerCbQuery('❌ Uchrashuv topilmadi.', { show_alert: true });
+      }
+      if (match.status === 'finished') {
+        return ctx.answerCbQuery('✅ Bu o‘yin allaqachon yakunlangan.', { show_alert: true });
+      }
+
+      const hScore = decision === 'home' ? 3 : 0;
+      const aScore = decision === 'away' ? 3 : 0;
+      const reasonTxt = decision === 'zero'
+        ? 'Tungi Sudya (23:30): 0:0'
+        : `Tungi Sudya (23:30): Texnik g'alaba ${hScore}:${aScore}`;
+
+      db.prepare(`
+        UPDATE matches
+        SET home_score = ?, away_score = ?, status = 'finished',
+            home_confirmed = 1, away_confirmed = 1,
+            dispute_reason = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(hScore, aScore, reasonTxt, matchId);
+
+      try {
+        const { settlePredictions } = require('./routes/results');
+        if (typeof settlePredictions === 'function') settlePredictions(matchId, hScore, aScore);
+      } catch (e) {}
+
+      if (decision === 'home' || decision === 'away') {
+        const loserIsHome = decision === 'away';
+        const loserId = loserIsHome ? match.home_participant_id : match.away_participant_id;
+        const loserTg = loserIsHome ? match.home_tg : match.away_tg;
+        const nextTL = (Number(loserIsHome ? match.home_tech_losses : match.away_tech_losses) || 0) + 1;
+        db.prepare('UPDATE participants SET tech_losses = ? WHERE id = ?').run(nextTL, loserId);
+        try { updateTrustScore(loserId, -15, 'tech_loss'); } catch (e) {}
+        try {
+          const { notifyTechnicalLoss } = require('./services/notificationsService');
+          notifyTechnicalLoss({ telegramId: loserTg, roundNumber: match.round, techLossesTotal: nextTL }).catch(() => {});
+        } catch (e) {}
+      }
+
+      const { broadcast, broadcastMatchEvent } = require('./services/websocket');
+      broadcastMatchEvent(matchId, { status: 'finished', home_score: hScore, away_score: aScore, home_confirmed: 1, away_confirmed: 1 });
+      broadcast({ type: 'standings_updated', leagueId: match.league_id });
+
+      const { checkAndAdvanceRound } = require('./services/roundManager');
+      checkAndAdvanceRound(match.league_id);
+      scheduleNeonSync('night_referee_decision');
+
+      const hClub = escapeHtml(match.home_club || match.home_name);
+      const aClub = escapeHtml(match.away_club || match.away_name);
+      await ctx.answerCbQuery(`✅ ${hScore}:${aScore} yozildi!`).catch(() => {});
+      await ctx.editMessageText(
+        `✅ <b>Tungi Sudya qarori bajarildi (${escapeHtml(match.league_code || 'A')} Liga • ${match.round}-tur)</b>\n\n` +
+        `⚽ <b>${hClub}</b>  <b>${hScore} : ${aScore}</b>  <b>${aClub}</b>\n` +
+        `📝 <i>${escapeHtml(reasonTxt)}</i>`,
+        { parse_mode: 'HTML' }
+      ).catch(() => {});
+    } catch (err) {
+      console.error('nr_res callback xatoligi:', err);
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+    }
+  });
+
+  // Callback query: 1-click Inactive Player ("Uyquchi") -> Waitlist Swap (Admin-only)
+  bot.action(/^nr_swap:(\d+):(\d+):(wr|p):(\d+)$/, async (ctx) => {
+    try {
+      const adminId = String(ctx.from?.id || '');
+      if (!isBotAdmin(adminId)) {
+        return ctx.answerCbQuery('⛔ Faqat tasdiqlangan adminlar almashtira oladi.', { show_alert: true });
+      }
+
+      const leagueId = parseInt(ctx.match[1], 10);
+      const inactivePid = parseInt(ctx.match[2], 10);
+      const waitSource = ctx.match[3]; // 'wr' | 'p'
+      const waitId = parseInt(ctx.match[4], 10);
+
+      const inactiveRow = db.prepare('SELECT * FROM participants WHERE id = ? AND league_id = ?').get(inactivePid, leagueId);
+      if (!inactiveRow || inactiveRow.status !== 'active') {
+        return ctx.answerCbQuery('ℹ️ Bu o‘yinchi allaqachon almashtirilgan yoki faol emas.', { show_alert: true });
+      }
+
+      let swapTitle = '';
+      if (waitSource === 'wr') {
+        const wr = db.prepare("SELECT * FROM waiting_room WHERE id = ? AND status = 'waiting'").get(waitId);
+        if (!wr) {
+          return ctx.answerCbQuery('⚠️ Waitlist nomzodi allaqachon boshqa joyga o‘tgan.', { show_alert: true });
+        }
+        vacateLeagueSlot(inactivePid);
+        const claimed = claimVacantSlot(
+          { id: wr.telegram_id, username: wr.username, first_name: wr.first_name },
+          { slotId: inactivePid }
+        );
+        swapTitle = `${claimed.participant.player_name} (${claimed.participant.club_name || inactiveRow.club_name})`;
+        try {
+          const { sendTelegramNotification } = require('./services/botNotifier');
+          if (/^\d+$/.test(String(wr.telegram_id))) {
+            sendTelegramNotification(
+              String(wr.telegram_id),
+              `🎉 <b>Tabriklaymiz!</b> Siz kutish ro'yxatidan <b>${escapeHtml(claimed.league.name)}</b> (${escapeHtml(claimed.participant.club_name || 'jamoa')}) ga qo'shildingiz! O'yinlarni darhol davom ettirishingiz mumkin.`,
+              { inline_keyboard: [[createAppButton('📱 Turnirni ochish', config.miniAppUrl)]] }
+            ).catch(() => {});
+          }
+        } catch (e) {}
+      } else {
+        const waitP = db.prepare("SELECT * FROM participants WHERE id = ? AND league_id = ? AND status = 'waitlist'").get(waitId, leagueId);
+        if (!waitP) {
+          return ctx.answerCbQuery('⚠️ Kutish ro‘yxatidagi o‘yinchi topilmadi.', { show_alert: true });
+        }
+        const rep = replaceLeagueSlot(leagueId, inactivePid, waitP.id);
+        swapTitle = `${rep.newPlayer.player_name} (${rep.newPlayer.club_name || inactiveRow.club_name})`;
+      }
+
+      const { broadcast } = require('./services/websocket');
+      broadcast({ type: 'standings_updated', leagueId });
+      scheduleNeonSync('night_referee_swap');
+
+      await ctx.answerCbQuery('✅ Muvaffaqiyatli almashtirildi!').catch(() => {});
+      await ctx.editMessageText(
+        `✅ <b>Uyquchi o'yinchi almashtirildi!</b>\n\n` +
+        `😴 Chiqarildi: <b>${escapeHtml(inactiveRow.club_name || inactiveRow.player_name)}</b> (${escapeHtml(inactiveRow.player_name)})\n` +
+        `⚡ Qo'shildi: <b>${escapeHtml(swapTitle)}</b>\n` +
+        `📌 Barcha qolgan turlar yangi o'yinchiga o'tkazildi.`,
+        { parse_mode: 'HTML' }
+      ).catch(() => {});
+    } catch (err) {
+      console.error('nr_swap callback xatoligi:', err);
+      ctx.answerCbQuery(`❌ ${err.message || 'Xatolik'}`, { show_alert: true }).catch(() => {});
+    }
+  });
+
+  // Callback query: 1-click Vacate Inactive Player Slot (Admin-only)
+  bot.action(/^nr_vacate:(\d+):(\d+)$/, async (ctx) => {
+    try {
+      const adminId = String(ctx.from?.id || '');
+      if (!isBotAdmin(adminId)) {
+        return ctx.answerCbQuery('⛔ Faqat tasdiqlangan adminlar slotni bo‘shata oladi.', { show_alert: true });
+      }
+      const leagueId = parseInt(ctx.match[1], 10);
+      const inactivePid = parseInt(ctx.match[2], 10);
+      const res = vacateLeagueSlot(inactivePid);
+      const { broadcast } = require('./services/websocket');
+      broadcast({ type: 'standings_updated', leagueId });
+      scheduleNeonSync('night_referee_vacate');
+
+      await ctx.answerCbQuery('✅ Slot bo‘shatildi!').catch(() => {});
+      await ctx.editMessageText(
+        `🔓 <b>Slot bo'shatildi!</b>\n\n` +
+        `🏆 <b>${escapeHtml(res.league?.name || 'Liga')}</b> — <b>${escapeHtml(res.slot?.club_name || 'Jamoa')}</b> endi yangi o'yinchilar kirishi uchun ochiq.`,
+        { parse_mode: 'HTML' }
+      ).catch(() => {});
+    } catch (err) {
+      console.error('nr_vacate callback xatoligi:', err);
+      ctx.answerCbQuery(`❌ ${err.message || 'Xatolik'}`, { show_alert: true }).catch(() => {});
     }
   });
 

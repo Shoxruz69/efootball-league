@@ -195,6 +195,8 @@ function initSchema() {
       club_locked INTEGER NOT NULL DEFAULT 0,
       vacated_at DATETIME DEFAULT NULL,
       ucl_direct_qualified INTEGER NOT NULL DEFAULT 0,
+      trust_score INTEGER NOT NULL DEFAULT 100,
+      missed_rounds_streak INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'active', -- 'active', 'waitlist', 'removed', 'withdrawn', 'vacant'
       waitlist_order INTEGER DEFAULT 0,
       registered_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -480,6 +482,17 @@ function initSchema() {
       message_id INTEGER NOT NULL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS screenshot_hashes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      match_id INTEGER NOT NULL,
+      participant_id INTEGER DEFAULT NULL,
+      sha256 TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_screenshot_hashes_sha256
+    ON screenshot_hashes(sha256);
   `);
 
   // Safe additive column migrations for existing databases
@@ -514,6 +527,8 @@ function initSchema() {
     addColumnIfMissing('participants', 'club_locked', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('participants', 'vacated_at', 'DATETIME DEFAULT NULL');
     addColumnIfMissing('participants', 'ucl_direct_qualified', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('participants', 'trust_score', 'INTEGER NOT NULL DEFAULT 100');
+    addColumnIfMissing('participants', 'missed_rounds_streak', 'INTEGER NOT NULL DEFAULT 0');
 
     addColumnIfMissing('bot_users', 'language', "TEXT NOT NULL DEFAULT 'uz'");
 

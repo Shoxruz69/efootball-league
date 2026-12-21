@@ -989,6 +989,8 @@ function claimVacantSlot(tgUser, { slotId, newClubId = null } = {}) {
           club_locked = 1,
           vacated_at = NULL,
           waitlist_order = 0,
+          trust_score = 100,
+          missed_rounds_streak = 0,
           registered_at = CURRENT_TIMESTAMP
       WHERE id = ? AND status = 'vacant'
     `).run(

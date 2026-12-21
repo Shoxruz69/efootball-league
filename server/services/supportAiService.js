@@ -16,14 +16,23 @@ const { findUserParticipant, getUserVipStatus } = require('./leagueHelper');
 const { listVacantSlots } = require('./slotService');
 const { VIP_REWARDS_TEXT, VIP_REWARDS_TEXT_EN, VIP_REWARDS_TEXT_PT } = require('./titlesService');
 const { scheduleNeonSync } = require('./neonSync');
-const { escapeHtml, notifyBothPlayersOfResult } = require('./botNotifier');
+const { escapeHtml, notifyBothPlayersOfResult, sendTelegramNotification, createAppButton } = require('./botNotifier');
 const { isRoundLockedForLeague } = require('./roundManager');
 const { broadcast, broadcastMatchEvent } = require('./websocket');
 const { GEMINI_MODEL_CHAIN, callGeminiGenerateContent } = require('./geminiClient');
+const {
+  detectAnalyticsIntent,
+  buildAnalyticsContextForPlayer,
+  updateTrustScore
+} = require('./aiAnalyticsService');
 
 const DAILY_LIMIT = 20;
 const HISTORY_TTL_MS = 30 * 60 * 1000;
 const MAX_HISTORY_TURNS = 6;
+const AI_PING_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes per match anti-spam
+const VALID_ACTION_TYPES = ['none', 'ping_opponent', 'show_match_card'];
+const aiPingMatchCooldowns = new Map(); // matchId -> lastPingTimestamp
+const lateWarningAppliedMap = new Map(); // `${participantId}:${dateKey}` -> true
 const VALID_VERDICT_TYPES = [
   'info',
   'wait_deadline',
@@ -135,7 +144,7 @@ function formatDeadlineTashkent(isoStr, lang = 'uz') {
 /**
  * Gather live DB context for a player to inject into Gemini.
  */
-function buildPlayerContext(telegramId, lang = 'uz') {
+function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
   const tgId = String(telegramId || '').trim();
   const participant = findUserParticipant(tgId);
   const vipInfo = getUserVipStatus(tgId);
@@ -150,8 +159,8 @@ function buildPlayerContext(telegramId, lang = 'uz') {
     activeMatch = db.prepare(`
       SELECT m.id, m.round, m.status, m.home_participant_id, m.away_participant_id,
              m.home_score, m.away_score, m.agreed_time, m.proposed_time,
-             h.player_name as home_name, h.club_name as home_club, h.username as home_username,
-             a.player_name as away_name, a.club_name as away_club, a.username as away_username
+             h.player_name as home_name, h.club_name as home_club, h.username as home_username, h.telegram_id as home_tg,
+             a.player_name as away_name, a.club_name as away_club, a.username as away_username, a.telegram_id as away_tg
       FROM matches m
       JOIN participants h ON m.home_participant_id = h.id
       JOIN participants a ON m.away_participant_id = a.id
@@ -224,6 +233,18 @@ function buildPlayerContext(telegramId, lang = 'uz') {
     ? 'Português (Brasil / pt-BR)'
     : (lang === 'en' ? 'English (en)' : "O'zbek tili (uz)");
 
+  // Compute real-time pre-match Poisson analytics, Player DNA & ChL Qualification Path
+  let analytics = { hasAnalytics: false, contextText: '', fallbackHtml: '' };
+  if (participant) {
+    try {
+      analytics = buildAnalyticsContextForPlayer(tgId, userMessage);
+    } catch (e) {}
+  }
+
+  const analyticsBlock = analytics.hasAnalytics && analytics.contextText
+    ? ['', analytics.contextText]
+    : [];
+
   return {
     lang,
     participant,
@@ -232,10 +253,11 @@ function buildPlayerContext(telegramId, lang = 'uz') {
     vipInfo,
     vacantSlots,
     activeFacts,
+    analytics,
     contextBlock: [
       `HOZIRGI REAL TOSHKENT VAQTI: ${getTashkentClockLabel()}`,
       `FOYDALANUVCHI TILI: ${langDisplay}`,
-      `O'YINCHI HOLATI: ${participant ? `Ro'yxatdan o'tgan | Liga: ${league?.code || 'A'} Liga (${league?.name || ''}), Joriy tur: ${league?.current_round || 1}/${league?.total_rounds || 1} | Klub: ${participant.club_name || participant.player_name} | Ism: ${participant.player_name} | VIP: ${vipInfo.isVip ? vipInfo.vipType : 'yoq'}` : "Hali ligaga ro'yxatdan o'tmagan (tomoshabin/yangi foydalanuvchi)"}`,
+      `O'YINCHI HOLATI: ${participant ? `Ro'yxatdan o'tgan | Liga: ${league?.code || 'A'} Liga (${league?.name || ''}), Joriy tur: ${league?.current_round || 1}/${league?.total_rounds || 1} | Klub: ${participant.club_name || participant.player_name} | Ism: ${participant.player_name} | Ishonch balli (Trust Score): ${participant.trust_score ?? 100}/100 | VIP: ${vipInfo.isVip ? vipInfo.vipType : 'yoq'}` : "Hali ligaga ro'yxatdan o'tmagan (tomoshabin/yangi foydalanuvchi)"}`,
       `JORIY O'YNALMAGAN O'YIN: ${matchSummary}`,
       `AKTIV LIGALARDAGI BO'SH (VACANT) SLOTLAR: ${vacantSummary}`,
       `VIP IMKONIYATLARI VA BEPUL MUKOFOTLAR (NARX AYTILMAYDI!):`,
@@ -244,6 +266,7 @@ function buildPlayerContext(telegramId, lang = 'uz') {
       `- Liga chempioni (A/B/C/D): ${vipRewards.league}`,
       `- Chellenj Liga g'olibi: ${vipRewards.challenge}`,
       `- Ko'chma nishon qoidasi: ${vipRewards.rotatingRule}`,
+      ...analyticsBlock,
       ...knowledgeBlock,
       ``,
       `RASMIY REGLAMENT (${lang.toUpperCase()}):`,
@@ -317,7 +340,7 @@ function cleanLeakedJsonArtifacts(text) {
   }
 
   // Strip trailing leaked JSON fields if truncated before closing brace
-  s = s.replace(/",?\s*"(?:escalate|summary|verdictType)"\s*:[\s\S]*$/i, '');
+  s = s.replace(/",?\s*"(?:escalate|summary|verdictType|action)"\s*:[\s\S]*$/i, '');
   s = s.replace(/"\s*\}\s*$/, '');
 
   // Normalize any leftover literal escaped newlines/quotes
@@ -335,6 +358,22 @@ function cleanLeakedJsonArtifacts(text) {
 function normalizeVerdictType(raw) {
   const s = String(raw || '').trim();
   return VALID_VERDICT_TYPES.includes(s) ? s : 'info';
+}
+
+function normalizeAction(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return { type: 'none' };
+  }
+  const t = String(raw.type || 'none').trim();
+  const safeType = VALID_ACTION_TYPES.includes(t) ? t : 'none';
+  const note = typeof raw.note === 'string' ? cleanLeakedJsonArtifacts(raw.note).slice(0, 200) : undefined;
+  return note ? { type: safeType, note } : { type: safeType };
+}
+
+function detectPingOpponentIntent(text = '') {
+  const s = String(text || '').toLowerCase();
+  if (!s) return false;
+  return /\b(uyg['’]?ot(?:ib)?|chaqir(?:ib)?|ping|eslat(?:ib)?|raqibim\s*(?:javob\s*bermayapti|yozmayapti|uxlayapti|kirmayapti)|wake\s*up\s*(?:my\s*)?opponent|remind\s*(?:my\s*)?opponent|chamar\s*advers[aá]rio|acordar\s*advers[aá]rio)\b/i.test(s);
 }
 
 /**
@@ -356,7 +395,8 @@ function parseSupportAiJson(rawText) {
         reply: cleanLeakedJsonArtifacts(parsed.reply),
         escalate: Boolean(parsed.escalate),
         summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : '',
-        verdictType: normalizeVerdictType(parsed.verdictType)
+        verdictType: normalizeVerdictType(parsed.verdictType),
+        action: normalizeAction(parsed.action)
       };
     }
   } catch (e) {}
@@ -371,23 +411,26 @@ function parseSupportAiJson(rawText) {
           reply: cleanLeakedJsonArtifacts(parsed.reply),
           escalate: Boolean(parsed.escalate),
           summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : '',
-          verdictType: normalizeVerdictType(parsed.verdictType)
+          verdictType: normalizeVerdictType(parsed.verdictType),
+          action: normalizeAction(parsed.action)
         };
       }
     } catch (e) {}
   }
 
-  // 3. Truncated/broken JSON recovery: extract "reply", "escalate", "summary", "verdictType" fields directly
+  // 3. Truncated/broken JSON recovery: extract "reply", "escalate", "summary", "verdictType", "action" fields directly
   const replyMatch = cleaned.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/);
   if (replyMatch && replyMatch[1] !== undefined) {
     const escMatch = cleaned.match(/"escalate"\s*:\s*(true|false)/i);
     const sumMatch = cleaned.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)/);
     const verdictMatch = cleaned.match(/"verdictType"\s*:\s*"([a-z_]+)"/i);
+    const actTypeMatch = cleaned.match(/"action"\s*:\s*\{[^}]*"type"\s*:\s*"([a-z_]+)"/i);
     return {
       reply: cleanLeakedJsonArtifacts(unescapeJsonFragment(replyMatch[1])),
       escalate: escMatch ? escMatch[1].toLowerCase() === 'true' : false,
       summary: sumMatch ? cleanLeakedJsonArtifacts(unescapeJsonFragment(sumMatch[1])) : '',
-      verdictType: normalizeVerdictType(verdictMatch ? verdictMatch[1] : 'info')
+      verdictType: normalizeVerdictType(verdictMatch ? verdictMatch[1] : 'info'),
+      action: normalizeAction(actTypeMatch ? { type: actTypeMatch[1] } : null)
     };
   }
 
@@ -396,7 +439,8 @@ function parseSupportAiJson(rawText) {
     reply: cleanLeakedJsonArtifacts(cleaned),
     escalate: false,
     summary: '',
-    verdictType: 'info'
+    verdictType: 'info',
+    action: { type: 'none' }
   };
 }
 
@@ -501,12 +545,22 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
   const hasImage = rawBase64.length > 32;
   const imageMimeType = String(options.imageMimeType || 'image/jpeg').trim() || 'image/jpeg';
 
+  const rawAudioBase64 = options.audioBase64 ? String(options.audioBase64).replace(/^data:[^;]+;base64,/i, '').trim() : '';
+  const hasAudio = rawAudioBase64.length > 32;
+  const audioMimeType = String(options.audioMimeType || 'audio/ogg').trim() || 'audio/ogg';
+
   const defaultImagePrompt = lang === 'pt'
     ? 'Analise este print e dê a decisão oficial clara como administrador da liga.'
     : (lang === 'en'
       ? 'Inspect this screenshot and give a clear, decisive league admin ruling.'
       : "Skrinshotni ko'rib vaziyat bo'yicha aniq admin qarorini chiqarib bering.");
-  const cleanMsg = String(userMessage || '').trim() || (hasImage ? defaultImagePrompt : '');
+  const defaultAudioPrompt = lang === 'pt'
+    ? 'Ouça esta mensagem de voz com atenção e responda em texto claro e direto como administrador da liga.'
+    : (lang === 'en'
+      ? 'Listen carefully to this voice message and give a clear, concise text ruling/answer as league admin.'
+      : "Foydalanuvchi yuborgan ovozli xabarni (golosni) diqqat bilan tinglang va undagi savol yoki muammoga aniq, lo'nda matnli yechim bering.");
+  const cleanMsg = String(userMessage || '').trim()
+    || (hasAudio ? defaultAudioPrompt : (hasImage ? defaultImagePrompt : ''));
 
   // 1. Check daily quota (20/day in Asia/Tashkent)
   const usageBefore = getDailyUsage(tgId);
@@ -522,6 +576,7 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
       escalate: false,
       summary: '',
       verdictType: 'info',
+      action: { type: 'none' },
       used: usageBefore.count,
       limit: DAILY_LIMIT,
       remaining: 0,
@@ -529,18 +584,19 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
     };
   }
 
-  const ctxData = buildPlayerContext(tgId, lang);
-  // Note: when an image is provided (e.g. W.O. / chat screenshot), let Vision judge first instead of blindly escalating every "3:0" mention!
-  const keywordEscalate = hasImage ? false : detectEscalationKeyword(cleanMsg);
+  const ctxData = buildPlayerContext(tgId, lang, cleanMsg);
+  // Note: when an image/audio is provided, let Multimodal Gemini judge first instead of blindly escalating!
+  const keywordEscalate = (hasImage || hasAudio) ? false : detectEscalationKeyword(cleanMsg);
 
   // Increment usage count for this real question
   const usageAfter = incrementDailyUsage(tgId);
 
-  // 2. Call Gemini API with automatic fallback chain: gemini-helium -> gemini-4-hydrogen -> gemini-2.5-flash -> gemini-3.5-flash-lite
+  // 2. Call Gemini API with resilient multi-model fallback chain
   let aiReply = '';
   let aiEscalate = keywordEscalate;
   let aiSummary = cleanMsg.slice(0, 140);
   let aiVerdictType = keywordEscalate ? 'escalate_admin' : 'info';
+  let aiAction = { type: 'none' };
   let modelUsed = null;
 
   if (config.geminiApiKey) {
@@ -628,6 +684,20 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
       `   - Da'vo/shikoyat bor-u lekin dalil (skrinshot) yuborilmagan bo'lsa, avval aniq qilib skrinshot so'ra.`,
       `   - "summary" maydoniga har doim admin uchun o'zbekcha 1 jumlalik aniq xulosa yoz.`,
       ``,
+      `14) AI O'YINOLDI ANALIZ, RAQIB DNKSI VA CHL KALKULYATORI:`,
+      `   - Agar o'yinchi o'yinini analiz qilishni, taxminiy hisobni, raqibi qanday o'ynashini (DNK) yoki ChLga chiqish imkoniyatini so'rasa:`,
+      `   - Pastdagi "AI O'YINOLDI ANALIZ" blokidagi REAL MATEMATIK raqamlardan AYNAN foydalan (hech qachon o'zingdan soxta foiz to'qima!).`,
+      `   - Javobni chiroyli Telegram HTML bloklarida chiqar:`,
+      `     • 📊 <b>Yutish / Durang / Mag'lubiyat %</b> (masalan: Win 54% | Draw 24% | Lose 22%)`,
+      `     • 🎯 <b>Taxminiy hisob</b>`,
+      `     • 🧬 <b>Raqib DNKsi va kuchli/kuchsiz tomonlari</b>`,
+      `     • 🏆 <b>ChLga chiqish imkoniyati va nima qilish kerakligi</b>`,
+      ``,
+      `15) HARAKAT QILUVCHI AI (SAFE ACTION TOOL-CALLING):`,
+      `   - Agar o'yinchi "raqibim javob bermayapti, uyg'otib qo'y / chaqirib ber / eslatma yubor" desa va JORIY O'YNALMAGAN O'YIN statusi "scheduled" bo'lsa -> "action": { "type": "ping_opponent", "note": "Raqibga eslatma yuborish" } qaytar.`,
+      `   - Agar o'yinchi joriy o'yin kartasini yoki raqib kontaktini ko'rsatishni so'rasa -> "action": { "type": "show_match_card", "note": "O'yin kartasi" } qaytar.`,
+      `   - Boshqa barcha oddiy savollarda -> "action": { "type": "none" } qaytar.`,
+      ``,
       `HOZIRGI REAL BAZA MA'LUMOTLARI:`,
       ctxData.contextBlock
     ].filter(Boolean).join('\n');
@@ -639,6 +709,14 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
         inlineData: {
           mimeType: imageMimeType,
           data: rawBase64
+        }
+      });
+    }
+    if (hasAudio) {
+      userParts.push({
+        inlineData: {
+          mimeType: audioMimeType,
+          data: rawAudioBase64
         }
       });
     }
@@ -667,6 +745,13 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
             verdictType: {
               type: 'STRING',
               enum: VALID_VERDICT_TYPES
+            },
+            action: {
+              type: 'OBJECT',
+              properties: {
+                type: { type: 'STRING', enum: VALID_ACTION_TYPES },
+                note: { type: 'STRING' }
+              }
             }
           },
           required: ['reply', 'escalate', 'summary', 'verdictType']
@@ -676,12 +761,14 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
 
     try {
       const geminiRes = await callGeminiGenerateContent(basePayload, {
-        thinkingBudget: hasImage ? 1024 : 512,
-        timeoutMs: hasImage ? 22000 : 14000,
+        thinkingBudget: (hasImage || hasAudio) ? 1024 : 512,
+        timeoutMs: (hasImage || hasAudio) ? 24000 : 14000,
         recoveryRetries: 3,
         retryDelayMs: 800,
         maxRetryDelayMs: 4000,
         tag: 'SupportAI',
+        fetchImpl: options.fetchImpl,
+        sleepImpl: options.sleepImpl,
         validateResponse: (rawText, modelName) => {
           const parsed = parseSupportAiJson(rawText);
           const cleaned = parsed && parsed.reply ? sanitizeNoVipPrice(parsed.reply, lang) : '';
@@ -695,6 +782,7 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
       const { parsed, cleaned } = geminiRes.parsed;
       aiReply = cleaned;
       aiVerdictType = normalizeVerdictType(parsed.verdictType);
+      aiAction = normalizeAction(parsed.action);
       aiEscalate = Boolean(parsed.escalate) || aiVerdictType === 'escalate_admin' || keywordEscalate;
       aiSummary = String(parsed.summary || cleanMsg).trim().slice(0, 220);
       modelUsed = geminiRes.modelUsed;
@@ -706,9 +794,36 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
     }
   }
 
+  // Deterministic ping_opponent action fallback when player explicitly asks to wake opponent
+  if (
+    aiAction.type === 'none' &&
+    !isGroup &&
+    ctxData.activeMatch?.status === 'scheduled' &&
+    detectPingOpponentIntent(cleanMsg)
+  ) {
+    aiAction = { type: 'ping_opponent', note: 'Opponent wake-up requested' };
+  }
+
+  // Trust Score hook: if Vision AI Judge issues a late-contact warning (-5 once per day per participant)
+  if (
+    aiVerdictType === 'warning' &&
+    ctxData.participant?.id &&
+    /1\s*soat|22:30|kech\s*yoz/i.test(aiReply)
+  ) {
+    const warnKey = `${ctxData.participant.id}:${getTashkentDateKey()}`;
+    if (!lateWarningAppliedMap.has(warnKey)) {
+      lateWarningAppliedMap.set(warnKey, true);
+      try {
+        updateTrustScore(ctxData.participant.id, -5, 'late_contact_warning');
+      } catch (e) {}
+    }
+  }
+
   // Fallback if Gemini key missing or API error
   if (!aiReply) {
-    if (aiEscalate) {
+    if (detectAnalyticsIntent(cleanMsg) && ctxData.analytics?.hasAnalytics && ctxData.analytics.fallbackHtml) {
+      aiReply = ctxData.analytics.fallbackHtml;
+    } else if (aiEscalate) {
       aiReply = lang === 'pt'
         ? 'Sua solicitação requer atenção de um administrador. Encaminhei sua mensagem ao admin ao vivo!'
         : (lang === 'en'
@@ -724,7 +839,8 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
   }
 
   if (!isGroup) {
-    pushHistory(tgId, 'user', hasImage ? `[Skrinshot] ${cleanMsg}` : cleanMsg);
+    const memTag = hasAudio ? `[Golos] ${cleanMsg}` : (hasImage ? `[Skrinshot] ${cleanMsg}` : cleanMsg);
+    pushHistory(tgId, 'user', memTag);
     pushHistory(tgId, 'model', aiReply);
   }
 
@@ -733,6 +849,7 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
     reply: aiReply,
     escalate: aiEscalate,
     verdictType: aiVerdictType,
+    action: aiAction,
     summary: aiSummary || cleanMsg.slice(0, 180),
     modelUsed,
     used: usageAfter.count,
@@ -740,8 +857,128 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
     remaining: usageAfter.remaining,
     lang,
     participant: ctxData.participant,
-    league: ctxData.league
+    league: ctxData.league,
+    activeMatch: ctxData.activeMatch
   };
+}
+
+/**
+ * Execute a safe AI tool-calling action returned by `askSupportAi` (`ping_opponent` | `show_match_card`).
+ * Enforces strict 30-minute per-match anti-spam cooldown for `ping_opponent`.
+ */
+async function executeSupportAiAction(telegramId, action, { participant = null, league = null, activeMatch = null, lang = 'uz', sendFn = null } = {}) {
+  const act = normalizeAction(action);
+  if (act.type === 'none') {
+    return { executed: false, type: 'none' };
+  }
+
+  const tgId = String(telegramId || '').trim();
+  const part = participant || findUserParticipant(tgId);
+  if (!part) {
+    return { executed: false, type: act.type, reason: 'no_participant' };
+  }
+
+  let match = activeMatch;
+  if (!match && part.league_id) {
+    const lg = league || db.prepare('SELECT id, current_round FROM leagues WHERE id = ?').get(part.league_id);
+    match = db.prepare(`
+      SELECT m.id, m.round, m.status, m.home_participant_id, m.away_participant_id, m.agreed_time,
+             h.player_name as home_name, h.club_name as home_club, h.username as home_username, h.telegram_id as home_tg,
+             a.player_name as away_name, a.club_name as away_club, a.username as away_username, a.telegram_id as away_tg
+      FROM matches m
+      JOIN participants h ON m.home_participant_id = h.id
+      JOIN participants a ON m.away_participant_id = a.id
+      WHERE (m.home_participant_id = ? OR m.away_participant_id = ?)
+        AND m.status IN ('scheduled', 'live', 'submitted', 'disputed', 'postponed')
+      ORDER BY CASE WHEN m.round = ? THEN 0 ELSE 1 END, m.round ASC, m.id ASC
+      LIMIT 1
+    `).get(part.id, part.id, lg?.current_round || 1);
+  }
+
+  if (!match) {
+    return { executed: false, type: act.type, reason: 'no_active_match' };
+  }
+
+  const isHome = Number(match.home_participant_id) === Number(part.id);
+  const myClub = isHome ? (match.home_club || match.home_name) : (match.away_club || match.away_name);
+  const myUser = isHome ? match.home_username : match.away_username;
+  const oppClub = isHome ? (match.away_club || match.away_name) : (match.home_club || match.home_name);
+  const oppUser = isHome ? match.away_username : match.home_username;
+  const oppTg = String(isHome ? (match.away_tg || '') : (match.home_tg || '')).trim();
+
+  if (act.type === 'ping_opponent') {
+    if (match.status !== 'scheduled') {
+      return { executed: false, type: 'ping_opponent', reason: 'match_not_scheduled' };
+    }
+    if (!/^\d+$/.test(oppTg)) {
+      return { executed: false, type: 'ping_opponent', reason: 'opponent_no_tg' };
+    }
+
+    // Strict 30-minute anti-spam per match
+    const lastTs = aiPingMatchCooldowns.get(String(match.id)) || 0;
+    const elapsed = Date.now() - lastTs;
+    if (elapsed < AI_PING_COOLDOWN_MS) {
+      const waitMin = Math.max(1, Math.ceil((AI_PING_COOLDOWN_MS - elapsed) / 60000));
+      const cooldownNote = lang === 'pt'
+        ? `⏳ Já enviamos um lembrete ao seu adversário nesta partida. Tente novamente em <b>${waitMin} min</b>.`
+        : (lang === 'en'
+          ? `⏳ A reminder was already sent to your opponent for this match. Please wait <b>${waitMin} min</b>.`
+          : `⏳ Ushbu o'yin bo'yicha raqibga allaqachon eslatma yuborilgan. Qayta yuborish uchun <b>${waitMin} daqiqa</b> kuting.`);
+      return { executed: false, type: 'ping_opponent', rateLimited: true, waitMin, noticeHtml: cooldownNote };
+    }
+
+    const oppLang = getUserLang(db, oppTg);
+    const cleanMyUser = myUser ? String(myUser).replace(/^@+/, '') : '';
+    const senderHandle = cleanMyUser ? `@${escapeHtml(cleanMyUser)}` : escapeHtml(part.player_name || "O'yinchi");
+
+    const pingText = oppLang === 'pt'
+      ? `🔔 <b>Atenção!</b> Seu adversário (<b>${escapeHtml(myClub)}</b>, ${senderHandle}) está aguardando você para a partida (${match.round}ª rodada). Entre em contato antes do prazo!`
+      : (oppLang === 'en'
+        ? `🔔 <b>Attention!</b> Your opponent (<b>${escapeHtml(myClub)}</b>, ${senderHandle}) is waiting for your Round ${match.round} match. Please get in touch before the deadline!`
+        : `🔔 <b>Diqqat!</b> Raqibingiz (<b>${escapeHtml(myClub)}</b>, ${senderHandle}) sizni o'yin uchun kutyapti (${match.round}-tur). Dedlayngacha tezroq bog'laning!`);
+
+    const kbRows = [];
+    if (cleanMyUser) {
+      kbRows.push([{ text: '💬 Raqibga yozish', url: `https://t.me/${cleanMyUser}` }]);
+    } else if (/^\d+$/.test(tgId)) {
+      kbRows.push([{ text: '💬 Raqibga yozish', url: `tg://user?id=${tgId}` }]);
+    }
+    if (config.miniAppUrl && config.miniAppUrl.startsWith('https://')) {
+      kbRows.push([createAppButton('📱 O‘yinni ochish', `${config.miniAppUrl}?match_id=${match.id}&view=matches`)]);
+    }
+    const markup = kbRows.length > 0 ? { inline_keyboard: kbRows } : null;
+
+    const sender = typeof sendFn === 'function' ? sendFn : sendTelegramNotification;
+    const sentRes = await sender(oppTg, pingText, markup);
+    if (sentRes && (sentRes.sent || sentRes.simulated)) {
+      aiPingMatchCooldowns.set(String(match.id), Date.now());
+      const okNotice = lang === 'pt'
+        ? `🔔 <b>Lembrete enviado!</b> Notificamos seu adversário (<b>${escapeHtml(oppClub)}</b>) pelo bot.`
+        : (lang === 'en'
+          ? `🔔 <b>Reminder sent!</b> We notified your opponent (<b>${escapeHtml(oppClub)}</b>) via the bot.`
+          : `🔔 <b>Raqibingiz (${escapeHtml(oppClub)}) ga bot nomidan eslatma yuborildi!</b>`);
+      return { executed: true, type: 'ping_opponent', matchId: match.id, noticeHtml: okNotice };
+    }
+    return { executed: false, type: 'ping_opponent', reason: 'delivery_failed' };
+  }
+
+  if (act.type === 'show_match_card') {
+    const cleanOppUser = oppUser ? String(oppUser).replace(/^@+/, '') : '';
+    const oppTag = cleanOppUser ? `@${escapeHtml(cleanOppUser)}` : escapeHtml(oppClub);
+    const cardHtml =
+      `⚽ <b>${match.round}-tur o'yiningiz:</b> <b>${escapeHtml(myClub)}</b> vs <b>${escapeHtml(oppClub)}</b> (${oppTag})\n` +
+      `📌 Holat: <b>${escapeHtml(String(match.status).toUpperCase())}</b>`;
+    const extraButtons = [];
+    if (cleanOppUser) {
+      extraButtons.push([{ text: `💬 ${oppClub} (@${cleanOppUser})`, url: `https://t.me/${cleanOppUser}` }]);
+    }
+    if (config.miniAppUrl && config.miniAppUrl.startsWith('https://')) {
+      extraButtons.push([createAppButton('📱 O‘yin kartasini ochish', `${config.miniAppUrl}?match_id=${match.id}&view=matches`)]);
+    }
+    return { executed: true, type: 'show_match_card', matchId: match.id, noticeHtml: cardHtml, extraButtons };
+  }
+
+  return { executed: false, type: act.type };
 }
 
 /**
@@ -1517,9 +1754,12 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
 
 module.exports = {
   DAILY_LIMIT,
+  AI_PING_COOLDOWN_MS,
   GEMINI_MODEL_CHAIN,
   VALID_VERDICT_TYPES,
+  VALID_ACTION_TYPES,
   PES_COMMAND_REGEX,
+  aiPingMatchCooldowns,
   parsePesCommand,
   getTashkentDateKey,
   getDailyUsage,
@@ -1527,6 +1767,7 @@ module.exports = {
   formatDeadlineTashkent,
   buildPlayerContext,
   detectEscalationKeyword,
+  detectPingOpponentIntent,
   sanitizeNoVipPrice,
   detectScoreSubmissionIntent,
   extractRequestedRound,
@@ -1537,6 +1778,7 @@ module.exports = {
   cleanLeakedJsonArtifacts,
   formatSafeTelegramHtml,
   askSupportAi,
+  executeSupportAiAction,
   clearHistory,
   createSupportTicket,
   attachTicketAdminMessages,

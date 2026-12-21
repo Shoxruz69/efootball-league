@@ -36,6 +36,7 @@ const TABLES_CONFIG = [
       'vip_type', 'vip_expires_at', 'tech_losses',
       'base_played', 'base_won', 'base_drawn', 'base_lost', 'base_gf', 'base_ga', 'base_points',
       'penalty_points', 'language', 'club_locked', 'vacated_at', 'ucl_direct_qualified',
+      'trust_score', 'missed_rounds_streak',
       'status', 'waitlist_order', 'registered_at'
     ]
   },
@@ -115,6 +116,11 @@ const TABLES_CONFIG = [
     name: 'playoff_sent_messages',
     pk: 'id',
     cols: ['id', 'playoff_type', 'chat_id', 'message_id', 'created_at']
+  },
+  {
+    name: 'screenshot_hashes',
+    pk: 'id',
+    cols: ['id', 'match_id', 'participant_id', 'sha256', 'created_at']
   },
   {
     name: 'bot_users',
@@ -223,6 +229,8 @@ const PG_SCHEMA_SQL = `
     club_locked INTEGER NOT NULL DEFAULT 0,
     vacated_at TEXT,
     ucl_direct_qualified INTEGER NOT NULL DEFAULT 0,
+    trust_score INTEGER NOT NULL DEFAULT 100,
+    missed_rounds_streak INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active',
     waitlist_order INTEGER DEFAULT 0,
     registered_at TEXT
@@ -405,6 +413,16 @@ const PG_SCHEMA_SQL = `
     created_at TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS screenshot_hashes (
+    id INTEGER PRIMARY KEY,
+    match_id INTEGER NOT NULL,
+    participant_id INTEGER,
+    sha256 TEXT NOT NULL,
+    created_at TEXT
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_screenshot_hashes_sha256 ON screenshot_hashes(sha256);
+
   CREATE TABLE IF NOT EXISTS bot_users (
     telegram_id TEXT PRIMARY KEY,
     username TEXT,
@@ -507,6 +525,8 @@ const PG_SCHEMA_SQL = `
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS club_locked INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS vacated_at TEXT;
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS ucl_direct_qualified INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE participants ADD COLUMN IF NOT EXISTS trust_score INTEGER NOT NULL DEFAULT 100;
+  ALTER TABLE participants ADD COLUMN IF NOT EXISTS missed_rounds_streak INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE bot_users ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'uz';
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS home_postpone_req INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE matches ADD COLUMN IF NOT EXISTS away_postpone_req INTEGER NOT NULL DEFAULT 0;

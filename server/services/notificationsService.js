@@ -1064,13 +1064,17 @@ async function notifyAdminPostponedMatch(match) {
 }
 
 // ============================================================================
-// SCHEDULER (Checks Asia/Tashkent 16:00 & 21:00 every 60 seconds)
+// SCHEDULER (Checks Asia/Tashkent 18:00/21:00 reminders & 23:30 Night Referee every 60s)
 // ============================================================================
 function startNotificationsScheduler() {
   if (schedulerTimer) return;
-  // Lightweight 60s clock check (0 Neon queries when outside 16:00/21:00 or already reminded!)
+  // Lightweight 60s clock check (0 Neon queries when outside scheduled windows or already run!)
   schedulerTimer = setInterval(() => {
     checkDailyTashkentReminders().catch(() => {});
+    try {
+      const { runNightlyRefereeAndInactiveChecks } = require('./aiAnalyticsService');
+      runNightlyRefereeAndInactiveChecks().catch(() => {});
+    } catch (e) {}
   }, 60 * 1000);
   if (typeof schedulerTimer.unref === 'function') {
     schedulerTimer.unref();

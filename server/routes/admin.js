@@ -576,6 +576,23 @@ router.post('/resolve-dispute/:id', (req, res) => {
         WHERE id = ?
       `).run(h, a, matchId);
 
+      // If admin upheld the originally uploaded score, penalize the disputer's Trust Score (-10)
+      try {
+        if (
+          match.uploader_participant_id &&
+          match.home_score !== null &&
+          match.away_score !== null &&
+          Number(match.home_score) === h &&
+          Number(match.away_score) === a
+        ) {
+          const disputerId = Number(match.uploader_participant_id) === Number(match.home_participant_id)
+            ? match.away_participant_id
+            : match.home_participant_id;
+          const { updateTrustScore } = require('../services/aiAnalyticsService');
+          updateTrustScore(disputerId, -10, 'unjustified_dispute');
+        }
+      } catch (e) {}
+
       broadcast({ type: 'standings_updated', leagueId: match.league_id });
       checkAndAdvanceRound(match.league_id);
       res.json({ success: true, message: `Nizo hal qilindi: ${h} - ${a} hisobi rasman tasdiqlandi.` });
@@ -2954,13 +2971,17 @@ router.put('/matches/:id', async (req, res) => {
         }
       } catch (e) { }
 
-      // If admin explicitly recorded a technical loss (3:0 or 0:3), increment loser's tech_losses & notify them (4G.3)
+      // If admin explicitly recorded a technical loss (3:0 or 0:3), increment loser's tech_losses, penalize Trust Score (-15) & notify them (4G.3)
       if (is_technical_loss === true && ((h === 3 && a === 0) || (h === 0 && a === 3))) {
         const loserIsHome = h === 0;
         const loserId = loserIsHome ? match.home_participant_id : match.away_participant_id;
         const loserTg = loserIsHome ? match.home_tg : match.away_tg;
         const nextTechLosses = (Number(loserIsHome ? match.home_tech_losses : match.away_tech_losses) || 0) + 1;
         db.prepare('UPDATE participants SET tech_losses = ? WHERE id = ?').run(nextTechLosses, loserId);
+        try {
+          const { updateTrustScore } = require('../services/aiAnalyticsService');
+          updateTrustScore(loserId, -15, 'tech_loss');
+        } catch (e) {}
         notifyTechnicalLoss({ telegramId: loserTg, roundNumber: match.round, techLossesTotal: nextTechLosses }).catch(() => { });
       }
 

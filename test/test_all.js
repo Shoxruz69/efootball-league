@@ -1011,6 +1011,419 @@ async function runTests() {
   assert.strictEqual(getPlayoffBracket('UCL', { dbRef: pfDb }).exists, false);
   console.log('✅ Test 20: resetPlayoffBracket setkani tozaladi va deletePlayoffDrawMessages SMS larni xatosiz o‘chirdi');
 
+  // ====================================================================
+  // AI SUPER-SKILLS (1-BOSQICH) UNIT TESTS (Isolated In-Memory SQLite)
+  // ====================================================================
+  const {
+    analyzeMatchup,
+    calculateQualificationPath,
+    detectAnalyticsIntent,
+    updateTrustScore,
+    buildNightRefereeReport,
+    checkInactivePlayersAndSuggestSwap
+  } = require('../server/services/aiAnalyticsService');
+  const {
+    verifyMatchScreenshot,
+    computeSha256
+  } = require('../server/services/aiVarService');
+  const {
+    executeSupportAiAction,
+    aiPingMatchCooldowns,
+    askSupportAi: askSupportAiWithAudio
+  } = require('../server/services/supportAiService');
+
+  const aiDb = new Database(':memory:');
+  aiDb.exec(`
+    CREATE TABLE leagues (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT DEFAULT 'A',
+      name TEXT NOT NULL,
+      season TEXT DEFAULT '1-Mavsum',
+      status TEXT DEFAULT 'active',
+      current_round INTEGER DEFAULT 1,
+      total_rounds INTEGER DEFAULT 9,
+      round_completed INTEGER DEFAULT 0
+    );
+    CREATE TABLE participants (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      league_id INTEGER NOT NULL,
+      telegram_id TEXT NOT NULL,
+      username TEXT,
+      first_name TEXT,
+      player_name TEXT NOT NULL,
+      club_id TEXT,
+      club_name TEXT NOT NULL,
+      club_badge_color TEXT DEFAULT '#19c9ff',
+      avatar_url TEXT,
+      vip_type TEXT DEFAULT 'none',
+      vip_expires_at DATETIME,
+      tech_losses INTEGER DEFAULT 0,
+      base_played INTEGER DEFAULT 0,
+      base_won INTEGER DEFAULT 0,
+      base_drawn INTEGER DEFAULT 0,
+      base_lost INTEGER DEFAULT 0,
+      base_gf INTEGER DEFAULT 0,
+      base_ga INTEGER DEFAULT 0,
+      base_points INTEGER DEFAULT 0,
+      penalty_points INTEGER DEFAULT 0,
+      ucl_direct_qualified INTEGER DEFAULT 0,
+      trust_score INTEGER NOT NULL DEFAULT 100,
+      missed_rounds_streak INTEGER NOT NULL DEFAULT 0,
+      status TEXT DEFAULT 'active',
+      waitlist_order INTEGER DEFAULT 0
+    );
+    CREATE TABLE matches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      league_id INTEGER NOT NULL,
+      round INTEGER NOT NULL,
+      home_participant_id INTEGER NOT NULL,
+      away_participant_id INTEGER NOT NULL,
+      home_score INTEGER,
+      away_score INTEGER,
+      status TEXT DEFAULT 'scheduled',
+      agreed_time TEXT,
+      proposed_time TEXT,
+      proposed_by_participant_id INTEGER
+    );
+    CREATE TABLE screenshot_hashes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      match_id INTEGER NOT NULL,
+      participant_id INTEGER,
+      sha256 TEXT NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE waiting_room (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      telegram_id TEXT NOT NULL UNIQUE,
+      username TEXT,
+      first_name TEXT,
+      favorite_club TEXT DEFAULT '',
+      status TEXT DEFAULT 'waiting',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  const aiLeagueId = aiDb.prepare("INSERT INTO leagues (code, name, status, current_round, total_rounds) VALUES ('B', 'B Liga', 'active', 6, 9)").run().lastInsertRowid;
+  const aiPids = [];
+  const sampleClubs = [
+    ['Real Madrid', 'rma', 'attacker1', 100],   // P0: Hujumkor mashina
+    ['Inter Milan', 'int', 'defender1', 100],   // P1: Temir himoya
+    ['Barcelona', 'bar', 'mid1', 100],          // P2
+    ['Arsenal', 'ars', 'mid2', 100],            // P3
+    ['Liverpool', 'liv', 'mid3', 100],          // P4
+    ['Nasaf', 'nas', 'nasaf1', 100],            // P5
+    ['Chelsea', 'che', 'che1', 100],            // P6
+    ['Milan', 'acm', 'acm1', 100],              // P7
+    ['Juventus', 'juv', 'sleeper1', 70],        // P8: Uyquchi
+    ['Napoli', 'nap', 'debut1', 100]            // P9: Debut / 0 games
+  ];
+  for (let i = 0; i < sampleClubs.length; i++) {
+    const [club, cid, uname, trust] = sampleClubs[i];
+    const pid = aiDb.prepare(`
+      INSERT INTO participants (league_id, telegram_id, username, first_name, player_name, club_id, club_name, trust_score, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')
+    `).run(aiLeagueId, String(7000 + i), uname, club, '@' + uname, cid, club, trust).lastInsertRowid;
+    aiPids.push(pid);
+  }
+
+  // Seed finished matches across rounds 1..5:
+  // P0 (Real Madrid): 5 wins, scores 4-1, 3-1, 4-0, 3-2, 5-1 -> avgGF = 3.8 (>= 2.8 -> "Hujumkor mashina")
+  // P1 (Inter Milan): 4 wins 1 draw, scores 1-0, 2-0, 1-0, 0-0, 2-1 -> avgGA = 0.2 (<= 1.0 -> "Temir himoya")
+  const insAiMatch = aiDb.prepare(`
+    INSERT INTO matches (league_id, round, home_participant_id, away_participant_id, home_score, away_score, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  // P0 wins (15 pts, GF 19, GA 5)
+  insAiMatch.run(aiLeagueId, 1, aiPids[0], aiPids[2], 4, 1, 'finished');
+  insAiMatch.run(aiLeagueId, 2, aiPids[0], aiPids[3], 3, 1, 'finished');
+  insAiMatch.run(aiLeagueId, 3, aiPids[0], aiPids[4], 4, 0, 'finished');
+  insAiMatch.run(aiLeagueId, 4, aiPids[0], aiPids[5], 3, 2, 'finished');
+  insAiMatch.run(aiLeagueId, 5, aiPids[0], aiPids[8], 5, 1, 'finished');
+  // P1 strong defense (13 pts, GF 6, GA 1)
+  insAiMatch.run(aiLeagueId, 1, aiPids[1], aiPids[4], 1, 0, 'finished');
+  insAiMatch.run(aiLeagueId, 2, aiPids[1], aiPids[5], 2, 0, 'finished');
+  insAiMatch.run(aiLeagueId, 3, aiPids[1], aiPids[6], 1, 0, 'finished');
+  insAiMatch.run(aiLeagueId, 4, aiPids[1], aiPids[2], 0, 0, 'finished');
+  insAiMatch.run(aiLeagueId, 5, aiPids[1], aiPids[7], 2, 1, 'finished');
+  // Midtable & bottom matches so ranks 3..8 have realistic points
+  insAiMatch.run(aiLeagueId, 1, aiPids[2], aiPids[6], 2, 1, 'finished');
+  insAiMatch.run(aiLeagueId, 2, aiPids[2], aiPids[7], 2, 0, 'finished');
+  insAiMatch.run(aiLeagueId, 3, aiPids[3], aiPids[7], 2, 1, 'finished');
+  insAiMatch.run(aiLeagueId, 4, aiPids[3], aiPids[8], 3, 0, 'finished');
+  insAiMatch.run(aiLeagueId, 5, aiPids[4], aiPids[6], 2, 1, 'finished');
+  insAiMatch.run(aiLeagueId, 3, aiPids[5], aiPids[8], 2, 1, 'finished');
+  insAiMatch.run(aiLeagueId, 4, aiPids[6], aiPids[7], 1, 1, 'finished');
+
+  // Round 6..9 scheduled matches
+  const mUnplayed1 = insAiMatch.run(aiLeagueId, 6, aiPids[0], aiPids[1], null, null, 'scheduled').lastInsertRowid;
+  const mUnplayed2 = insAiMatch.run(aiLeagueId, 6, aiPids[5], aiPids[8], null, null, 'scheduled').lastInsertRowid;
+  insAiMatch.run(aiLeagueId, 7, aiPids[5], aiPids[2], null, null, 'scheduled');
+  insAiMatch.run(aiLeagueId, 8, aiPids[5], aiPids[3], null, null, 'scheduled');
+  insAiMatch.run(aiLeagueId, 9, aiPids[5], aiPids[4], null, null, 'scheduled');
+
+  // Test 21: analyzeMatchup (Win% + Draw% + Lose% === 100%, Predicted Score, Player DNA)
+  console.log('\n▶ Test 21: AI O‘yinoldi Analiz (Poisson Win+Draw+Lose === 100%, Taxminiy hisob, O‘yinchi DNKsi) tekshirilmoqda...');
+  const an1 = analyzeMatchup(aiLeagueId, aiPids[0], aiPids[1], { dbRef: aiDb });
+  assert.strictEqual(Number.isInteger(an1.winPct) && Number.isInteger(an1.drawPct) && Number.isInteger(an1.losePct), true);
+  assert.strictEqual(an1.winPct + an1.drawPct + an1.losePct, 100, 'Win + Draw + Lose qat‘iyan 100% bo‘lishi shart');
+  assert.strictEqual(an1.probabilities.sum, 100);
+  assert.strictEqual(an1.home.dna.label, 'Hujumkor mashina', `Real Madrid (avgGF=${an1.home.avgGF}) Hujumkor mashina bo‘lishi kerak`);
+  assert.strictEqual(an1.away.dna.label, 'Temir himoya', `Inter Milan (avgGA=${an1.away.avgGA}) Temir himoya bo‘lishi kerak`);
+  assert(/^\d+\s*:\s*\d+$/.test(an1.predictedScore.formatted), 'Taxminiy hisob X : Y formatida bo‘lishi kerak');
+  assert.strictEqual(an1.home.formStr, 'WWWWW');
+
+  // Verify strong vs weak & debutant matchups also strictly sum to 100%
+  const an2 = analyzeMatchup(aiLeagueId, aiPids[0], aiPids[8], { dbRef: aiDb });
+  assert.strictEqual(an2.winPct + an2.drawPct + an2.losePct, 100);
+  assert(an2.winPct > an2.losePct, 'Favoritning g‘alaba ehtimoli autsayderdan yuqori bo‘lishi kerak');
+  assert.strictEqual(an2.h2h.played, 1, 'H2H o‘yin soni aniq topilishi kerak');
+  const an3 = analyzeMatchup(aiLeagueId, aiPids[9], aiPids[8], { dbRef: aiDb });
+  assert.strictEqual(an3.winPct + an3.drawPct + an3.losePct, 100);
+  assert.strictEqual(detectAnalyticsIntent("8-turda Nasaf bilan o'yinim bor, analiz qil"), true);
+  assert.strictEqual(detectAnalyticsIntent("ChLga chiqa olamanmi?"), true);
+  console.log(`✅ Test 21: analyzeMatchup aniq ishladi (${an1.home.clubName} ${an1.winPct}%/${an1.drawPct}%/${an1.losePct}%, hisob ${an1.predictedScore.formatted}, DNK: ${an1.home.dna.label} vs ${an1.away.dna.label})`);
+
+  // Test 22: calculateQualificationPath (ChL Calculator & Next Match Scenarios)
+  console.log('\n▶ Test 22: calculateQualificationPath (ChL kalkulyatori) tekshirilmoqda...');
+  const qualTop = calculateQualificationPath(aiLeagueId, aiPids[0], { dbRef: aiDb });
+  assert.strictEqual(qualTop.rank, 1);
+  assert(qualTop.uclProbability >= 80 && qualTop.uclProbability <= 100, `1-o‘rin uchun ChL imkoniyati yuqori bo‘lishi kerak: ${qualTop.uclProbability}%`);
+
+  const qualMid = calculateQualificationPath(aiLeagueId, aiPids[5], { dbRef: aiDb });
+  assert.strictEqual(qualMid.remainingMatches, 4, 'Nasafda 4 ta qolgan o‘yin bo‘lishi kerak');
+  assert(qualMid.uclProbability >= 0 && qualMid.uclProbability <= 100);
+  assert.strictEqual(qualMid.nextMatchScenarios.onWin.points, qualMid.points + 3);
+  assert.strictEqual(qualMid.nextMatchScenarios.onDraw.points, qualMid.points + 1);
+  assert.strictEqual(qualMid.nextMatchScenarios.onLoss.points, qualMid.points);
+  assert(qualMid.uclSummary.length > 10, 'ChL xulosasi matni bo‘lishi kerak');
+  console.log(`✅ Test 22: ChL kalkulyatori tasdiqlandi (1-o‘rin: ${qualTop.uclProbability}%, Nasaf: ${qualMid.uclProbability}%, qolgan ${qualMid.remainingMatches} tur)`);
+
+  // Test 23: AI VAR screenshot_hashes duplicate detection + mocked Vision + fail-open
+  console.log('\n▶ Test 23: AI VAR (screenshot_hashes duplikat, Vision mismatch va fail-open) tekshirilmoqda...');
+  const fakePngBuf = Buffer.from('FAKE_EFOOTBALL_SCREENSHOT_BYTES_2026_UNIQUE_PAYLOAD_001');
+  const firstCheck = await verifyMatchScreenshot(fakePngBuf, 3, 1, {
+    matchId: mUnplayed1,
+    participantId: aiPids[0],
+    homeClub: 'Real Madrid',
+    awayClub: 'Inter Milan',
+    round: 6,
+    dbRef: aiDb,
+    skipSync: true,
+    skipGemini: true
+  });
+  assert.strictEqual(firstCheck.suspicious, false, 'Birinchi marta yuklangan skrinshot toza bo‘lishi kerak');
+  assert.strictEqual(firstCheck.sha256, computeSha256(fakePngBuf));
+
+  // Same exact screenshot uploaded on DIFFERENT match -> MUST flag duplicate_screenshot!
+  const dupCheck = await verifyMatchScreenshot(fakePngBuf, 2, 0, {
+    matchId: mUnplayed2,
+    participantId: aiPids[5],
+    homeClub: 'Nasaf',
+    awayClub: 'Juventus',
+    round: 6,
+    dbRef: aiDb,
+    skipSync: true,
+    skipGemini: true
+  });
+  assert.strictEqual(dupCheck.suspicious, true, 'Boshqa o‘yinda qayta yuklangan skrinshot suspicious=true bo‘lishi shart');
+  assert.strictEqual(dupCheck.reason, 'duplicate_screenshot');
+  assert.strictEqual(dupCheck.duplicateMatchId, mUnplayed1);
+
+  // Mock Gemini Vision score mismatch detection
+  const uniquePng2 = Buffer.from('FAKE_EFOOTBALL_SCREENSHOT_BYTES_2026_MISMATCH_002');
+  const mismatchCheck = await verifyMatchScreenshot(uniquePng2, 5, 0, {
+    matchId: mUnplayed2,
+    participantId: aiPids[5],
+    homeClub: 'Nasaf',
+    awayClub: 'Juventus',
+    round: 6,
+    dbRef: aiDb,
+    skipSync: true,
+    apiKey: 'TEST_VAR_KEY',
+    silent: true,
+    sleepImpl: async () => {},
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          candidates: [{
+            content: {
+              parts: [{
+                text: JSON.stringify({
+                  isValidEvidence: true,
+                  evidenceType: 'efootball_result',
+                  detectedHome: 1,
+                  detectedAway: 2,
+                  scoreMatches: false,
+                  tampered: false,
+                  confidence: 0.95,
+                  reasonSummary: 'Ekranda 1:2 ko‘rinmoqda, kiritilgan 5:0 ga mos emas'
+                })
+              }]
+            }
+          }]
+        };
+      }
+    })
+  });
+  assert.strictEqual(mismatchCheck.suspicious, true);
+  assert.strictEqual(mismatchCheck.reason, 'score_mismatch');
+  assert.strictEqual(mismatchCheck.detectedHome, 1);
+  assert.strictEqual(mismatchCheck.detectedAway, 2);
+
+  // Mock Gemini 503 failure -> MUST fail-open (never block player!)
+  const uniquePng3 = Buffer.from('FAKE_EFOOTBALL_SCREENSHOT_BYTES_2026_FAILOPEN_003');
+  const failOpenCheck = await verifyMatchScreenshot(uniquePng3, 2, 1, {
+    matchId: 99999,
+    participantId: aiPids[1],
+    dbRef: aiDb,
+    skipSync: true,
+    apiKey: 'TEST_VAR_KEY',
+    silent: true,
+    sleepImpl: async () => {},
+    fetchImpl: async () => ({
+      ok: false,
+      status: 503,
+      async text() { return 'Service Unavailable'; }
+    })
+  });
+  assert.strictEqual(failOpenCheck.suspicious, false, 'Gemini API xatosida AI VAR fail-open ishlashi shart');
+  assert.strictEqual(failOpenCheck.failOpen, true);
+  console.log('✅ Test 23: AI VAR duplikat SHA-256, hisob tafovuti va fail-open himoyasi tasdiqlandi');
+
+  // Test 24: Trust Score, 23:30 Night Referee & Inactive ("Uyquchi") Waitlist Swap
+  console.log('\n▶ Test 24: trust_score, 23:30 Tungi Sudya hisoboti va Uyquchi almashtiruvchi tekshirilmoqda...');
+  const ts1 = updateTrustScore(aiPids[8], -15, 'tech_loss', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(ts1.previousScore, 70);
+  assert.strictEqual(ts1.newScore, 55);
+  assert.strictEqual(ts1.missedRoundsStreak, 1);
+
+  const ts2 = updateTrustScore(aiPids[8], -15, 'tech_loss', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(ts2.newScore, 40);
+  assert.strictEqual(ts2.missedRoundsStreak, 2, '2 ta texnik mag‘lubiyatdan keyin missed_rounds_streak=2 bo‘lishi kerak');
+
+  const ts3 = updateTrustScore(aiPids[8], -10, 'unjustified_dispute', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(ts3.newScore, 30);
+
+  const ts4 = updateTrustScore(aiPids[8], -5, 'late_contact_warning', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(ts4.newScore, 25);
+
+  // On-time play awards +2 (clamped at 100) and resets streak
+  const tsTop = updateTrustScore(aiPids[0], 2, 'played_on_time', { dbRef: aiDb, skipSync: true });
+  assert.strictEqual(tsTop.newScore, 100, 'trust_score 100 dan oshib ketmasligi shart');
+  assert.strictEqual(tsTop.missedRoundsStreak, 0);
+
+  // 23:30 Night Referee Report
+  const nrReport = buildNightRefereeReport(aiLeagueId, 6, { dbRef: aiDb });
+  assert.strictEqual(nrReport.unplayedCount, 2, '6-turda 2 ta o‘ynalmagan o‘yin bo‘lishi kerak');
+  assert.strictEqual(nrReport.matchCards.length, 2);
+  const firstKb = nrReport.matchCards[0].replyMarkup.inline_keyboard;
+  assert.strictEqual(firstKb[0][0].callback_data, `nr_res:${mUnplayed1}:home`);
+  assert.strictEqual(firstKb[0][1].callback_data, `nr_res:${mUnplayed1}:away`);
+  assert.strictEqual(firstKb[1][0].callback_data, `nr_res:${mUnplayed1}:zero`);
+
+  // Inactive ("Uyquchi") Detector + Waitlist Swap suggestion
+  const wrId = aiDb.prepare("INSERT INTO waiting_room (telegram_id, username, first_name, favorite_club, status) VALUES ('88001', 'active_waiter', 'Sardor', 'PSG', 'waiting')").run().lastInsertRowid;
+  const swapCheck = checkInactivePlayersAndSuggestSwap(aiLeagueId, { dbRef: aiDb });
+  assert.strictEqual(swapCheck.inactivePlayers.length, 1, 'Faqat missed_rounds_streak >= 2 bo‘lgan Juventus uyquchi deb topilishi kerak');
+  assert.strictEqual(swapCheck.inactivePlayers[0].id, aiPids[8]);
+  assert.strictEqual(swapCheck.suggestedWaitlistPlayer.id, wrId);
+  assert.strictEqual(swapCheck.alerts[0].adminReplyMarkup.inline_keyboard[0][0].callback_data, `nr_swap:${aiLeagueId}:${aiPids[8]}:wr:${wrId}`);
+  console.log('✅ Test 24: trust_score, 23:30 Tungi Sudya tugmalari va Uyquchi waitlist almashtirish tasdiqlandi');
+
+  // Test 25: Support AI Action JSON Parsing + 30-Min Per-Match Ping Anti-Spam
+  console.log('\n▶ Test 25: Support AI action tool-calling va 30 daqiqalik anti-spam tekshirilmoqda...');
+  const parsedAct = parseSupportAiJson(JSON.stringify({
+    reply: "Raqibingizga eslatma yuboryapman.",
+    escalate: false,
+    summary: "Raqibni uyg'otish",
+    verdictType: "info",
+    action: { type: "ping_opponent", note: "Wake up opponent" }
+  }));
+  assert.strictEqual(parsedAct.action.type, 'ping_opponent');
+
+  aiPingMatchCooldowns.clear();
+  const sentPings = [];
+  const fakeSender = async (tg, msg) => {
+    sentPings.push({ tg, msg });
+    return { sent: true };
+  };
+  const mockMatch = {
+    id: 77701,
+    round: 6,
+    status: 'scheduled',
+    home_participant_id: 1,
+    away_participant_id: 2,
+    home_club: 'Real Madrid',
+    home_username: 'shox',
+    home_tg: '90001',
+    away_club: 'Inter Milan',
+    away_username: 'umar',
+    away_tg: '90002'
+  };
+  const act1 = await executeSupportAiAction('90001', { type: 'ping_opponent' }, {
+    participant: { id: 1, player_name: '@shox' },
+    activeMatch: mockMatch,
+    lang: 'uz',
+    sendFn: fakeSender
+  });
+  assert.strictEqual(act1.executed, true);
+  assert.strictEqual(sentPings.length, 1);
+  assert.strictEqual(sentPings[0].tg, '90002');
+  assert(sentPings[0].msg.includes('Real Madrid'), 'Eslatma matnida yuboruvchi klubi bo‘lishi kerak');
+
+  // Immediate second ping for SAME match MUST be blocked by 30-min cooldown!
+  const act2 = await executeSupportAiAction('90001', { type: 'ping_opponent' }, {
+    participant: { id: 1, player_name: '@shox' },
+    activeMatch: mockMatch,
+    lang: 'uz',
+    sendFn: fakeSender
+  });
+  assert.strictEqual(act2.executed, false);
+  assert.strictEqual(act2.rateLimited, true);
+  assert.strictEqual(sentPings.length, 1, '30 daqiqa ichida qayta eslatma ketmasligi shart');
+
+  // Verify askSupportAi sends voice audioBase64 as inlineData part to Gemini
+  let capturedAudioPart = null;
+  const fakeOggB64 = Buffer.from('OggS_FAKE_VOICE_NOTE_AUDIO_STREAM_BYTES_FOR_UNIT_TEST_123456').toString('base64');
+  const voiceRes = await askSupportAiWithAudio('999888777', '', null, {
+    audioBase64: fakeOggB64,
+    audioMimeType: 'audio/ogg',
+    isGroup: true,
+    lang: 'uz',
+    sleepImpl: async () => {},
+    fetchImpl: async (_url, opts) => {
+      const body = JSON.parse(opts.body);
+      const lastContent = body.contents[body.contents.length - 1];
+      capturedAudioPart = (lastContent.parts || []).find((p) => p.inlineData && p.inlineData.mimeType === 'audio/ogg');
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            candidates: [{
+              content: {
+                parts: [{
+                  text: JSON.stringify({
+                    reply: 'Ovozli xabaringizni tingladim: 23:30 gacha kuting.',
+                    escalate: false,
+                    summary: 'Golos tahlili',
+                    verdictType: 'wait_deadline',
+                    action: { type: 'none' }
+                  })
+                }]
+              }
+            }]
+          };
+        }
+      };
+    }
+  });
+  assert(capturedAudioPart && capturedAudioPart.inlineData.data === fakeOggB64, 'audioBase64 Gemini inlineData ga uzatilishi shart');
+  assert(voiceRes.reply.includes('23:30'), 'Ovozli xabar javobi matnli qaytishi shart');
+  console.log('✅ Test 25: Support AI action (ping_opponent + 30 min anti-spam) va golos (audioBase64) tasdiqlandi');
+
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');
   console.log('==========================================\n');

@@ -11,6 +11,13 @@ const { notifyOpponentOfResult, notifyResultConfirmed } = require('../services/b
 const { checkRoundLocked, isRoundLockedForLeague, checkAndAdvanceRound } = require('../services/roundManager');
 const { requireAuth } = require('../middleware/auth');
 const { archiveMediaToTelegram } = require('../services/telegramMedia');
+const {
+  cacheUploadedScreenshotBuffer,
+  loadScreenshotBuffer,
+  verifyMatchScreenshot,
+  notifyAdminsOfVarAlert
+} = require('../services/aiVarService');
+const { updateTrustScore } = require('../services/aiAnalyticsService');
 
 // Setup multer for screenshot uploads
 const uploadDir = config.uploadDir;
@@ -132,11 +139,20 @@ router.post('/upload-screenshot/:id', requireAuth, upload.single('screenshot'), 
       });
     }
 
+    // Read buffer BEFORE archiving deletes temp file so AI VAR has instant 0ms RAM access on submit
+    let uploadedBuf = null;
+    try {
+      uploadedBuf = fs.readFileSync(req.file.path);
+    } catch (e) {}
+
     const archived = await archiveMediaToTelegram(req.file.path, {
       type: 'photo',
       caption: `📸 <b>O‘yin skrinshoti</b> • Match #${match.id} (${match.round}-tur)`,
       fallbackUrl: `/uploads/${req.file.filename}`
     });
+    if (uploadedBuf && archived?.url) {
+      cacheUploadedScreenshotBuffer(archived.url, uploadedBuf, req.file.mimetype || 'image/jpeg');
+    }
     res.json({
       success: true,
       screenshotUrl: archived.url,
@@ -256,6 +272,78 @@ async function handleSubmitMatchResult(req, res) {
       return res.status(400).json({ success: false, message: 'Hisob to‘g‘ri butun sonlarda kiritilishi shart.' });
     }
 
+    // AI VAR Anti-Cheat Verification (SHA-256 duplicate + Gemini Vision, fail-open on API errors)
+    let varResult = null;
+    let loadedImg = null;
+    if (!req.isAdmin) {
+      try {
+        loadedImg = await loadScreenshotBuffer(screenshot_url);
+        if (loadedImg && loadedImg.buffer) {
+          varResult = await verifyMatchScreenshot(loadedImg.buffer, hScore, aScore, {
+            matchId,
+            participantId: uploaderParticipantId,
+            homeClub: match.home_club || match.home_name,
+            awayClub: match.away_club || match.away_name,
+            round: match.round,
+            mimeType: loadedImg.mimeType
+          });
+        }
+      } catch (varErr) {
+        console.warn('⚠️ [AI VAR] Fail-open fallback on submit:', varErr.message);
+      }
+    }
+
+    if (varResult && varResult.suspicious) {
+      const varDisputeReason = `AI VAR (${varResult.reason}): ${varResult.details || 'Shubhali skrinshot aniqlandi.'}`;
+      db.prepare(`
+        UPDATE matches
+        SET home_score = ?,
+            away_score = ?,
+            screenshot_url = ?,
+            uploader_participant_id = ?,
+            status = 'disputed',
+            home_confirmed = 0,
+            away_confirmed = 0,
+            home_postpone_req = 0,
+            away_postpone_req = 0,
+            dispute_reason = ?,
+            updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `).run(
+        hScore,
+        aScore,
+        screenshot_url,
+        uploaderParticipantId,
+        varDisputeReason,
+        matchId
+      );
+
+      // Immediately alert all live admins with screenshot + AI VAR report
+      notifyAdminsOfVarAlert(match, varResult, {
+        homeScore: hScore,
+        awayScore: aScore,
+        screenshotUrl: screenshot_url,
+        imageBuffer: loadedImg?.buffer || null
+      }).catch(() => {});
+
+      broadcastMatchEvent(matchId, {
+        status: 'disputed',
+        home_score: hScore,
+        away_score: aScore,
+        screenshot_url,
+        reason: varDisputeReason
+      });
+
+      return res.json({
+        success: true,
+        varFlagged: true,
+        varReason: varResult.reason,
+        message: `AI VAR shubhali skrinshot aniqladi (${varResult.details || varResult.reason}). O‘yin tekshiruv uchun jonli adminga yuborildi.`,
+        matchId,
+        status: 'disputed'
+      });
+    }
+
     // Update match record
     db.prepare(`
       UPDATE matches
@@ -371,6 +459,12 @@ router.post('/confirm/:id', requireAuth, async (req, res) => {
       // Settle prediction points if table exists
       try {
         settlePredictions(matchId, match.home_score, match.away_score);
+      } catch (e) { }
+
+      // Reward both players' Trust Score (+2, resets missed_rounds_streak) for completing on time
+      try {
+        updateTrustScore(match.home_participant_id, 2, 'played_on_time');
+        updateTrustScore(match.away_participant_id, 2, 'played_on_time');
       } catch (e) { }
 
       // Notify BOTH players that result is officially confirmed (with club names)
