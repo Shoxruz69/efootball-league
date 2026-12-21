@@ -265,15 +265,11 @@ const ProfileView = {
       area.innerHTML = `
         <!-- Card 1: CLUB & NIKNEYM (+ Ko'chma chempionlik nishonlari + Oltin VIP ramka) -->
         <div class="white-card profile-hero-card ${isVip ? 'vip-hero-gold' : ''}">
-          <div style="display:flex;align-items:center;gap:12px;width:100%;">
-            ${clubLogoHtml}
-            <div style="flex:1;min-width:0;">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span class="admin-badge badge-cyan">${this.escape(this.fmtLeague(divCode))}</span>
-                ${isVip ? `<span class="tag-vip tag-vip-crown">${UI.icon('crown', 11)}<span>VIP</span></span>` : ''}
-              </div>
-              <b class="big" style="margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(p.club_name || p.player_name || this.tr('ui.common.unknown', "Noma'lum"))}</b>
-              <div style="font-size:12.5px;color:var(--text-secondary);margin-top:2px;">
+          <div class="profile-hero-top-row">
+            <div class="profile-hero-logo">${clubLogoHtml}</div>
+            <div class="profile-hero-meta">
+              <b class="big profile-hero-club">${this.escape(p.club_name || p.player_name || this.tr('ui.common.unknown', "Noma'lum"))}</b>
+              <div class="profile-hero-handle">
                 ${this.escape(p.player_name || '')}${p.username && p.player_name !== '@' + p.username ? ` • @${this.escape(p.username)}` : ''}
               </div>
             </div>
@@ -287,11 +283,11 @@ const ProfileView = {
               ${UI.icon('image', 15)}
             </button>
           </div>
-          ${titlesStripHtml ? `
-            <div class="profile-titles-strip" id="profileReigningTitlesStrip">
-              ${titlesStripHtml}
-            </div>
-          ` : ''}
+          <div class="profile-badges-row" id="profileReigningTitlesStrip">
+            <span class="admin-badge badge-cyan">${this.escape(this.fmtLeague(divCode))}</span>
+            ${isVip ? `<span class="tag-vip tag-vip-crown">${UI.icon('crown', 11)}<span>VIP</span></span>` : ''}
+            ${titlesStripHtml || ''}
+          </div>
         </div>
 
         <!-- VIP Card (Price-Free: Perks & Quota) -->
@@ -323,7 +319,7 @@ const ProfileView = {
           ${isVip && postponeQuota.limit > 0 ? `
             <div class="vip-quota-bar" id="profileVipPostponeQuota">
               <span class="vip-quota-label">${UI.icon('clock', 12)} <span>${this.escape(this.tr('ui.profile.vipQuotaLabel', "O'yin ko'chirish kvotasi:"))}</span></span>
-              <strong class="vip-quota-val ${postponeQuota.remaining === 0 ? 'is-empty' : ''}">${this.escape(this.tr('ui.profile.vipQuotaLeft', `O'yin ko'chirish: ${postponeQuota.remaining} / ${postponeQuota.limit} qoldi`, { remaining: postponeQuota.remaining, limit: postponeQuota.limit }))}</strong>
+              <strong class="vip-quota-val ${postponeQuota.remaining === 0 ? 'is-empty' : ''}">${this.escape(this.tr('ui.profile.vipQuotaLeft', `${postponeQuota.remaining} / ${postponeQuota.limit} qoldi`, { remaining: postponeQuota.remaining, limit: postponeQuota.limit }))}</strong>
             </div>
           ` : ''}
 

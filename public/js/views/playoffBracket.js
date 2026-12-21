@@ -145,38 +145,42 @@ const PlayoffBracketView = {
 
     document.body.insertAdjacentHTML('beforeend', `
       <div class="ucl-fullscreen-overlay" id="playoffFullscreenOverlay" role="dialog" aria-modal="true" aria-label="${this.escape(this.tr('ui.playoff.tabBracket', 'Pley-off setkasi'))}">
-        <!-- Fixed Top Bar: Reglament | Switcher | Admin Qura | Close -->
+        <!-- Fixed Top Bar: Row 1 (Reglament | Switcher | Close) + Row 2 on mobile (Admin Qur'a & Tozalash) -->
         <div class="ucl-fs-topbar">
-          <button type="button" class="ucl-fs-btn" id="btnBracketBackReglament" onclick="PlayoffBracketView.backToReglament()">
-            ${UI.icon('arrow-left', 15)}
-            <span>${this.escape(this.tr('ui.playoff.backReglament', 'Reglament'))}</span>
-          </button>
-
-          <div class="ucl-fs-switcher">
-            <button type="button" class="ucl-fs-tab ${!isChallenge ? 'active' : ''}" onclick="PlayoffBracketView.openFullScreenOverlay('UCL')">
-              ${UI.icon('trophy', 13)}
-              <span>${this.escape(this.tr('ui.playoff.chlShort', 'ChL'))}</span>
+          <div class="ucl-fs-primary-row">
+            <button type="button" class="ucl-fs-btn" id="btnBracketBackReglament" onclick="PlayoffBracketView.backToReglament()">
+              ${UI.icon('arrow-left', 15)}
+              <span>${this.escape(this.tr('ui.playoff.backReglament', 'Reglament'))}</span>
             </button>
-            <button type="button" class="ucl-fs-tab ${isChallenge ? 'active is-ch' : ''}" onclick="PlayoffBracketView.openFullScreenOverlay('CHALLENGE')">
-              ${UI.icon('shield', 13)}
-              <span>${this.escape(this.tr('ui.playoff.challengeShort', 'Chellenj'))}</span>
-            </button>
-          </div>
 
-          <div class="ucl-fs-right-actions">
-            ${isAdmin ? `
-              <button type="button" class="ucl-fs-btn is-accent" id="btnPlayoffAdminGenerate" onclick="PlayoffBracketView.adminGenerate()">
-                ${UI.icon('refresh-cw', 14)}
-                <span>${this.escape(this.tr('ui.playoff.drawBtn', "Qur'a"))}</span>
+            <div class="ucl-fs-switcher">
+              <button type="button" class="ucl-fs-tab ${!isChallenge ? 'active' : ''}" onclick="PlayoffBracketView.openFullScreenOverlay('UCL')">
+                ${UI.icon('trophy', 13)}
+                <span>${this.escape(this.tr('ui.playoff.chlShort', 'ChL'))}</span>
               </button>
-              <button type="button" class="ucl-fs-icon-btn is-danger" id="btnPlayoffAdminReset" onclick="PlayoffBracketView.openAdminResetModal()" title="Qur'ani tozalash" aria-label="Qur'ani tozalash">
-                ${UI.icon('trash-2', 15)}
+              <button type="button" class="ucl-fs-tab ${isChallenge ? 'active is-ch' : ''}" onclick="PlayoffBracketView.openFullScreenOverlay('CHALLENGE')">
+                ${UI.icon('shield', 13)}
+                <span>${this.escape(this.tr('ui.playoff.challengeShort', 'Chellenj'))}</span>
               </button>
-            ` : ''}
+            </div>
+
             <button type="button" class="ucl-fs-icon-btn" id="btnCloseBracketOverlay" onclick="PlayoffBracketView.closeFullScreenOverlay()" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">
               ${UI.icon('x', 17)}
             </button>
           </div>
+
+          ${isAdmin ? `
+            <div class="ucl-fs-admin-row">
+              <button type="button" class="ucl-fs-btn is-accent" id="btnPlayoffAdminGenerate" onclick="PlayoffBracketView.adminGenerate()">
+                ${UI.icon('refresh-cw', 14)}
+                <span>${this.escape(this.tr('ui.playoff.drawBtn', "Qur'a"))}</span>
+              </button>
+              <button type="button" class="ucl-fs-btn is-danger" id="btnPlayoffAdminReset" onclick="PlayoffBracketView.openAdminResetModal()" title="Qur'ani tozalash" aria-label="Qur'ani tozalash">
+                ${UI.icon('trash-2', 14)}
+                <span>Tozalash</span>
+              </button>
+            </div>
+          ` : ''}
         </div>
 
         <!-- Full-Height Scrollable UEFA Arena -->
@@ -389,8 +393,8 @@ const PlayoffBracketView = {
 
     const localizedCupTitle = isChallenge ? this.tr('ui.playoff.challengeTitle', 'Chellenj Liga') : this.tr('ui.playoff.uclTitle', 'Chempionlar Ligasi');
     const emptyNoticeHtml = !data.exists ? `
-      <div class="ucl-not-started-banner">
-        <div>
+      <div class="ucl-not-started-banner bracket-empty-banner">
+        <div class="ucl-empty-copy">
           <strong>${this.escape(this.tr('ui.playoff.notStartedTitle', `${localizedCupTitle} pley-off setkasi hali tuzilmagan`, { title: localizedCupTitle }))}</strong>
           <p>${this.escape(isChallenge
             ? this.tr('ui.playoff.notStartedChallenge', "A, B, C, D ligalarning 5–8-o'rin jamoalaridan qur'a orqali setka tuziladi.")
@@ -398,7 +402,7 @@ const PlayoffBracketView = {
           )}</p>
         </div>
         ${isAdmin ? `
-          <button type="button" class="pill on" id="btnGenerateBracketBanner" style="white-space:nowrap;" onclick="PlayoffBracketView.adminGenerate()">
+          <button type="button" class="pill on ucl-build-bracket-btn" id="btnGenerateBracketBanner" onclick="PlayoffBracketView.adminGenerate()">
             ${this.escape(this.tr('ui.playoff.buildBracketBtn', 'Setkani tuzish'))}
           </button>
         ` : ''}
@@ -415,7 +419,7 @@ const PlayoffBracketView = {
         <div class="ucl-arena-head">
           <div class="ucl-arena-eyebrow">ROAD TO FINAL • ${this.escape(data.season || '2026')}</div>
           <h2>
-            ${UI.icon(isChallenge ? 'shield' : 'trophy', 18)}
+            <span class="ucl-arena-title-icon">${UI.icon(isChallenge ? 'shield' : 'trophy', 20)}</span>
             <span>${this.escape(isChallenge ? this.tr('ui.playoff.arenaChallengeTitle', 'CHELLENJ LIGA PLEY-OFF SETKASI') : this.tr('ui.playoff.arenaUclTitle', 'CHEMPIONLAR LIGASI PLEY-OFF SETKASI'))}</span>
           </h2>
           <div class="ucl-scroll-hint">

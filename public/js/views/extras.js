@@ -236,8 +236,8 @@ const ExtrasView = {
 
       ${isVip && d.postponeQuota && d.postponeQuota.limit > 0 ? `
         <div class="vip-quota-bar" style="margin-bottom:10px;">
-          <span class="vip-quota-label">${UI.icon('clock', 12)} <span>${this.escape(this.tr('ui.vip.quotaLabel', 'Mavsumiy kvota:'))}</span></span>
-          <strong class="vip-quota-val ${d.postponeQuota.remaining === 0 ? 'is-empty' : ''}">${this.escape(this.tr('ui.vip.quotaLeft', `O'yin ko'chirish: ${d.postponeQuota.remaining} / ${d.postponeQuota.limit} qoldi`, { remaining: d.postponeQuota.remaining, limit: d.postponeQuota.limit }))}</strong>
+          <span class="vip-quota-label">${UI.icon('clock', 12)} <span>${this.escape(this.tr('ui.vip.quotaLabel', "O'yin ko'chirish kvotasi:"))}</span></span>
+          <strong class="vip-quota-val ${d.postponeQuota.remaining === 0 ? 'is-empty' : ''}">${this.escape(this.tr('ui.vip.quotaLeft', `${d.postponeQuota.remaining} / ${d.postponeQuota.limit} qoldi`, { remaining: d.postponeQuota.remaining, limit: d.postponeQuota.limit }))}</strong>
         </div>
       ` : ''}
 

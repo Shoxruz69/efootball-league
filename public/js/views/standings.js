@@ -691,6 +691,9 @@ const StandingsView = {
         ? UI.reigningTitleBadgesHtml(p.reigning_titles, Boolean(p.ucl_direct_qualified), { compact: true })
         : '';
       const youBadgeHtml = `<b class="tag-siz">${this.escape(this.tr('ui.standings.youBadge', 'SIZ'))}</b>`;
+      const rowBadgesHtml = (!isWithdrawn && !isVacant)
+        ? `${vipBadgeHtml}${titlesHtml}${isMe ? youBadgeHtml : ''}`
+        : '';
 
       return `
         <div
@@ -710,9 +713,6 @@ const StandingsView = {
                 <em>${this.escape(displayClub)}</em>
                 ${isVacant ? `<b class="tag-vacant">${this.escape(this.tr('ui.standings.vacantBadge', "BO'SH"))}</b>` : ''}
                 ${isWithdrawn && !isGenericWithdrawn ? `<b class="tag-withdrawn">${this.escape(this.tr('ui.standings.withdrawnBadge', 'Chiqib ketgan'))}</b>` : ''}
-                ${!showSubPlayer ? vipBadgeHtml : ''}
-                ${!showSubPlayer ? titlesHtml : ''}
-                ${!isWithdrawn && !isVacant && !showSubPlayer && isMe ? youBadgeHtml : ''}
               </span>
               ${isWithdrawn ? `
                 <small class="table-player-sub"><span>${this.escape(this.tr('ui.standings.withdrawnSub', 'Turnirdan chetlatilgan'))}</span></small>
@@ -721,11 +721,9 @@ const StandingsView = {
               ` : (showSubPlayer ? `
                 <small class="table-player-sub">
                   <span>${this.escape(p.player_name)}</span>
-                  ${vipBadgeHtml}
-                  ${titlesHtml}
-                  ${isMe ? youBadgeHtml : ''}
                 </small>
               ` : '')}
+              ${rowBadgesHtml ? `<span class="table-player-badges">${rowBadgesHtml}</span>` : ''}
             </span>
           </span>
           ${statCells}
