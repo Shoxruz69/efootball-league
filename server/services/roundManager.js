@@ -250,6 +250,12 @@ function checkAndAdvanceRound(leagueId) {
         notifyRoundCompleted(league.id, league.current_round).catch(() => {});
         if (isLastRound) {
           notifySeasonCompleted(league.id).catch(() => {});
+          try {
+            const { syncCompletedLeaguesToBrackets } = require('./playoffService');
+            syncCompletedLeaguesToBrackets();
+          } catch (syncErr) {
+            console.warn('⚠️ [PlayoffSync] roundManager sync xatoligi:', syncErr.message);
+          }
         }
       } catch (e) {}
 

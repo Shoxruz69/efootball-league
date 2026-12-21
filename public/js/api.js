@@ -489,8 +489,20 @@ const API = {
   adminAdvanceCupPlayoffs(cupId) {
     return this.request(`/api/admin/cups/${cupId}/advance-playoffs`, { method: 'POST' });
   },
-  adminGeneratePlayoff(type = 'UCL') {
-    return this.patchBracket(type, { action: 'generate' });
+  adminGeneratePlayoff(type = 'UCL', options = {}) {
+    return this.request(`/api/admin/playoffs/${encodeURIComponent(type)}/generate`, {
+      method: 'POST',
+      body: JSON.stringify({ randomize: Boolean(options.randomize) })
+    });
+  },
+  adminResetPlayoff(type = 'UCL', options = {}) {
+    return this.request(`/api/admin/playoffs/${encodeURIComponent(type)}/reset`, {
+      method: 'POST',
+      body: JSON.stringify({ sendCancelNotice: Boolean(options.sendCancelNotice) })
+    });
+  },
+  adminSyncCompletedPlayoffs() {
+    return this.request('/api/admin/playoffs/sync-completed', { method: 'POST' });
   },
   adminAdvancePlayoff(type = 'UCL', data = {}) {
     return this.patchBracket(type, data);

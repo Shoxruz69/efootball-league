@@ -5,9 +5,14 @@ const {
   getPlayoffBracket,
   generatePlayoffBracket,
   advancePlayoffMatch,
+  resetPlayoffBracket,
   normalizePlayoffType
 } = require('../services/playoffService');
-const { notifyPlayoffBracketDraw } = require('../services/notificationsService');
+const {
+  notifyPlayoffBracketDraw,
+  deletePlayoffDrawMessages,
+  notifyPlayoffDrawCancelled
+} = require('../services/notificationsService');
 
 /**
  * GET /api/brackets/:type ('UCL' | 'CHALLENGE')
@@ -30,7 +35,7 @@ router.get('/:type', (req, res) => {
  * PATCH /api/brackets/:type ('UCL' | 'CHALLENGE')
  * Admin-only: Advance a match winner (or regenerate with action: 'generate') and persist immediately.
  */
-router.patch('/:type', (req, res) => {
+router.patch('/:type', async (req, res) => {
   try {
     if (!req.isAdmin) {
       return res.status(403).json({
@@ -44,15 +49,36 @@ router.patch('/:type', (req, res) => {
       return res.status(400).json({ success: false, message: "Bracket turi faqat 'UCL' yoki 'CHALLENGE' bo‘lishi kerak." });
     }
 
+    if (req.body?.action === 'reset') {
+      const delRes = await deletePlayoffDrawMessages(type);
+      const resetRes = resetPlayoffBracket(type);
+      let cancelRes = null;
+      if (req.body?.sendCancelNotice === true) {
+        cancelRes = await notifyPlayoffDrawCancelled(type);
+      }
+      broadcast({ type: 'playoffs_updated', playoffType: type });
+      return res.json({
+        success: true,
+        type,
+        deletedMessages: delRes.deletedCount,
+        totalTrackedMessages: delRes.total,
+        cancelNoticeSent: Boolean(req.body?.sendCancelNotice),
+        cancelNoticeCount: cancelRes?.sent || 0,
+        bracket: resetRes.bracket,
+        message: `${resetRes.bracket.title} qur'asi tozalandi (${delRes.deletedCount} ta SMS o'chirildi).`
+      });
+    }
+
     if (req.body?.action === 'generate') {
-      const { bracket, teamsCount } = generatePlayoffBracket(type);
+      const randomize = Boolean(req.body?.randomize);
+      const { bracket, teamsCount } = generatePlayoffBracket(type, { randomize });
       broadcast({ type: 'playoffs_updated', playoffType: bracket.type });
       notifyPlayoffBracketDraw(bracket).catch(e => console.error('Playoff bracket draw notif error:', e.message));
       return res.json({
         success: true,
         teamsCount,
         bracket,
-        message: `${bracket.title} pley-off setkasi (${teamsCount} ta jamoa) tuzildi.`
+        message: `${bracket.title} pley-off setkasi (${teamsCount} ta jamoa) UEFA qoidasi bo‘yicha tuzildi.`
       });
     }
 

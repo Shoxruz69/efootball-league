@@ -39,6 +39,15 @@ const {
   getOrderedModels,
   resetAllCooldowns
 } = require('../server/services/geminiClient');
+const {
+  generatePlayoffBracket,
+  syncCompletedLeaguesToBrackets,
+  resetPlayoffBracket,
+  getPlayoffBracket
+} = require('../server/services/playoffService');
+const {
+  deletePlayoffDrawMessages
+} = require('../server/services/notificationsService');
 
 // Create isolated in-memory test database so production DB is never modified
 const db = new Database(':memory:');
@@ -788,6 +797,219 @@ async function runTests() {
   assert.ok(!getOrderedModels(['m-dead-404', 'm-no-think']).includes('m-dead-404'), '404 model ro‘yxatdan chiqarilishi kerak');
   resetAllCooldowns();
   console.log('✅ Test 16: Gemini 503 failover, adaptiv cooldown, backoff recovery retry va 404/400 himoyasi muvaffaqiyatli o‘tdi');
+
+  // =========================================================================
+  // Tests 17–20: Playoff UEFA Seeding, Progressive League Sync, Reset & SMS Delete
+  // =========================================================================
+  const pfDb = new Database(':memory:');
+  pfDb.exec(`
+    CREATE TABLE leagues (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT DEFAULT 'A',
+      name TEXT NOT NULL,
+      season TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      current_round INTEGER NOT NULL DEFAULT 1,
+      total_rounds INTEGER NOT NULL DEFAULT 9
+    );
+    CREATE TABLE participants (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      league_id INTEGER NOT NULL,
+      telegram_id TEXT NOT NULL,
+      username TEXT,
+      first_name TEXT,
+      player_name TEXT NOT NULL,
+      club_id TEXT,
+      club_name TEXT NOT NULL,
+      club_badge_color TEXT DEFAULT '#19c9ff',
+      base_played INTEGER NOT NULL DEFAULT 0,
+      base_won INTEGER NOT NULL DEFAULT 0,
+      base_drawn INTEGER NOT NULL DEFAULT 0,
+      base_lost INTEGER NOT NULL DEFAULT 0,
+      base_gf INTEGER NOT NULL DEFAULT 0,
+      base_ga INTEGER NOT NULL DEFAULT 0,
+      base_points INTEGER NOT NULL DEFAULT 0,
+      penalty_points INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'active'
+    );
+    CREATE TABLE matches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      league_id INTEGER NOT NULL,
+      round INTEGER NOT NULL,
+      home_participant_id INTEGER NOT NULL,
+      away_participant_id INTEGER NOT NULL,
+      home_score INTEGER,
+      away_score INTEGER,
+      status TEXT NOT NULL DEFAULT 'scheduled'
+    );
+    CREATE TABLE playoff_brackets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      type TEXT NOT NULL UNIQUE,
+      season TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      bracket_json TEXT NOT NULL,
+      champion_json TEXT DEFAULT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE playoff_sent_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      playoff_type TEXT NOT NULL,
+      chat_id TEXT NOT NULL,
+      message_id INTEGER NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  const insPfLeague = pfDb.prepare('INSERT INTO leagues (code, name, season, status, current_round, total_rounds) VALUES (?, ?, ?, ?, ?, ?)');
+  const insPfPart = pfDb.prepare(`
+    INSERT INTO participants (league_id, telegram_id, username, player_name, club_name, base_played, base_won, base_gf, base_ga, base_points, status)
+    VALUES (?, ?, ?, ?, ?, 9, ?, ?, 5, ?, 'active')
+  `);
+  const insPfMatch = pfDb.prepare(`
+    INSERT INTO matches (league_id, round, home_participant_id, away_participant_id, home_score, away_score, status)
+    VALUES (?, 1, ?, ?, ?, ?, ?)
+  `);
+
+  const pfLeagueIds = {};
+  const pfFirstTwo = {};
+  for (const code of ['A', 'B', 'C', 'D']) {
+    const lid = insPfLeague.run(code, `${code} Liga`, '1-Mavsum (2026)', 'active', 5, 9).lastInsertRowid;
+    pfLeagueIds[code] = lid;
+    const pids = [];
+    for (let rank = 1; rank <= 8; rank++) {
+      const pts = 30 - rank * 3;
+      const pid = insPfPart.run(
+        lid,
+        `${code.charCodeAt(0)}000${rank}`,
+        `${code.toLowerCase()}_u${rank}`,
+        `${code}${rank}_Player`,
+        `${code}_Club_${rank}`,
+        9 - rank,
+        25 - rank,
+        pts
+      ).lastInsertRowid;
+      pids.push(pid);
+    }
+    pfFirstTwo[code] = [pids[0], pids[1]];
+    // Add an unfinished scheduled match in every league initially
+    insPfMatch.run(lid, pids[0], pids[1], null, null, 'scheduled');
+  }
+
+  // Test 17: UCL strict UEFA seeding (1 vs 4, 2 vs 3, zero same-league clashes, deterministic & randomized)
+  console.log('\n▶ Test 17: UCL (ChL) qat‘iy UEFA seeding (1 vs 4, 2 vs 3, bir liga tushmasligi) tekshirilmoqda...');
+  const uclGen = generatePlayoffBracket('UCL', { dbRef: pfDb, skipSideEffects: true });
+  assert.strictEqual(uclGen.teamsCount, 16);
+  assert.strictEqual(uclGen.bracket.R16.length, 8);
+
+  const checkUclInvariants = (r16) => {
+    for (const m of r16) {
+      assert(m.home && m.away && !m.home.is_tbd && !m.away.is_tbd, `R16 ${m.id} to‘liq bo‘lishi kerak`);
+      assert.notStrictEqual(m.home.league_code, m.away.league_code, `Bir liga to‘qnashuvi taqiqlangan: ${m.id} (${m.home.league_code} vs ${m.away.league_code})`);
+      const pairKey = `${m.home.seed_rank}v${m.away.seed_rank}`;
+      assert(pairKey === '1v4' || pairKey === '2v3', `UCL faqat 1v4 yoki 2v3 bo‘lishi kerak, topildi: ${pairKey} (${m.id})`);
+    }
+  };
+  checkUclInvariants(uclGen.bracket.R16);
+
+  // Verify exact canonical 4-league UEFA layout (A1 vs B4, C2 vs D3, B1 vs C4, D2 vs A3, C1 vs D4, A2 vs B3, D1 vs A4, B2 vs C3)
+  const mById = uclGen.bracket.matchesById;
+  assert.strictEqual(`${mById.L_R16_1.home.league_code}${mById.L_R16_1.home.seed_rank}-${mById.L_R16_1.away.league_code}${mById.L_R16_1.away.seed_rank}`, 'A1-B4');
+  assert.strictEqual(`${mById.L_R16_2.home.league_code}${mById.L_R16_2.home.seed_rank}-${mById.L_R16_2.away.league_code}${mById.L_R16_2.away.seed_rank}`, 'C2-D3');
+  assert.strictEqual(`${mById.L_R16_3.home.league_code}${mById.L_R16_3.home.seed_rank}-${mById.L_R16_3.away.league_code}${mById.L_R16_3.away.seed_rank}`, 'B1-C4');
+  assert.strictEqual(`${mById.L_R16_4.home.league_code}${mById.L_R16_4.home.seed_rank}-${mById.L_R16_4.away.league_code}${mById.L_R16_4.away.seed_rank}`, 'D2-A3');
+  assert.strictEqual(`${mById.R_R16_1.home.league_code}${mById.R_R16_1.home.seed_rank}-${mById.R_R16_1.away.league_code}${mById.R_R16_1.away.seed_rank}`, 'C1-D4');
+  assert.strictEqual(`${mById.R_R16_2.home.league_code}${mById.R_R16_2.home.seed_rank}-${mById.R_R16_2.away.league_code}${mById.R_R16_2.away.seed_rank}`, 'A2-B3');
+  assert.strictEqual(`${mById.R_R16_3.home.league_code}${mById.R_R16_3.home.seed_rank}-${mById.R_R16_3.away.league_code}${mById.R_R16_3.away.seed_rank}`, 'D1-A4');
+  assert.strictEqual(`${mById.R_R16_4.home.league_code}${mById.R_R16_4.home.seed_rank}-${mById.R_R16_4.away.league_code}${mById.R_R16_4.away.seed_rank}`, 'B2-C3');
+
+  // Randomized seeded re-draws MUST preserve 100% of UEFA invariants every single time
+  for (let i = 0; i < 5; i++) {
+    const randUcl = generatePlayoffBracket('UCL', { randomize: true, dbRef: pfDb, skipSideEffects: true });
+    checkUclInvariants(randUcl.bracket.R16);
+  }
+  console.log('✅ Test 17: UCL 1/8 final barcha 8 juftlikda 1v4/2v3 va 0 ta bir liga to‘qnashuvi tasdiqlandi');
+
+  // Test 18: CHALLENGE strict UEFA seeding (5 vs 8, 6 vs 7, zero same-league clashes)
+  console.log('\n▶ Test 18: CHALLENGE (Chellenj Liga) qat‘iy UEFA seeding (5 vs 8, 6 vs 7) tekshirilmoqda...');
+  const chGen = generatePlayoffBracket('CHALLENGE', { dbRef: pfDb, skipSideEffects: true });
+  assert.strictEqual(chGen.teamsCount, 16);
+  for (const m of chGen.bracket.R16) {
+    assert(m.home && m.away && !m.home.is_tbd && !m.away.is_tbd);
+    assert.notStrictEqual(m.home.league_code, m.away.league_code, `CHALLENGE bir liga to‘qnashuvi taqiqlangan: ${m.id}`);
+    const pairKey = `${m.home.seed_rank}v${m.away.seed_rank}`;
+    assert(pairKey === '5v8' || pairKey === '6v7', `CHALLENGE faqat 5v8 yoki 6v7 bo‘lishi kerak, topildi: ${pairKey}`);
+  }
+  console.log('✅ Test 18: CHALLENGE 1/8 final barcha 8 juftlikda 5v8/6v7 va 0 ta bir liga to‘qnashuvi tasdiqlandi');
+
+  // Test 19: Progressive auto-sync when ONLY B Liga finishes (B1..B4 placed, A/C/D = is_tbd, ZERO BYEs!)
+  console.log('\n▶ Test 19: B Liga tugaganda syncCompletedLeaguesToBrackets() + TBD himoyasi tekshirilmoqda...');
+  resetPlayoffBracket('UCL', { dbRef: pfDb, skipSideEffects: true });
+  resetPlayoffBracket('CHALLENGE', { dbRef: pfDb, skipSideEffects: true });
+
+  // Finish ONLY B Liga
+  pfDb.prepare("UPDATE leagues SET status = 'completed' WHERE id = ?").run(pfLeagueIds.B);
+  pfDb.prepare("UPDATE matches SET status = 'finished', home_score = 2, away_score = 1 WHERE league_id = ?").run(pfLeagueIds.B);
+
+  const syncRes1 = syncCompletedLeaguesToBrackets({ dbRef: pfDb, skipSideEffects: true });
+  assert.strictEqual(syncRes1.synced, true);
+  assert.deepStrictEqual(syncRes1.completedLeagues, ['B']);
+
+  const uclAfterB = getPlayoffBracket('UCL', { dbRef: pfDb });
+  assert.strictEqual(uclAfterB.exists, true);
+  assert.strictEqual(uclAfterB.status, 'waiting_qualifiers');
+
+  const uclR16Slots = uclAfterB.R16.flatMap(m => [m.home, m.away]);
+  const realBSlots = uclR16Slots.filter(s => s && !s.is_tbd);
+  const tbdSlots = uclR16Slots.filter(s => s && s.is_tbd);
+  assert.strictEqual(realBSlots.length, 4, 'Faqat B1..B4 (4 ta jamoa) joylangan bo‘lishi kerak');
+  assert(realBSlots.every(s => s.league_code === 'B'), 'Barcha real slotlar B Ligadan bo‘lishi kerak');
+  assert.strictEqual(tbdSlots.length, 12, 'A/C/D ning 12 ta o‘rni is_tbd=true bo‘lishi kerak');
+  assert(uclAfterB.R16.every(m => m.status === 'waiting_qualifier' && !m.winner), 'TBD bor juftliklar ASLO BYE qilinmasligi shart');
+  assert(uclAfterB.QF.every(m => !m.home && !m.away), 'TBD bor paytda hech kim QF ga avto-o‘tmasligi shart');
+
+  // Now finish A Liga as well -> A1 vs B4 (L_R16_1) and A2 vs B3 (R_R16_2) become 'ready'!
+  pfDb.prepare("UPDATE leagues SET status = 'completed' WHERE id = ?").run(pfLeagueIds.A);
+  pfDb.prepare("UPDATE matches SET status = 'finished', home_score = 1, away_score = 0 WHERE league_id = ?").run(pfLeagueIds.A);
+  const syncRes2 = syncCompletedLeaguesToBrackets({ dbRef: pfDb, skipSideEffects: true });
+  assert.deepStrictEqual(syncRes2.completedLeagues, ['A', 'B']);
+  const uclAfterAB = getPlayoffBracket('UCL', { dbRef: pfDb });
+  assert.strictEqual(uclAfterAB.matchesById.L_R16_1.status, 'ready', 'A1 vs B4 to‘liq tayyor (ready) bo‘lishi kerak');
+  assert.strictEqual(uclAfterAB.matchesById.R_R16_2.status, 'ready', 'A2 vs B3 to‘liq tayyor (ready) bo‘lishi kerak');
+  assert.strictEqual(uclAfterAB.matchesById.L_R16_2.status, 'waiting_qualifier', 'C2 vs D3 hali kutishda qolishi kerak');
+  console.log('✅ Test 19: B Liga tugaganda B1..B4 joylandi, A/C/D TBD holatda BYE bo‘lmasdan saqlandi, A Liga qo‘shilgach A1 vs B4 ready bo‘ldi');
+
+  // Test 20: resetPlayoffBracket & deletePlayoffDrawMessages
+  console.log('\n▶ Test 20: resetPlayoffBracket va playoff_sent_messages SMS o‘chirish tekshirilmoqda...');
+  pfDb.prepare("INSERT INTO playoff_sent_messages (playoff_type, chat_id, message_id) VALUES ('UCL', '111', 501), ('UCL', '222', 502), ('CHALLENGE', '333', 601)").run();
+
+  const deleteCalls = [];
+  const mockTg = {
+    async deleteMessage(chatId, msgId) {
+      deleteCalls.push({ chatId, msgId });
+      if (String(chatId) === '222') throw new Error('400: Bad Request: message can\'t be deleted');
+      return true;
+    }
+  };
+  const delRes = await deletePlayoffDrawMessages('UCL', {
+    dbRef: pfDb,
+    skipSync: true,
+    noDelay: true,
+    telegramRef: mockTg
+  });
+  assert.strictEqual(delRes.total, 2);
+  assert.strictEqual(delRes.deletedCount, 1);
+  assert.strictEqual(delRes.failedCount, 1);
+  assert.strictEqual(deleteCalls.length, 2, 'Ikkala UCL SMS uchun ham deleteMessage chaqirilishi kerak');
+  assert.strictEqual(pfDb.prepare("SELECT COUNT(*) as c FROM playoff_sent_messages WHERE playoff_type = 'UCL'").get().c, 0, 'UCL yozuvlari tozalanishi kerak');
+  assert.strictEqual(pfDb.prepare("SELECT COUNT(*) as c FROM playoff_sent_messages WHERE playoff_type = 'CHALLENGE'").get().c, 1, 'CHALLENGE yozuvi tegilmasligi kerak');
+
+  const resetOut = resetPlayoffBracket('UCL', { dbRef: pfDb, skipSideEffects: true });
+  assert.strictEqual(resetOut.success, true);
+  assert.strictEqual(resetOut.bracket.exists, false);
+  assert.strictEqual(resetOut.bracket.status, 'not_started');
+  assert.strictEqual(getPlayoffBracket('UCL', { dbRef: pfDb }).exists, false);
+  console.log('✅ Test 20: resetPlayoffBracket setkani tozaladi va deletePlayoffDrawMessages SMS larni xatosiz o‘chirdi');
 
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');

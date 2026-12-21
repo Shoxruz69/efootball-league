@@ -112,6 +112,11 @@ const TABLES_CONFIG = [
     cols: ['id', 'type', 'season', 'status', 'bracket_json', 'champion_json', 'created_at', 'updated_at']
   },
   {
+    name: 'playoff_sent_messages',
+    pk: 'id',
+    cols: ['id', 'playoff_type', 'chat_id', 'message_id', 'created_at']
+  },
+  {
     name: 'bot_users',
     pk: 'telegram_id',
     cols: ['telegram_id', 'username', 'first_name', 'language', 'is_blocked', 'created_at', 'last_seen_at']
@@ -390,6 +395,14 @@ const PG_SCHEMA_SQL = `
     champion_json TEXT,
     created_at TEXT,
     updated_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS playoff_sent_messages (
+    id INTEGER PRIMARY KEY,
+    playoff_type TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    created_at TEXT
   );
 
   CREATE TABLE IF NOT EXISTS bot_users (

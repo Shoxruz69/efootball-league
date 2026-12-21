@@ -10,7 +10,7 @@
  */
 const db = require('../db');
 const config = require('../config');
-const { sendTelegramNotification, createAppButton, escapeHtml } = require('./botNotifier');
+const { sendTelegramNotification, getBotInstance, createAppButton, escapeHtml } = require('./botNotifier');
 const { t, getUserLang } = require('./i18n');
 const { scheduleNeonSync } = require('./neonSync');
 const { calculateStandings } = require('./fixtureGenerator');
@@ -662,7 +662,7 @@ async function notifyPlayoffBracketDraw(bracket, deadlineLabel = null) {
     if (!settings.events_enabled) return { sent: 0, skippedByToggle: true };
     if (!bracket) return { sent: 0 };
 
-    const title = bracket.title || (bracket.type === 'CHALLENGE' ? 'Chellenj Liga' : 'Chempionlar Ligasi');
+    const playoffType = String(bracket.type || 'UCL').trim().toUpperCase();
     const dlText = deadlineLabel || computeDefaultDeadline().label;
     const stages = [
       { key: 'R16', label: '1/8 Final' },
@@ -671,19 +671,25 @@ async function notifyPlayoffBracketDraw(bracket, deadlineLabel = null) {
       { key: 'FINAL', label: 'Final' }
     ];
 
-    // Pick the first populated knockout round
+    // Pick the first populated knockout round — STRICTLY skipping any TBD/empty slots!
     let activeStage = null;
     let activeMatches = [];
     for (const st of stages) {
       const list = Array.isArray(bracket[st.key]) ? bracket[st.key] : [];
-      const paired = list.filter(m => m && m.home && m.away && !m.winner);
+      const paired = list.filter(m =>
+        m &&
+        m.home && m.away &&
+        !m.home.is_tbd && !m.away.is_tbd &&
+        m.home.participant_id && m.away.participant_id &&
+        !m.winner
+      );
       if (paired.length > 0) {
         activeStage = st;
         activeMatches = paired;
         break;
       }
     }
-    if (!activeStage || activeMatches.length === 0) return { sent: 0 };
+    if (!activeStage || activeMatches.length === 0) return { sent: 0, tracked: 0 };
 
     // Resolve telegram_id + first_name from participants table
     const pLookup = db.prepare('SELECT id, telegram_id, username, first_name, player_name, club_name FROM participants WHERE id = ?');
@@ -717,7 +723,7 @@ async function notifyPlayoffBracketDraw(bracket, deadlineLabel = null) {
         if (!/^\d+$/.test(tg) || seenTg.has(tg)) continue;
         seenTg.add(tg);
         const lang = getUserLang(db, tg);
-        const localizedTitle = t(lang, bracket.type === 'CHALLENGE' ? 'bot.cupChallenge' : 'bot.cupUcl');
+        const localizedTitle = t(lang, playoffType === 'CHALLENGE' ? 'bot.cupChallenge' : 'bot.cupUcl');
         const stageKeyMap = { R16: 'bot.stageR16', QF: 'bot.stageQF', SF: 'bot.stageSF', FINAL: 'bot.stageFinal' };
         const localizedStage = stageKeyMap[activeStage.key] ? t(lang, stageKeyMap[activeStage.key]) : activeStage.label;
         const text = t(lang, 'bot.cupDrawKnockout', {
@@ -734,10 +740,148 @@ async function notifyPlayoffBracketDraw(bracket, deadlineLabel = null) {
       }
     }
 
-    return await sendPacedBatch(batch);
+    // Send paced messages and persist every sent (chat_id, message_id) into `playoff_sent_messages`
+    const insertSent = db.prepare(`
+      INSERT INTO playoff_sent_messages (playoff_type, chat_id, message_id, created_at)
+      VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+    `);
+    let sent = 0;
+    let failed = 0;
+    let tracked = 0;
+
+    for (let i = 0; i < batch.length; i++) {
+      const item = batch[i];
+      const res = await safeSendDm(item.telegramId, item.text, item.replyMarkup);
+      if (res.sent || res.simulated) {
+        sent++;
+        if (res.sent && res.messageId) {
+          try {
+            insertSent.run(playoffType, String(res.chatId || item.telegramId), Number(res.messageId));
+            tracked++;
+          } catch (e) {}
+        }
+      } else if (!res.skipped) {
+        failed++;
+      }
+      if (PACE_MS > 0 && i < batch.length - 1) {
+        await sleep(PACE_MS);
+      }
+    }
+
+    if (tracked > 0) {
+      scheduleNeonSync('playoff_sent_messages');
+    }
+
+    return { total: batch.length, sent, failed, tracked };
   } catch (err) {
     console.warn('[Notifications] notifyPlayoffBracketDraw xatoligi:', err.message);
-    return { sent: 0 };
+    return { sent: 0, tracked: 0 };
+  }
+}
+
+/**
+ * Delete all previously tracked Telegram draw messages for `playoffType` ('UCL' | 'CHALLENGE')
+ * across all players/chats, then clear those rows from `playoff_sent_messages`.
+ */
+async function deletePlayoffDrawMessages(playoffType, options = {}) {
+  const database = options.dbRef || db;
+  const skipSync = Boolean(options.skipSync || options.dbRef);
+  const type = String(playoffType || 'UCL').trim().toUpperCase();
+  const telegram = options.telegramRef !== undefined
+    ? options.telegramRef
+    : (getBotInstance()?.telegram || null);
+
+  let rows = [];
+  try {
+    rows = database.prepare(
+      'SELECT id, chat_id, message_id FROM playoff_sent_messages WHERE UPPER(playoff_type) = ? ORDER BY id ASC'
+    ).all(type);
+  } catch (e) {
+    return { total: 0, deletedCount: 0, failedCount: 0 };
+  }
+
+  let deletedCount = 0;
+  let failedCount = 0;
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (telegram && typeof telegram.deleteMessage === 'function') {
+      try {
+        await telegram.deleteMessage(row.chat_id, Number(row.message_id));
+        deletedCount++;
+      } catch (err) {
+        failedCount++;
+      }
+      if (!options.noDelay && i < rows.length - 1) {
+        await sleep(35);
+      }
+    } else {
+      failedCount++;
+    }
+  }
+
+  try {
+    database.prepare('DELETE FROM playoff_sent_messages WHERE UPPER(playoff_type) = ?').run(type);
+    if (!skipSync && rows.length > 0) {
+      scheduleNeonSync('playoff_sent_messages');
+    }
+  } catch (e) {}
+
+  return {
+    total: rows.length,
+    deletedCount,
+    failedCount
+  };
+}
+
+/**
+ * Optional one-time notice for previously sent (untracked) draw messages when admin cancels/resets a draw.
+ */
+async function notifyPlayoffDrawCancelled(playoffType) {
+  try {
+    const type = String(playoffType || 'UCL').trim().toUpperCase();
+    const minRank = type === 'CHALLENGE' ? 5 : 1;
+    const maxRank = type === 'CHALLENGE' ? 8 : 4;
+
+    const leagues = db.prepare('SELECT * FROM leagues ORDER BY id DESC').all();
+    const latestByCode = new Map();
+    for (const l of leagues) {
+      const code = String(l.code || 'A').toUpperCase();
+      if (!latestByCode.has(code)) latestByCode.set(code, l);
+    }
+
+    const recipients = new Set();
+    for (const league of latestByCode.values()) {
+      const parts = db.prepare(
+        "SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn', 'archived')"
+      ).all(league.id);
+      const ms = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
+      const standings = calculateStandings(parts, ms);
+      const slice = standings.filter(s => s.rank >= minRank && s.rank <= maxRank);
+      const byId = new Map(parts.map(p => [p.id, p]));
+      for (const s of slice) {
+        const tg = String(byId.get(s.participant_id)?.telegram_id || s.telegram_id || '').trim();
+        if (/^\d+$/.test(tg)) recipients.add(tg);
+      }
+    }
+
+    const batch = [];
+    for (const tg of recipients) {
+      const lang = getUserLang(db, tg);
+      const cupName = t(lang, type === 'CHALLENGE' ? 'bot.cupChallenge' : 'bot.cupUcl');
+      const text = lang === 'pt'
+        ? `⚠️ <b>Por motivo técnico, o sorteio anterior da ${escapeHtml(cupName)} foi cancelado.</b>\nUm novo sorteio será anunciado separadamente.`
+        : (lang === 'en'
+          ? `⚠️ <b>Due to a technical issue, the previous ${escapeHtml(cupName)} draw has been cancelled.</b>\nThe new draw will be announced separately.`
+          : `⚠️ <b>Texnik sabab tufayli oldingi ${escapeHtml(cupName)} qur'asi bekor qilindi.</b>\nYangi qur'a alohida e'lon qilinadi.`);
+      batch.push({ telegramId: tg, text, replyMarkup: { inline_keyboard: [buildOpenAppRow('', lang)] } });
+    }
+
+    if (batch.length === 0) return { total: 0, sent: 0, failed: 0 };
+    return await sendPacedBatch(batch);
+  } catch (err) {
+    console.warn('[Notifications] notifyPlayoffDrawCancelled xatoligi:', err.message);
+    return { total: 0, sent: 0, failed: 0 };
   }
 }
 
@@ -950,6 +1094,8 @@ module.exports = {
   notifyLeagueDrawGenerated,
   notifyCupDraw,
   notifyPlayoffBracketDraw,
+  deletePlayoffDrawMessages,
+  notifyPlayoffDrawCancelled,
   notifySeasonCompleted,
   notifyMatchDisputed,
   notifyTechnicalLoss,

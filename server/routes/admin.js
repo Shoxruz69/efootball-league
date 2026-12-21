@@ -20,13 +20,21 @@ const {
   notifyLeagueDrawGenerated,
   notifyCupDraw,
   notifyPlayoffBracketDraw,
+  deletePlayoffDrawMessages,
+  notifyPlayoffDrawCancelled,
   notifySeasonCompleted,
   notifyTechnicalLoss,
   notifyAdminPostponedMatch
 } = require('../services/notificationsService');
 const { getClubById, resolveClub, CLUBS, CLUB_CATEGORIES } = require('../../data/clubs');
 const { buildGroupTables, enrichCupMatch } = require('./cups');
-const { generatePlayoffBracket, advancePlayoffMatch } = require('../services/playoffService');
+const {
+  normalizePlayoffType,
+  generatePlayoffBracket,
+  advancePlayoffMatch,
+  resetPlayoffBracket,
+  syncCompletedLeaguesToBrackets
+} = require('../services/playoffService');
 const { listReigningTitles, awardReigningTitle } = require('../services/titlesService');
 const { runAiHealthCheck, collectHealthSnapshot } = require('../services/healthMonitorService');
 const {
@@ -2701,6 +2709,11 @@ router.post('/complete-season', (req, res) => {
     // Mark league as completed and archive active participants so global clubs unlock for new seasons
     db.prepare("UPDATE leagues SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(league.id);
     db.prepare("UPDATE participants SET status = 'archived' WHERE league_id = ? AND status = 'active'").run(league.id);
+    try {
+      syncCompletedLeaguesToBrackets();
+    } catch (syncErr) {
+      console.warn('⚠️ [PlayoffSync] complete-season sync xatoligi:', syncErr.message);
+    }
     notifySeasonCompleted(league.id, finalStandings).catch(() => { });
     broadcast({ type: 'season_completed', leagueId: league.id });
     broadcast({ type: 'standings_updated', leagueId: league.id });
@@ -3008,7 +3021,8 @@ router.put('/matches/:id', async (req, res) => {
 // 10b. Generate UEFA Symmetric Playoff Bracket (UCL: Top 1-4 | CHALLENGE: 5-8)
 router.post('/playoffs/:type/generate', (req, res) => {
   try {
-    const { bracket, teamsCount } = generatePlayoffBracket(req.params.type);
+    const randomize = Boolean(req.body?.randomize);
+    const { bracket, teamsCount } = generatePlayoffBracket(req.params.type, { randomize });
     notifyPlayoffBracketDraw(bracket).catch(() => { });
     broadcast({ type: 'playoffs_updated', playoffType: bracket.type });
     broadcast({ type: 'cups_updated', cupType: bracket.type.toLowerCase() });
@@ -3016,12 +3030,66 @@ router.post('/playoffs/:type/generate', (req, res) => {
       success: true,
       teamsCount,
       bracket,
-      message: `${bracket.title} pley-off setkasi (${teamsCount} ta jamoa bilan) tuzildi!`
+      message: `${bracket.title} pley-off setkasi (${teamsCount} ta jamoa bilan, UEFA seeding) tuzildi!`
     });
   } catch (err) {
     const status = err.statusCode || 500;
     console.error('Pley-off setkasini tuzishda xatolik:', err);
     res.status(status).json({ success: false, message: err.message || 'Setka tuzishda xatolik.' });
+  }
+});
+
+// 10b-2. Reset Playoff Bracket & delete all tracked Telegram draw messages (+ optional cancel notice)
+router.post('/playoffs/:type/reset', async (req, res) => {
+  try {
+    const type = normalizePlayoffType(req.params.type);
+    if (!type) {
+      return res.status(400).json({ success: false, message: "Pley-off turi faqat 'UCL' yoki 'CHALLENGE' bo‘lishi kerak." });
+    }
+
+    const delRes = await deletePlayoffDrawMessages(type);
+    const resetRes = resetPlayoffBracket(type);
+
+    let cancelRes = null;
+    if (req.body?.sendCancelNotice === true) {
+      cancelRes = await notifyPlayoffDrawCancelled(type);
+    }
+
+    broadcast({ type: 'playoffs_updated', playoffType: type });
+    broadcast({ type: 'cups_updated', cupType: type.toLowerCase() });
+
+    const cancelNote = cancelRes && cancelRes.sent > 0 ? `, ${cancelRes.sent} ta bekor qilish xabari yuborildi` : '';
+    res.json({
+      success: true,
+      type,
+      deletedMessages: delRes.deletedCount,
+      totalTrackedMessages: delRes.total,
+      cancelNoticeSent: Boolean(req.body?.sendCancelNotice),
+      cancelNoticeCount: cancelRes?.sent || 0,
+      bracket: resetRes.bracket,
+      message: `${resetRes.bracket.title} qur'asi tozalandi (${delRes.deletedCount} ta SMS o'chirildi${cancelNote}).`
+    });
+  } catch (err) {
+    const status = err.statusCode || 500;
+    console.error('Pley-off qur\'asini tozalashda xatolik:', err);
+    res.status(status).json({ success: false, message: err.message || 'Qur\'ani tozalashda xatolik.' });
+  }
+});
+
+// 10b-3. Manually trigger sync of completed leagues into UCL & CHALLENGE brackets (no draw SMS sent)
+router.post('/playoffs/sync-completed', (req, res) => {
+  try {
+    const result = syncCompletedLeaguesToBrackets();
+    res.json({
+      success: true,
+      ...result,
+      message: result.synced
+        ? `Yakunlangan ligalar (${result.completedLeagues.join(', ')}) pley-off setkasiga joylandi.`
+        : 'Hozircha to‘liq yakunlangan liga topilmadi.'
+    });
+  } catch (err) {
+    console.error('Pley-off sinxronizatsiya xatoligi:', err);
+    res.status(500).json({ success: false, message: err.message || 'Sinxronizatsiya xatoligi.' });
   }
 });
 

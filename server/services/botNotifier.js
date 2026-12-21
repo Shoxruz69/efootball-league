@@ -101,8 +101,14 @@ async function sendTelegramNotification(telegramId, message, replyMarkup = null,
     if (replyMarkup) {
       extra.reply_markup = sanitizeReplyMarkupForChat(replyMarkup, telegramId);
     }
-    await botInstance.telegram.sendMessage(telegramId, message, extra);
-    return { sent: true, simulated: false, protect_content: Boolean(extra.protect_content) };
+    const sent = await botInstance.telegram.sendMessage(telegramId, message, extra);
+    return {
+      sent: true,
+      simulated: false,
+      messageId: sent?.message_id || null,
+      chatId: sent?.chat?.id !== undefined ? String(sent.chat.id) : String(telegramId),
+      protect_content: Boolean(extra.protect_content)
+    };
   } catch (err) {
     console.error(`Telegram xabar yuborishda xatolik (${telegramId}):`, err.message);
     return { sent: false, error: err.message, protect_content: Boolean(extraOptions?.protect_content) };

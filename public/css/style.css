@@ -5431,6 +5431,53 @@ select.form-control option {
   font-size: 10.5px;
 }
 
+.ucl-slot-tbd {
+  background: rgba(6, 16, 56, 0.08);
+  border: 1px dashed rgba(6, 16, 56, 0.22);
+  opacity: 0.78;
+}
+
+.ucl-slot-tbd .ucl-team-name {
+  font-weight: 600;
+  font-style: italic;
+  color: rgba(6, 16, 56, 0.72);
+  font-size: 10px;
+}
+
+.ucl-tbd-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: rgba(6, 16, 56, 0.14);
+  color: rgba(6, 16, 56, 0.65);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ucl-match-card.is-tbd-match {
+  border-style: dashed;
+}
+
+.ucl-fs-icon-btn.is-danger {
+  color: #ff6b81;
+  border-color: rgba(255, 77, 109, 0.35);
+  background: rgba(255, 77, 109, 0.12);
+}
+
+.btn-danger-outline {
+  color: #ff6b81 !important;
+  border: 1px solid rgba(255, 77, 109, 0.35) !important;
+  background: rgba(255, 77, 109, 0.1) !important;
+}
+
+.btn-danger-solid {
+  background: linear-gradient(135deg, #e11d48, #ff4d6d) !important;
+  color: #ffffff !important;
+  border-color: transparent !important;
+}
+
 .ucl-team-score {
   font-size: 11.5px;
   font-weight: 800;

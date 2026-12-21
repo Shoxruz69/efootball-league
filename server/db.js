@@ -472,6 +472,14 @@ function initSchema() {
       report_text TEXT DEFAULT '',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS playoff_sent_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      playoff_type TEXT NOT NULL,
+      chat_id TEXT NOT NULL,
+      message_id INTEGER NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Safe additive column migrations for existing databases

@@ -169,6 +169,9 @@ const PlayoffBracketView = {
                 ${UI.icon('refresh-cw', 14)}
                 <span>${this.escape(this.tr('ui.playoff.drawBtn', "Qur'a"))}</span>
               </button>
+              <button type="button" class="ucl-fs-icon-btn is-danger" id="btnPlayoffAdminReset" onclick="PlayoffBracketView.openAdminResetModal()" title="Qur'ani tozalash" aria-label="Qur'ani tozalash">
+                ${UI.icon('trash-2', 15)}
+              </button>
             ` : ''}
             <button type="button" class="ucl-fs-icon-btn" id="btnCloseBracketOverlay" onclick="PlayoffBracketView.closeFullScreenOverlay()" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">
               ${UI.icon('x', 17)}
@@ -279,6 +282,19 @@ const PlayoffBracketView = {
     `;
   },
 
+  formatTbdLabel(team) {
+    const code = String(team?.league_code || 'A').toUpperCase();
+    const rank = team?.seed_rank || '';
+    const lang = window.I18n?.getLang?.() || 'uz';
+    if (lang === 'en') {
+      return `League ${code} • #${rank} (Waiting)`;
+    }
+    if (lang === 'pt') {
+      return `Liga ${code} • ${rank}º (Aguardando)`;
+    }
+    return `${code} Liga • ${rank}-o'rin (Kutilmoqda)`;
+  },
+
   renderTeamSlotHtml(team, score, isWinner, isLoser, theme) {
     const scoreTxt = (score !== null && score !== undefined) ? String(score) : '';
     if (!team) {
@@ -287,6 +303,16 @@ const PlayoffBracketView = {
           <span class="ucl-empty-shield">${UI.icon('shield', 12)}</span>
           <span class="ucl-team-name">${this.escape(this.tr('ui.playoff.waiting', 'Kutilmoqda'))}</span>
           <span class="ucl-team-score">-</span>
+        </div>
+      `;
+    }
+    if (team.is_tbd) {
+      const tbdLabel = this.formatTbdLabel(team);
+      return `
+        <div class="ucl-team-row ucl-slot-tbd theme-${theme}" title="${this.escape(tbdLabel)}">
+          <span class="ucl-tbd-icon">${UI.icon('clock', 12)}</span>
+          <span class="ucl-team-name">${this.escape(tbdLabel)}</span>
+          <span class="ucl-team-score"></span>
         </div>
       `;
     }
@@ -305,6 +331,7 @@ const PlayoffBracketView = {
     const isFinished = match.status === 'finished';
     const isBye = match.status === 'bye';
     const isEmpty = match.status === 'empty';
+    const isWaitingQualifier = match.status === 'waiting_qualifier' || Boolean(match.home?.is_tbd) || Boolean(match.away?.is_tbd);
     const hWin = (isFinished || isBye) && match.winner_side === 'home';
     const aWin = (isFinished || isBye) && match.winner_side === 'away';
     const hLose = isFinished && match.winner_side === 'away';
@@ -313,14 +340,14 @@ const PlayoffBracketView = {
     return `
       <button
         type="button"
-        class="ucl-match-card theme-${theme} ${isShield ? 'is-shield' : ''} ${isEmpty ? 'is-empty-match' : ''} ${isBye ? 'is-bye-match' : ''}"
+        class="ucl-match-card theme-${theme} ${isShield ? 'is-shield' : ''} ${isEmpty ? 'is-empty-match' : ''} ${isBye ? 'is-bye-match' : ''} ${isWaitingQualifier ? 'is-tbd-match' : ''}"
         id="playoffMatch_${this.escape(match.id)}"
         data-match-id="${this.escape(match.id)}"
         onclick="PlayoffBracketView.openMatchModal('${this.escape(match.id)}')"
       >
         ${this.renderTeamSlotHtml(match.home, match.home_score, hWin, hLose, theme)}
         <div class="ucl-match-divider"></div>
-        ${isBye && !match.away
+        ${isBye && !match.away && !isWaitingQualifier
           ? `<div class="ucl-team-row ucl-slot-bye theme-${theme}"><span class="ucl-team-name">${this.escape(this.tr('ui.playoff.byeAuto', 'BYE (Avto)'))}</span></div>`
           : this.renderTeamSlotHtml(match.away, match.away_score, aWin, aLose, theme)
         }
@@ -539,6 +566,47 @@ const PlayoffBracketView = {
     }
   },
 
+  openAdminResetModal() {
+    const type = this.state.type || 'UCL';
+    const title = type === 'CHALLENGE' ? this.tr('ui.playoff.challengeTitle', 'Chellenj Liga') : this.tr('ui.playoff.uclTitle', 'Chempionlar Ligasi');
+    UI.modal('playoffOverlayResetModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-danger">${UI.icon('trash-2', 13)} <span>QUR'ANI TOZALASH</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('playoffOverlayResetModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+      </div>
+      <h3 style="text-align:left;margin-bottom:6px;">${this.escape(title)} qur'asini tozalash</h3>
+      <p style="font-size:12.5px;color:var(--text-secondary);line-height:1.45;margin-bottom:12px;">
+        Setka tozalanadi va o'yinchilarga ketgan barcha qur'a SMS lari Telegram chatlaridan o'chiriladi.
+      </p>
+      <label style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(255,77,109,0.08);border:1px solid rgba(255,77,109,0.22);cursor:pointer;margin-bottom:14px;">
+        <input type="checkbox" id="chkOverlayPlayoffCancelNotice" style="margin-top:2px;accent-color:var(--loss);" />
+        <span style="font-size:12px;color:var(--text);line-height:1.4;">Oldingi saqlanmagan SMS lar uchun bekor qilish xabari ham yuborilsinmi?</span>
+      </label>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="pill btn-danger-solid" id="btnConfirmOverlayReset" style="flex:1;" onclick="PlayoffBracketView.confirmAdminReset()">
+          ${UI.icon('trash-2', 14)}
+          <span>Tozalash va SMSlarni o'chirish</span>
+        </button>
+        <button type="button" class="pill" onclick="UI.closeModal('playoffOverlayResetModal')">Bekor qilish</button>
+      </div>
+    `, { maxWidth: '430px' });
+  },
+
+  async confirmAdminReset() {
+    const sendCancelNotice = Boolean(document.getElementById('chkOverlayPlayoffCancelNotice')?.checked);
+    const btn = document.getElementById('btnConfirmOverlayReset');
+    if (btn) { btn.disabled = true; btn.textContent = 'Tozalanmoqda...'; }
+    try {
+      const res = await API.adminResetPlayoff(this.state.type, { sendCancelNotice });
+      UI.closeModal('playoffOverlayResetModal');
+      UI.toast(res.message || "Qur'a tozalandi!", 'success', 4500);
+      await this.loadBracket();
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = "Tozalash"; }
+      UI.toast(err.message || "Qur'ani tozalashda xatolik", 'error');
+    }
+  },
+
   openMatchModal(matchId) {
     const m = this.state.data?.matchesById?.[matchId];
     if (!m) return;
@@ -554,7 +622,7 @@ const PlayoffBracketView = {
     }
 
     const renderPlayerDmBtn = (team) => {
-      if (!team || !team.telegram_link) return '';
+      if (!team || team.is_tbd || !team.telegram_link) return '';
       const label = team.username ? `@${team.username}` : team.player_name;
       return `
         <button
@@ -569,7 +637,8 @@ const PlayoffBracketView = {
       `;
     };
 
-    if (isAdmin && home && away) {
+    const bothReal = Boolean(home && away && !home.is_tbd && !away.is_tbd);
+    if (isAdmin && bothReal) {
       this.state.selectedWinnerSide = m.winner_side || null;
       const hVal = m.home_score !== null && m.home_score !== undefined ? m.home_score : '';
       const aVal = m.away_score !== null && m.away_score !== undefined ? m.away_score : '';
@@ -637,17 +706,17 @@ const PlayoffBracketView = {
 
       <div class="playoff-user-matchbox">
         <div class="playoff-user-side ${m.winner_side === 'home' ? 'is-win' : ''}">
-          ${home ? UI.clubLogoHtml(home.club_logo, home.club_name, home.club_badge_color, 44) : `<span class="ucl-empty-shield" style="width:44px;height:44px;">${UI.icon('shield', 20)}</span>`}
-          <strong>${this.escape(home ? home.club_name : this.tr('ui.playoff.waiting', 'Kutilmoqda'))}</strong>
-          <small>${this.escape(home ? home.player_name : '—')}</small>
+          ${home && !home.is_tbd ? UI.clubLogoHtml(home.club_logo, home.club_name, home.club_badge_color, 44) : `<span class="ucl-empty-shield" style="width:44px;height:44px;">${UI.icon(home?.is_tbd ? 'clock' : 'shield', 20)}</span>`}
+          <strong>${this.escape(home ? (home.is_tbd ? this.formatTbdLabel(home) : home.club_name) : this.tr('ui.playoff.waiting', 'Kutilmoqda'))}</strong>
+          <small>${this.escape(home ? (home.is_tbd ? this.tr('ui.playoff.waiting', 'Kutilmoqda') : home.player_name) : '—')}</small>
         </div>
 
         <div class="playoff-user-score">${this.escape(scoreLine)}</div>
 
         <div class="playoff-user-side ${m.winner_side === 'away' ? 'is-win' : ''}">
-          ${away ? UI.clubLogoHtml(away.club_logo, away.club_name, away.club_badge_color, 44) : `<span class="ucl-empty-shield" style="width:44px;height:44px;">${UI.icon('shield', 20)}</span>`}
-          <strong>${this.escape(away ? away.club_name : this.tr('ui.playoff.waiting', 'Kutilmoqda'))}</strong>
-          <small>${this.escape(away ? away.player_name : '—')}</small>
+          ${away && !away.is_tbd ? UI.clubLogoHtml(away.club_logo, away.club_name, away.club_badge_color, 44) : `<span class="ucl-empty-shield" style="width:44px;height:44px;">${UI.icon(away?.is_tbd ? 'clock' : 'shield', 20)}</span>`}
+          <strong>${this.escape(away ? (away.is_tbd ? this.formatTbdLabel(away) : away.club_name) : this.tr('ui.playoff.waiting', 'Kutilmoqda'))}</strong>
+          <small>${this.escape(away ? (away.is_tbd ? this.tr('ui.playoff.waiting', 'Kutilmoqda') : away.player_name) : '—')}</small>
         </div>
       </div>
 

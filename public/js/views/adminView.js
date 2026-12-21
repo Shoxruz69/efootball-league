@@ -1082,7 +1082,7 @@ const AdminView = {
           </button>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
           <button type="button" class="admin-mini-btn btn-accent" style="padding:8px;display:inline-flex;align-items:center;justify-content:center;gap:5px;" onclick="AdminView.exitToPlayoffs('UCL')">
             <span>ChL Setkani ochish</span>
             ${UI.icon('arrow-right', 13)}
@@ -1090,6 +1090,17 @@ const AdminView = {
           <button type="button" class="admin-mini-btn" style="padding:8px;display:inline-flex;align-items:center;justify-content:center;gap:5px;" onclick="AdminView.exitToPlayoffs('CHALLENGE')">
             <span>Chellenj Setkani ochish</span>
             ${UI.icon('arrow-right', 13)}
+          </button>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px;">
+          <button type="button" class="admin-mini-btn btn-danger-outline" id="btnResetUcl" style="padding:8px;display:inline-flex;align-items:center;justify-content:center;gap:5px;" onclick="AdminView.openResetPlayoffModal('UCL')">
+            ${UI.icon('trash-2', 13)}
+            <span>ChL Qur'ani tozalash</span>
+          </button>
+          <button type="button" class="admin-mini-btn btn-danger-outline" id="btnResetChallenge" style="padding:8px;display:inline-flex;align-items:center;justify-content:center;gap:5px;" onclick="AdminView.openResetPlayoffModal('CHALLENGE')">
+            ${UI.icon('trash-2', 13)}
+            <span>Chellenj tozalash</span>
           </button>
         </div>
 
@@ -1136,17 +1147,91 @@ const AdminView = {
   async generatePlayoffBracket(type) {
     const isChallenge = type === 'CHALLENGE';
     const title = isChallenge ? 'Chellenj Liga' : 'Chempionlar Ligasi';
-    const ok = await UI.confirm(
-      `A-B-C-D ligalarning ${isChallenge ? '5–8-o‘rin' : 'Top 1–4'} jamoalaridan yangi ${title} pley-off setkasi (qur'a) tuzilsinmi?`,
-      { title: `${title} pley-off setkasi`, confirmText: 'Setkani tuzish' }
-    );
-    if (!ok) return;
+    const seedRule = isChallenge ? '5 vs 8 va 6 vs 7' : '1 vs 4 va 2 vs 3';
+
+    UI.modal('adminGeneratePlayoffModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge ${isChallenge ? 'badge-win' : 'badge-cyan'}">${UI.icon(isChallenge ? 'shield' : 'trophy', 13)} <span>UEFA SEEDING • ${this.escape(title)}</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('adminGeneratePlayoffModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+      </div>
+      <h3 style="text-align:left;margin-bottom:6px;">${this.escape(title)} qur'asini tuzish</h3>
+      <p style="font-size:12.5px;color:var(--text-secondary);line-height:1.45;margin-bottom:12px;">
+        Qat'iy UEFA qoidasi qo'llanadi: <b>bir ligadagi jamoalar 1/8 finalda tushmaydi</b> va faqat <b>${seedRule}</b> juftlanadi.
+      </p>
+      <label style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);cursor:pointer;margin-bottom:14px;">
+        <input type="checkbox" id="chkPlayoffRandomSeed" style="margin-top:2px;accent-color:var(--cyan);" />
+        <span style="font-size:12px;color:var(--text);line-height:1.4;">
+          <b>Qayta qur'a (Random Seeded)</b><br/>
+          <small style="color:var(--text-secondary);">4 ta liga o'rnini tasodifiy almashtiradi, lekin 1 vs 4 / 2 vs 3 va bir liga to'qnashmaslik qoidasini 100% saqlaydi.</small>
+        </span>
+      </label>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="pill on" id="btnConfirmGenPlayoff" style="flex:1;" onclick="AdminView.confirmGeneratePlayoff('${this.escape(type)}')">
+          ${UI.icon('refresh-cw', 14)}
+          <span>Setkani tuzish</span>
+        </button>
+        <button type="button" class="pill" onclick="UI.closeModal('adminGeneratePlayoffModal')">Bekor qilish</button>
+      </div>
+    `, { maxWidth: '430px' });
+  },
+
+  async confirmGeneratePlayoff(type) {
+    const randomize = Boolean(document.getElementById('chkPlayoffRandomSeed')?.checked);
+    const btn = document.getElementById('btnConfirmGenPlayoff');
+    if (btn) { btn.disabled = true; btn.textContent = 'Tuzilmoqda...'; }
     try {
-      const res = await API.adminGeneratePlayoff(type);
-      UI.toast(res.message || `${title} setkasi tuzildi!`, 'success', 4200);
+      const res = await API.adminGeneratePlayoff(type, { randomize });
+      UI.closeModal('adminGeneratePlayoffModal');
+      UI.toast(res.message || 'Pley-off setkasi tuzildi!', 'success', 4200);
       await this.loadAdminData(true);
     } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Setkani tuzish'; }
       UI.toast(err.message || 'Setka tuzishda xatolik', 'error');
+    }
+  },
+
+  openResetPlayoffModal(type) {
+    const isChallenge = type === 'CHALLENGE';
+    const title = isChallenge ? 'Chellenj Liga' : 'Chempionlar Ligasi';
+
+    UI.modal('adminResetPlayoffModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-danger">${UI.icon('trash-2', 13)} <span>QUR'ANI TOZALASH</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('adminResetPlayoffModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+      </div>
+      <h3 style="text-align:left;margin-bottom:6px;">${this.escape(title)} qur'asini tozalash</h3>
+      <p style="font-size:12.5px;color:var(--text-secondary);line-height:1.45;margin-bottom:12px;">
+        Setka to'liq tozalanadi (<code>not_started</code>) va o'yinchilarga bot orqali yuborilgan barcha qur'a SMS lari ularning Telegram chatlaridan avtomatik o'chiriladi.
+      </p>
+      <label style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:10px;background:rgba(255,77,109,0.08);border:1px solid rgba(255,77,109,0.22);cursor:pointer;margin-bottom:14px;">
+        <input type="checkbox" id="chkPlayoffCancelNotice" style="margin-top:2px;accent-color:var(--loss);" />
+        <span style="font-size:12px;color:var(--text);line-height:1.4;">
+          Oldingi saqlanmagan SMS lar uchun <b>bekor qilish xabari</b> ham yuborilsinmi?<br/>
+          <small style="color:var(--text-secondary);">Agar avvalgi qur'a eski versiyada yuborilgan bo'lsa, o'yinchilarga 1 marta ogohlantirish ketadi.</small>
+        </span>
+      </label>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="pill btn-danger-solid" id="btnConfirmResetPlayoff" style="flex:1;" onclick="AdminView.confirmResetPlayoff('${this.escape(type)}')">
+          ${UI.icon('trash-2', 14)}
+          <span>Qur'ani tozalash (va SMSlarni o'chirish)</span>
+        </button>
+        <button type="button" class="pill" onclick="UI.closeModal('adminResetPlayoffModal')">Bekor qilish</button>
+      </div>
+    `, { maxWidth: '440px' });
+  },
+
+  async confirmResetPlayoff(type) {
+    const sendCancelNotice = Boolean(document.getElementById('chkPlayoffCancelNotice')?.checked);
+    const btn = document.getElementById('btnConfirmResetPlayoff');
+    if (btn) { btn.disabled = true; btn.textContent = 'Tozalanmoqda...'; }
+    try {
+      const res = await API.adminResetPlayoff(type, { sendCancelNotice });
+      UI.closeModal('adminResetPlayoffModal');
+      UI.toast(res.message || "Qur'a tozalandi!", 'success', 4500);
+      await this.loadAdminData(true);
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = "Qur'ani tozalash"; }
+      UI.toast(err.message || "Qur'ani tozalashda xatolik", 'error');
     }
   },
 
