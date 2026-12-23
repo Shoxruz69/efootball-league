@@ -183,6 +183,9 @@ const LiveMatch = {
     try {
       await API.confirmGoal(this.currentMatchId, eventId, approved);
       window.TelegramService?.haptic(approved ? 'success' : 'warning');
+      if (approved) {
+        try { window.Motion?.burstSuccess(document.querySelector('.live-scoreboard-box')); } catch (e) {}
+      }
       await this.renderModal();
     } catch (err) {
       UI.toast(err.message || this.tr('ui.common.errorOccurred', 'Xatolik yuz berdi'), 'error');

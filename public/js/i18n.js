@@ -28,7 +28,7 @@ const I18n = {
     const norm = this.normalize(code);
     if (this.dicts[norm]) return this.dicts[norm];
     try {
-      const res = await fetch(`/locales/${norm}.json?v=20261221_32`, { cache: 'no-cache' });
+      const res = await fetch(`/locales/${norm}.json?v=20261221_33`, { cache: 'no-cache' });
       if (res.ok) {
         this.dicts[norm] = await res.json();
         return this.dicts[norm];
@@ -151,6 +151,7 @@ const I18n = {
     this.lang = norm;
     try { localStorage.setItem('efootball_lang', norm); } catch (e) {}
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.API?.invalidateCache(); } catch (e) {}
 
     this.applyStaticChrome();
 

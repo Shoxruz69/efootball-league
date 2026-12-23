@@ -393,6 +393,8 @@
       "languageTitle": "ILOVA TILI",
       "languageSub": "Interfeys va Telegram bot xabarlari tili",
       "penaltyTag": "Jarima: -{pts} ochko",
+      "winRateLabel": "G'alaba foizi",
+      "goalRatioLabel": "Gol ustunligi",
       "roundResultsTitle": "Tur natijalari",
       "loadingRounds": "Turlar yuklanmoqda...",
       "noScheduleSeason": "Ushbu mavsum uchun hali o'yinlar taqvimi tuzilmagan.",

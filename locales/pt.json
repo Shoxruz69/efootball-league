@@ -393,6 +393,8 @@
       "languageTitle": "IDIOMA DO APP",
       "languageSub": "Idioma da interface e mensagens do Bot",
       "penaltyTag": "Penalidade: -{pts} pts",
+      "winRateLabel": "Taxa de vitórias",
+      "goalRatioLabel": "Domínio de gols",
       "roundResultsTitle": "Resultados da rodada",
       "loadingRounds": "Carregando rodadas...",
       "noScheduleSeason": "O calendário desta temporada ainda não foi sorteado.",

@@ -261,10 +261,16 @@ const ProfileView = {
       };
 
       const seasonsUnit = this.tr('ui.profile.seasonsUnit', 'ta');
+      const totalPlayed = Math.max(0, Number(stats.played || ((stats.won || 0) + (stats.drawn || 0) + (stats.lost || 0))));
+      const winRatePct = totalPlayed > 0 ? Math.round(((stats.won || 0) / totalPlayed) * 100) : 0;
+      const totalGoals = Math.max(0, (stats.goals_for || 0) + (stats.goals_against || 0));
+      const goalSharePct = totalGoals > 0 ? Math.round(((stats.goals_for || 0) / totalGoals) * 100) : 0;
+      const winFill = (winRatePct / 100).toFixed(3);
+      const goalFill = (goalSharePct / 100).toFixed(3);
 
       area.innerHTML = `
         <!-- Card 1: CLUB & NIKNEYM (+ Ko'chma chempionlik nishonlari + Oltin VIP ramka) -->
-        <div class="white-card profile-hero-card ${isVip ? 'vip-hero-gold' : ''}">
+        <div class="white-card profile-hero-card ${isVip ? 'vip-hero-gold vip-foil-sheen' : ''}">
           <div class="profile-hero-top-row">
             <div class="profile-hero-logo">${clubLogoHtml}</div>
             <div class="profile-hero-meta">
@@ -290,8 +296,8 @@ const ProfileView = {
           </div>
         </div>
 
-        <!-- VIP Card (Price-Free: Perks & Quota) -->
-        <div class="white-card vip-profile-card vip-profile-card-extended ${isVip ? 'is-vip-active' : ''}">
+        <!-- VIP Card (Price-Free: Perks & Quota + Black/Gold Foil Sweep) -->
+        <div class="white-card vip-profile-card vip-profile-card-extended vip-foil-sheen ${isVip ? 'is-vip-active' : ''}">
           <div class="vip-profile-head-row">
             <div style="flex:1;min-width:0;">
               <small style="color:#ffd166;font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
@@ -347,6 +353,27 @@ const ProfileView = {
                 ${this.escape(this.tr('ui.profile.penaltyTag', `Jarima: -${stats.penalty_points} ochko`, { pts: stats.penalty_points }))}
               </div>
             ` : ''}
+
+            <div class="profile-stat-bars">
+              <div class="profile-stat-bar-row">
+                <div class="profile-stat-bar-head">
+                  <span>${this.escape(this.tr('ui.profile.winRateLabel', "G'alaba foizi"))} (${stats.won || 0}/${totalPlayed})</span>
+                  <strong><span id="cntWinPct">${winRatePct}</span>%</strong>
+                </div>
+                <div class="profile-stat-bar-track">
+                  <div class="profile-stat-bar-fill is-win" style="--fill: ${winFill};"></div>
+                </div>
+              </div>
+              <div class="profile-stat-bar-row">
+                <div class="profile-stat-bar-head">
+                  <span>${this.escape(this.tr('ui.profile.goalRatioLabel', 'Gol ustunligi'))} (${stats.goals_for || 0}:${stats.goals_against || 0})</span>
+                  <strong><span id="cntGoalPct">${goalSharePct}</span>%</strong>
+                </div>
+                <div class="profile-stat-bar-track">
+                  <div class="profile-stat-bar-fill is-goals" style="--fill: ${goalFill};"></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -436,13 +463,25 @@ const ProfileView = {
         ${adminEntryCardHtml}
       `;
 
-      // Trigger count-up animation for numerical fields
-      this.animateCountUp('cntPts', 0, stats.current_points || 0, 500);
-      this.animateCountUp('cntWon', 0, stats.won || 0, 500);
-      this.animateCountUp('cntDrawn', 0, stats.drawn || 0, 500);
-      this.animateCountUp('cntLost', 0, stats.lost || 0, 500);
-      this.animateCountUp('cntGf', 0, stats.goals_for || 0, 500);
-      this.animateCountUp('cntGa', 0, stats.goals_against || 0, 500);
+      // Trigger GPU progress bars + count-up animation for numerical fields
+      if (window.Motion && typeof Motion.countUp === 'function') {
+        Motion.countUp('cntPts', stats.current_points || 0, { duration: 480 });
+        Motion.countUp('cntWon', stats.won || 0, { duration: 480 });
+        Motion.countUp('cntDrawn', stats.drawn || 0, { duration: 480 });
+        Motion.countUp('cntLost', stats.lost || 0, { duration: 480 });
+        Motion.countUp('cntGf', stats.goals_for || 0, { duration: 480 });
+        Motion.countUp('cntGa', stats.goals_against || 0, { duration: 480 });
+        Motion.countUp('cntWinPct', winRatePct, { duration: 540 });
+        Motion.countUp('cntGoalPct', goalSharePct, { duration: 540 });
+        Motion.animateProgressBars(area);
+      } else {
+        this.animateCountUp('cntPts', 0, stats.current_points || 0, 500);
+        this.animateCountUp('cntWon', 0, stats.won || 0, 500);
+        this.animateCountUp('cntDrawn', 0, stats.drawn || 0, 500);
+        this.animateCountUp('cntLost', 0, stats.lost || 0, 500);
+        this.animateCountUp('cntGf', 0, stats.goals_for || 0, 500);
+        this.animateCountUp('cntGa', 0, stats.goals_against || 0, 500);
+      }
 
       await Promise.all([
         this.initRoundResults(),

@@ -395,9 +395,22 @@ const AdminView = {
       return;
     }
 
-    const meta = this.SUBVIEW_META[this.state.adminView] || { title: 'Admin', icon: 'settings' };
+    const v = this.state.adminView;
+    const meta = this.SUBVIEW_META[v] || { title: 'Admin', icon: 'settings' };
+    const isAdminFlag = Boolean(window.App && App.isAdmin === true);
+    const navItems = [
+      { key: 'hub', label: 'Umumiy', icon: 'shield-check' },
+      { key: 'rounds_scores', label: 'Turlar', icon: 'swords', alert: (this.state.disputes || []).length > 0 },
+      { key: 'teams', label: 'Jamoalar', icon: 'users', alert: (this.state.slotDiagnostics?.orphanedSlots || []).length > 0 },
+      { key: 'vip_puskas', label: 'VIP', icon: 'crown', alert: this.getVipPuskasPendingCount() > 0 },
+      ...(isAdminFlag ? [{ key: 'poster', label: 'Poster', icon: 'image-plus' }] : []),
+      { key: 'rules_settings', label: 'Sozlama', icon: 'scroll-text' },
+      { key: 'schedule_import', label: 'Taqvim', icon: 'calendar-range' },
+      { key: 'waiting_room', label: 'Kutuv', icon: 'clock' }
+    ];
+
     bodyArea.innerHTML = `
-      <div class="admin-subpage-wrap" id="adminSubpageWrap">
+      <div class="admin-subpage-wrap motion-view-enter" id="adminSubpageWrap">
         <div class="admin-subpage-header" id="adminSubpageHeader">
           <button type="button" class="admin-sub-back-btn" id="adminSubBackBtn" onclick="AdminView.openSubView('hub')">
             ${UI.icon('arrow-left', 15)}
@@ -408,11 +421,27 @@ const AdminView = {
             <h2>${this.escape(meta.title)}</h2>
           </div>
         </div>
+        <div class="admin-sliding-tabs" id="adminSlidingTabs" role="tablist" aria-label="Admin bo'limlari">
+          <div class="admin-sliding-indicator" aria-hidden="true"></div>
+          ${navItems.map(item => `
+            <button
+              type="button"
+              class="admin-sliding-tab-btn ${item.key === v ? 'is-active' : ''}"
+              role="tab"
+              aria-selected="${item.key === v ? 'true' : 'false'}"
+              onclick="AdminView.openSubView('${item.key}')"
+            >
+              ${item.alert ? '<span class="admin-pulse-dot is-danger" aria-hidden="true"></span>' : UI.icon(item.icon, 13)}
+              <span>${this.escape(item.label)}</span>
+            </button>
+          `).join('')}
+        </div>
         <div id="adminTabPanel" class="admin-subpage-content"></div>
       </div>
     `;
 
     this.renderTabContent();
+    try { window.Motion?.updateSlidingTabs('adminSlidingTabs'); } catch (e) {}
   },
 
   /**
@@ -446,8 +475,12 @@ const AdminView = {
       ? `${vipPuskasCount} ta so'rov`
       : "So'rov yo'q";
 
+    const totalMatches = (this.state.matches || []).length;
+    const wrCount = Number(this.state.waitingRoom?.count) || 0;
+    const wrLimit = Number(this.state.waitingRoom?.limit) || 50;
+
     container.innerHTML = `
-      <div class="admin-hub-wrap" id="adminHubRoot">
+      <div class="admin-hub-wrap motion-view-enter" id="adminHubRoot">
         <!-- 1. Compact Selected League Summary Card -->
         <div class="admin-hub-hero" id="adminHubSummaryCard">
           <div class="admin-hub-hero-info">
@@ -455,8 +488,9 @@ const AdminView = {
             <h2>${this.escape(l.name || `${code} Liga`)}</h2>
             <div class="admin-hub-meta-pills">
               <span class="admin-hub-pill">${this.escape(formatLabel)}</span>
-              <span class="admin-hub-pill">${activeCount}/${limit} jamoa</span>
-              <span class="admin-hub-pill is-accent">${this.escape(hasRounds ? `${curRound}-tur` : "Ro'yxat")}</span>
+              <span class="admin-hub-pill"><span data-admin-kpi="${activeCount}">${activeCount}</span>/${limit} jamoa</span>
+              <span class="admin-hub-pill is-accent">${hasRounds ? `<span data-admin-kpi="${curRound}">${curRound}</span>-tur` : "Ro'yxat"}</span>
+              ${totalMatches > 0 ? `<span class="admin-hub-pill"><span data-admin-kpi="${totalMatches}">${totalMatches}</span> o'yin</span>` : ''}
             </div>
           </div>
           <div class="admin-hub-letter" aria-hidden="true">${this.escape(code)}</div>
@@ -479,7 +513,7 @@ const AdminView = {
           <button type="button" class="admin-bento-card" data-bento="rounds_scores" onclick="AdminView.openSubView('rounds_scores')">
             <div class="admin-bento-top">
               <span class="admin-bento-icon is-cyan">${UI.icon('swords', 20)}</span>
-              ${disputesCount > 0 ? `<span class="admin-bento-badge is-danger">${disputesCount}</span>` : ''}
+              ${disputesCount > 0 ? `<span class="admin-bento-badge is-danger"><span class="admin-pulse-dot is-danger" aria-hidden="true"></span><span data-admin-kpi="${disputesCount}">${disputesCount}</span></span>` : ''}
             </div>
             <strong class="admin-bento-title">Turlar va Hisob</strong>
             <span class="admin-bento-sub">${this.escape(roundsSubtitle)}</span>
@@ -489,8 +523,8 @@ const AdminView = {
             <div class="admin-bento-top">
               <span class="admin-bento-icon is-blue">${UI.icon('users', 20)}</span>
               ${orphanCount > 0
-                ? `<span class="admin-bento-badge is-danger">${orphanCount}</span>`
-                : (waitlistCount > 0 ? `<span class="admin-bento-badge is-info">+${waitlistCount}</span>` : '')}
+                ? `<span class="admin-bento-badge is-danger"><span class="admin-pulse-dot is-danger" aria-hidden="true"></span><span data-admin-kpi="${orphanCount}">${orphanCount}</span></span>`
+                : (waitlistCount > 0 ? `<span class="admin-bento-badge is-info">+<span data-admin-kpi="${waitlistCount}">${waitlistCount}</span></span>` : '')}
             </div>
             <strong class="admin-bento-title">Jamoalar</strong>
             <span class="admin-bento-sub">${this.escape(teamsSubtitle)}</span>
@@ -510,7 +544,7 @@ const AdminView = {
           <button type="button" class="admin-bento-card" data-bento="vip_puskas" onclick="AdminView.openSubView('vip_puskas')">
             <div class="admin-bento-top">
               <span class="admin-bento-icon is-gold">${UI.icon('crown', 20)}</span>
-              ${vipPuskasCount > 0 ? `<span class="admin-bento-badge is-danger">${vipPuskasCount}</span>` : `<span class="admin-bento-tag">${(this.state.reigningTitles || []).length}</span>`}
+              ${vipPuskasCount > 0 ? `<span class="admin-bento-badge is-danger"><span class="admin-pulse-dot is-danger" aria-hidden="true"></span><span data-admin-kpi="${vipPuskasCount}">${vipPuskasCount}</span></span>` : `<span class="admin-bento-tag" data-admin-kpi="${(this.state.reigningTitles || []).length}">${(this.state.reigningTitles || []).length}</span>`}
             </div>
             <strong class="admin-bento-title">VIP va Taqdirlash</strong>
             <span class="admin-bento-sub">${this.escape(vipPuskasCount > 0 ? vipSubtitle : `${(this.state.reigningTitles || []).length} ta chempion • Puskas`)}</span>
@@ -536,13 +570,22 @@ const AdminView = {
             <span class="admin-bento-icon is-cyan" style="margin:0;">${UI.icon('clock', 20)}</span>
             <div style="flex:1;min-width:0;">
               <strong class="admin-bento-title" style="margin:0;">Kutuv zali (Navbat)</strong>
-              <span class="admin-bento-sub">${Number(this.state.waitingRoom?.count) || 0} / ${Number(this.state.waitingRoom?.limit) || 50} kishi navbatda</span>
+              <span class="admin-bento-sub"><span data-admin-kpi="${wrCount}">${wrCount}</span> / ${wrLimit} kishi navbatda</span>
             </div>
-            ${(Number(this.state.waitingRoom?.count) || 0) > 0 ? `<span class="admin-bento-badge is-info">${this.state.waitingRoom.count}</span>` : `<span class="admin-bento-tag">${Number(this.state.waitingRoom?.limit) || 50}</span>`}
+            ${wrCount > 0 ? `<span class="admin-bento-badge is-info"><span class="admin-pulse-dot is-warn" aria-hidden="true"></span><span data-admin-kpi="${wrCount}">${wrCount}</span></span>` : `<span class="admin-bento-tag">${wrLimit}</span>`}
           </button>
         </div>
       </div>
     `;
+
+    // Animate Hub KPI numbers & stagger Bento cards
+    if (window.Motion) {
+      container.querySelectorAll('[data-admin-kpi]').forEach((el) => {
+        const val = parseInt(el.getAttribute('data-admin-kpi') || '0', 10);
+        if (val > 0) Motion.countUp(el, val, { duration: 450 });
+      });
+      Motion.observeStagger(container, '.admin-bento-card', { stepMs: 32, maxItems: 8 });
+    }
   },
 
   renderTabContent() {
@@ -564,6 +607,10 @@ const AdminView = {
       this.renderSettingsTab(panel);
     } else if (v === 'schedule_import') {
       this.renderScheduleImportPage(panel);
+    }
+
+    if (window.Motion) {
+      Motion.observeStagger(panel, '.admin-card', { stepMs: 36, maxItems: 10 });
     }
   },
 
@@ -784,6 +831,9 @@ const AdminView = {
     if (!ok) return;
     try {
       const res = await API.adminDeleteWaitingRoom(entryId);
+      if (window.Motion?.collapseAndRemove) {
+        await Motion.collapseAndRemove(`wrEntryCard_${entryId}`);
+      }
       UI.toast(res.message || "O'chirildi", 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -1628,7 +1678,7 @@ const AdminView = {
         ` : `
           <div class="admin-list-stack">
             ${waitlist.map(w => `
-              <div class="admin-player-card">
+              <div class="admin-player-card" id="adminWaitlistCard_${w.id}">
                 <div class="admin-player-info">
                   <div class="admin-player-name-row">
                     <span class="admin-badge badge-cyan">#${w.waitlist_order}</span>
@@ -2612,6 +2662,9 @@ const AdminView = {
     try {
       const res = await API.adminDeleteWaitlist(participantId);
       try { window.TelegramService?.haptic('success'); } catch (e) { }
+      if (window.Motion?.collapseAndRemove) {
+        await Motion.collapseAndRemove(`adminWaitlistCard_${participantId}`);
+      }
       UI.toast(res.message || "Kutish ro'yxatidan o'chirildi", 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -2704,9 +2757,10 @@ const AdminView = {
             ${disputes.map(d => {
               const hasVip = Boolean(d.has_vip || d.home_is_vip || d.away_is_vip);
               return `
-              <div class="admin-dispute-item ${hasVip ? 'admin-vip-priority' : ''}">
+              <div class="admin-dispute-item ${hasVip ? 'admin-vip-priority' : ''}" id="adminDisputeCard_${d.id}">
                 <div class="admin-round-top">
                   <strong class="text-white" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="admin-pulse-dot is-danger" aria-hidden="true"></span>
                     ${hasVip ? `<span class="tag-vip admin-vip-crown-pill">${UI.icon('crown', 11)} <span>VIP</span></span>` : ''}
                     <span>${d.round}-tur: ${this.escape(d.home_club || d.home_name)} vs ${this.escape(d.away_club || d.away_name)}</span>
                   </strong>
@@ -2961,7 +3015,7 @@ const AdminView = {
       <div class="admin-card ${pendingPayments.length > 0 ? 'admin-card-alert' : ''}" id="adminPaymentsQueueCard">
         <div class="admin-card-head">
           <div>
-            <span class="admin-eyebrow ${pendingPayments.length > 0 ? 'text-loss' : ''}">VIP (10 000 / 20 000) VA TO'LOV CHEKLARI</span>
+            <span class="admin-eyebrow ${pendingPayments.length > 0 ? 'text-loss' : ''}">${pendingPayments.length > 0 ? '<span class="admin-pulse-dot is-danger" aria-hidden="true"></span>' : ''}VIP VA TO'LOV CHEKLARI</span>
             <h3>Kutilayotgan cheklar (${pendingPayments.length})</h3>
           </div>
         </div>
@@ -2997,9 +3051,9 @@ const AdminView = {
             ${pendingPostpones.map(pr => {
               const isVipReq = pr.requester_is_vip !== false;
               return `
-              <div class="admin-dispute-item ${isVipReq ? 'admin-vip-priority' : ''}">
+              <div class="admin-dispute-item ${isVipReq ? 'admin-vip-priority' : ''}" id="adminPostponeCard_${pr.id}">
                 <div class="admin-round-top">
-                  <strong class="text-white">${this.escape(pr.league_code || 'A')} Liga • ${pr.round}-tur: ${this.escape(pr.home_club || pr.home_name)} vs ${this.escape(pr.away_club || pr.away_name)}</strong>
+                  <strong class="text-white"><span class="admin-pulse-dot is-warn" aria-hidden="true"></span>${this.escape(pr.league_code || 'A')} Liga • ${pr.round}-tur: ${this.escape(pr.home_club || pr.home_name)} vs ${this.escape(pr.away_club || pr.away_name)}</strong>
                   <span class="tag-vip admin-vip-crown-pill">${UI.icon('crown', 11)} <span>VIP</span></span>
                 </div>
                 <div class="admin-dispute-reason">
@@ -3032,9 +3086,9 @@ const AdminView = {
             ${pendingPuskas.map(g => {
               const safeVid = (g.video_url && (g.video_url.startsWith('/uploads/') || g.video_url.startsWith('/api/media/'))) ? g.video_url : '';
               return `
-                <div class="admin-dispute-item">
+                <div class="admin-dispute-item" id="adminPuskasCard_${g.id}">
                   <div class="admin-round-top">
-                    <strong class="text-white">${this.escape(g.title)}</strong>
+                    <strong class="text-white"><span class="admin-pulse-dot is-warn" aria-hidden="true"></span>${this.escape(g.title)}</strong>
                     <span class="admin-badge badge-cyan">${g.duration_sec || 15}s</span>
                   </div>
                   <div style="font-size:12px;color:var(--text-secondary);margin:4px 0 8px;">${this.escape(g.player_name)} ${g.club_name ? '• ' + this.escape(g.club_name) : ''}</div>
@@ -3091,7 +3145,7 @@ const AdminView = {
         ? '<span class="tag-vip">1-TURNIR VIP</span>'
         : `<span class="admin-badge badge-cyan">${this.escape(p.league_code || 'A')} Liga</span>`);
 
-    let statusBadge = '<span class="admin-badge badge-warn">Kutilmoqda</span>';
+    let statusBadge = '<span class="admin-badge badge-warn"><span class="admin-pulse-dot is-warn" aria-hidden="true"></span>Kutilmoqda</span>';
     if (p.status === 'approved') statusBadge = '<span class="admin-badge badge-win">Tasdiqlangan</span>';
     else if (p.status === 'rejected') statusBadge = '<span class="admin-badge badge-loss">Rad etilgan</span>';
 
@@ -3117,7 +3171,7 @@ const AdminView = {
               onclick="ProfileView.openScreenshotFromBtn(this)"
               aria-label="Chekni kattalashtirib ko'rish"
             >
-              <img src="${this.escape(safeUrl)}" alt="Chek" />
+              <img src="${this.escape(safeUrl)}" alt="Chek" loading="lazy" decoding="async" />
             </button>
           ` : ''}
         </div>
@@ -3145,6 +3199,9 @@ const AdminView = {
     if (!ok) return;
     try {
       const res = await API.adminApprovePayment(paymentId);
+      if (window.Motion?.collapseAndRemove) {
+        await Motion.collapseAndRemove(`adminPaymentCard_${paymentId}`);
+      }
       UI.toast(res.message || "To'lov tasdiqlandi!", 'success', 4200);
       await this.loadAdminData(true);
     } catch (err) {
@@ -3161,6 +3218,9 @@ const AdminView = {
     if (reason === null) return;
     try {
       const res = await API.adminRejectPayment(paymentId, reason.trim());
+      if (window.Motion?.collapseAndRemove) {
+        await Motion.collapseAndRemove(`adminPaymentCard_${paymentId}`);
+      }
       UI.toast(res.message || "Chek rad etildi.", 'info');
       await this.loadAdminData(true);
     } catch (err) {
@@ -3177,6 +3237,9 @@ const AdminView = {
     }
     try {
       const res = await API.adminResolvePostpone(id, action, note);
+      if (window.Motion?.collapseAndRemove) {
+        await Motion.collapseAndRemove(`adminPostponeCard_${id}`);
+      }
       UI.toast(res.message || "Ko'chirish so'rovi hal qilindi", 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -3187,6 +3250,9 @@ const AdminView = {
   async resolvePuskas(id, action) {
     try {
       const res = await API.adminResolvePuskas(id, action);
+      if (window.Motion?.collapseAndRemove) {
+        await Motion.collapseAndRemove(`adminPuskasCard_${id}`);
+      }
       UI.toast(res.message || 'Puskas goli yangilandi', 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -3339,6 +3405,9 @@ const AdminView = {
     try {
       const res = await API.adminResolveDispute(matchId, action, h, a);
       try { window.TelegramService?.haptic('success'); } catch (e) { }
+      if (window.Motion?.collapseAndRemove) {
+        await Motion.collapseAndRemove(`adminDisputeCard_${matchId}`);
+      }
       UI.toast(res.message || 'Nizo hal qilindi!', 'success');
       await this.loadAdminData(true);
     } catch (err) {
@@ -4223,7 +4292,7 @@ const AdminView = {
             Hozircha saqlangan faol AI bilimlari yo'q. Har kuni 22:00 da avtomatik to'planadi yoki yuqoridan qo'lda qo'shishingiz mumkin.
           </div>
         ` : facts.map(f => `
-          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:10px 11px;border-radius:11px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.07);">
+          <div id="adminAiFactCard_${f.id}" style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:10px 11px;border-radius:11px;background:rgba(255,255,255,0.035);border:1px solid rgba(255,255,255,0.07);">
             <div style="flex:1;min-width:0;">
               <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;">
                 <span class="admin-badge badge-muted" style="font-size:10px;padding:2px 6px;">${this.escape(f.category)}</span>
@@ -4273,6 +4342,9 @@ const AdminView = {
     if (!ok) return;
     try {
       await API.adminDeleteAiKnowledge(id);
+      if (window.Motion?.collapseAndRemove) {
+        await Motion.collapseAndRemove(`adminAiFactCard_${id}`);
+      }
       UI.toast("Bilim bazadan o'chirildi.", 'info');
       const fresh = await API.adminGetAiKnowledge();
       this.renderAiKnowledgeModalBody(fresh);

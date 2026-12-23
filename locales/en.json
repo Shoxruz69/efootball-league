@@ -393,6 +393,8 @@
       "languageTitle": "APP LANGUAGE",
       "languageSub": "Interface and Telegram bot language",
       "penaltyTag": "Penalty: -{pts} pts",
+      "winRateLabel": "Win rate",
+      "goalRatioLabel": "Goal dominance",
       "roundResultsTitle": "Round results",
       "loadingRounds": "Loading rounds...",
       "noScheduleSeason": "No schedule has been created for this season yet.",

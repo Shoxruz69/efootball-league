@@ -119,6 +119,18 @@ app.use((req, res, next) => {
 });
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
+// Strong 7-day browser cache for static club logos & image assets (0ms repeat load)
+app.use('/assets', express.static(path.join(__dirname, '..', 'public', 'assets'), {
+  maxAge: '7d',
+  etag: true,
+  lastModified: true,
+  setHeaders: (res, filePath) => {
+    if (/\.(png|jpg|jpeg|webp|svg|gif|ico|woff2?)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=604800');
+    }
+  }
+}));
+
 // Serve static frontend Mini App (no-cache for HTML/CSS/JS so Telegram WebView updates immediately)
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   maxAge: 0,
@@ -126,6 +138,8 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.html') || filePath.endsWith('.css') || filePath.endsWith('.js')) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else if (/\.(png|jpg|jpeg|webp|svg|gif|ico)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=604800');
     }
   }
 }));

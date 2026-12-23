@@ -1898,6 +1898,112 @@ async function runTests() {
   invalidateAiContextCache();
   console.log('✅ Test 35-36: Admin Boss AI (hisob, keyingi tur, kanal posti, tasdiqlash qulfi) va Jonli ai_skills yuklash tasdiqlandi');
 
+  // ====================================================================
+  // TEST 37: FRONTEND TURBO SWR CACHE, DEDUPLICATION & MUTATION INVALIDATION
+  // ====================================================================
+  {
+    console.log('\n▶ Test 37: Frontend API SWR kesh (0ms), _inFlight deduplikatsiya va mutation invalidation tekshirilmoqda...');
+    const vm = require('vm');
+    const fsMod = require('fs');
+    const apiSource = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'api.js'), 'utf8');
+    let fetchCalls = 0;
+    let serverVersion = 1;
+    const mockSandbox = {
+      console,
+      setTimeout,
+      clearTimeout,
+      URLSearchParams,
+      FormData: class MockFormData {},
+      AbortController,
+      Date,
+      Math,
+      JSON,
+      Map,
+      Promise,
+      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      window: {
+        App: { playerPreviewMode: false },
+        I18n: { getLang: () => 'uz' },
+        TelegramService: { getInitData: () => 'mock_init', isLocalDev: () => false },
+        UI: { showColdStartBanner: () => {}, hideColdStartBanner: () => {} }
+      },
+      fetch: async (url, opts = {}) => {
+        fetchCalls += 1;
+        const method = String(opts.method || 'GET').toUpperCase();
+        await new Promise((r) => setTimeout(r, 15));
+        if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
+          serverVersion += 1;
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => 'application/json' },
+            json: async () => ({ success: true, version: serverVersion })
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ success: true, endpoint: url, version: serverVersion })
+        };
+      }
+    };
+    mockSandbox.window.window = mockSandbox.window;
+    vm.runInNewContext(apiSource, mockSandbox);
+    const TestAPI = mockSandbox.window.API;
+
+    // 37A: Concurrent identical GETs deduplicate via _inFlight (only 1 fetch!)
+    const [res1, res2, res3] = await Promise.all([
+      TestAPI.getLeagueStandings('A'),
+      TestAPI.getLeagueStandings('A'),
+      TestAPI.getLeagueStandings('A')
+    ]);
+    assert.strictEqual(fetchCalls, 1, 'Bir vaqtdagi 3 ta bir xil GET so‘rov 1 ta fetch ga birlashishi shart');
+    assert.strictEqual(res1.version, 1);
+    assert.strictEqual(res2.version, 1);
+    assert.strictEqual(res3.version, 1);
+
+    // 37B: Immediate SWR cache hit returns in <10ms without extra network call
+    const t0 = Date.now();
+    const cachedRes = await TestAPI.getLeagueStandings('A');
+    const elapsed = Date.now() - t0;
+    assert(elapsed < 10, `SWR kesh 0ms darajada qaytishi kerak (oldi: ${elapsed}ms)`);
+    assert.strictEqual(cachedRes.version, 1);
+    assert.strictEqual(fetchCalls, 1, 'Yangi keshda ortiqcha fetch ketmasligi kerak');
+
+    // 37C: forceRefresh bypasses cache and hits network directly
+    const forcedRes = await TestAPI.getLeagueStandings('A', { forceRefresh: true });
+    assert.strictEqual(fetchCalls, 2, 'forceRefresh: true serverga to‘g‘ridan-to‘g‘ri murojaat qilishi kerak');
+    assert.strictEqual(forcedRes.version, 1);
+
+    // 37D: POST mutation automatically invalidates GET cache -> next GET reads fresh server version!
+    await TestAPI.submitResult(1, { home_score: 2, away_score: 1 });
+    assert.strictEqual(TestAPI.getCacheStats().entries, 0, 'POST muvaffaqiyatli tugagach GET kesh 0 bo‘lishi shart');
+    const afterMutRes = await TestAPI.getLeagueStandings('A');
+    assert.strictEqual(afterMutRes.version, 2, 'Mutation dan keyin eski kesh emas, yangi server versiyasi (2) qaytishi shart');
+    console.log('✅ Test 37: API SWR kesh (0ms), _inFlight deduplikatsiya, forceRefresh va POST auto-invalidation tasdiqlandi');
+
+    // ====================================================================
+    // TEST 38: GLOBAL MOTION ENGINE, 7-DAY ASSET CACHE & UI SAFETY CHECKS
+    // ====================================================================
+    console.log('\n▶ Test 38: Global Motion Engine, 7 kunlik static asset keshi va UI qoidalari tekshirilmoqda...');
+    const motionCss = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'css', 'motion.css'), 'utf8');
+    const motionJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'motion.js'), 'utf8');
+    const indexHtml = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const uiJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'ui.js'), 'utf8');
+    const serverIndexJs = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'index.js'), 'utf8');
+
+    assert(motionCss.includes('prefers-reduced-motion: reduce'), 'motion.css prefers-reduced-motion ni hurmat qilishi shart');
+    assert(motionCss.includes('touch-action: manipulation'), 'Zero-latency touch-action: manipulation bo‘lishi shart');
+    assert(motionCss.includes('.bnav-liquid-pill'), 'Liquid Bottom Nav CSS mavjud bo‘lishi shart');
+    assert(motionCss.includes('.motion-collapsing'), 'Admin collapse animatsiyasi CSS mavjud bo‘lishi shart');
+    assert(motionJs.includes('countUp') && motionJs.includes('attachTilt') && motionJs.includes('burstSuccess') && motionJs.includes('collapseAndRemove') && motionJs.includes('updateLiquidNav'), 'window.Motion barcha asosiy metodlarga ega bo‘lishi shart');
+    assert(indexHtml.includes('css/motion.css?v=20261221_33') && indexHtml.includes('js/motion.js?v=20261221_33'), 'index.html motion.css va motion.js ni yangi cache-buster bilan ulashi shart');
+    assert(uiJs.includes('decoding="async"') && uiJs.includes('loading="lazy"') && uiJs.includes('withButtonLock'), 'ui.js lazy+async rasmlar va double-submit himoyasiga ega bo‘lishi shart');
+    assert(serverIndexJs.includes("maxAge: '7d'") && serverIndexJs.includes("max-age=604800"), 'server/index.js statik klub rasmlari uchun 7 kunlik kesh o‘rnatishi shart');
+    console.log('✅ Test 38: Global Motion Engine, 7d statik asset kesh, lazy/async img va prefers-reduced-motion tasdiqlandi');
+  }
+
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');
   console.log('==========================================\n');

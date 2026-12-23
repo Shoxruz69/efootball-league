@@ -543,15 +543,27 @@ const MatchesView = {
             statusClass = 'status-confirmed';
           }
 
-          let scoreText = '-  :  -';
-          let scoreClass = '';
+          let scoreText = 'VS';
+          let scoreClass = (!isCurrentRoundLocked && !isVsWithdrawn) ? 'is-vs-active' : '';
           if (isPostponed) {
             scoreText = this.tr('ui.matches.postponedShort', 'QOLD.');
+            scoreClass = '';
           } else if (isCancelled) {
             scoreText = '— : —';
+            scoreClass = '';
           } else if (hasScore && m.home_score !== null && m.away_score !== null) {
             scoreText = `${m.home_score} - ${m.away_score}`;
             scoreClass = 'score-final';
+            if (isMyMatch) {
+              const mySc = isHome ? Number(m.home_score) : Number(m.away_score);
+              const oppSc = isHome ? Number(m.away_score) : Number(m.home_score);
+              if (mySc > oppSc) scoreClass += ' score-win-glow';
+              else if (mySc < oppSc) scoreClass += ' score-loss-glow';
+              else scoreClass += ' score-draw-glow';
+            } else if (isConfirmed) {
+              if (Number(m.home_score) !== Number(m.away_score)) scoreClass += ' score-win-glow';
+              else scoreClass += ' score-draw-glow';
+            }
           }
 
           let actionHint = this.tr('ui.common.details', 'Tafsilot');
@@ -720,6 +732,14 @@ const MatchesView = {
         const postponedSectionHtml = renderPostponedSection(shownIds);
 
         listContainer.innerHTML = restrictedBannerHtml + lockedBannerHtml + cardsHtml + postponedSectionHtml + channelLockCardHtml;
+
+        if (this._roundSlideDir) {
+          const slideCls = this._roundSlideDir === 'right' ? 'motion-round-slide-right' : 'motion-round-slide-left';
+          this._roundSlideDir = null;
+          listContainer.classList.remove('motion-round-slide-right', 'motion-round-slide-left');
+          void listContainer.offsetWidth;
+          listContainer.classList.add(slideCls);
+        }
       }
 
     } catch (err) {
@@ -739,7 +759,12 @@ const MatchesView = {
   },
 
   selectRound(roundNum) {
-    this.currentRound = roundNum;
+    const prev = parseInt(this.currentRound, 10) || 1;
+    const next = parseInt(roundNum, 10) || 1;
+    if (next !== prev) {
+      this._roundSlideDir = next > prev ? 'right' : 'left';
+    }
+    this.currentRound = next;
     try { window.TelegramService?.haptic('selection'); } catch (e) {}
     this.loadMatches();
   },
@@ -1330,6 +1355,7 @@ const MatchesView = {
 
       this.closeModal();
       await this.loadMatches();
+      try { window.Motion?.burstSuccess(document.getElementById('matchesListContainer')); } catch (e) {}
       if (window.App && typeof window.App.refreshStandings === 'function') {
         window.App.refreshStandings();
       }
@@ -1432,6 +1458,7 @@ const MatchesView = {
 
       this.closeModal();
       await this.loadMatches();
+      try { window.Motion?.burstSuccess(document.getElementById('matchesListContainer')); } catch (e) {}
       UI.toast(this.tr('ui.matches.modalResultSentToast', "Natija muvaffaqiyatli kiritildi! Raqib tasdiqlashi uchun yuborildi."), 'success', 4200);
 
     } catch (err) {
@@ -1459,6 +1486,7 @@ const MatchesView = {
       this.lastConfirmedMatchId = matchId;
       this.closeModal();
       await this.loadMatches();
+      try { window.Motion?.burstSuccess(document.querySelector('.card-success-pulse') || document.getElementById('matchesListContainer')); } catch (e) {}
 
       if (window.App) App.refreshStandings();
       UI.toast(this.tr('ui.matches.modalConfirmSuccess', 'Uchrashuv natijasi rasman tasdiqlandi!'), 'success', 4200);

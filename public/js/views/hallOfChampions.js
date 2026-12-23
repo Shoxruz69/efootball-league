@@ -144,6 +144,34 @@ const HallOfChampionsView = {
     if (!this._container) return;
     this._championIndex.clear();
     this._container.innerHTML = this.renderShellHtml(false);
+    this.enhanceHeroMotion();
+  },
+
+  enhanceHeroMotion() {
+    if (!window.Motion || typeof Motion.attachTilt !== 'function') return;
+    const heroEl = document.querySelector('#hocPanelContainer .hoc-hero-card');
+    if (heroEl) {
+      Motion.attachTilt(heroEl, 6);
+    }
+  },
+
+  renderGoldSparksHtml() {
+    const specs = [
+      { sx: '12%', sz: '2.5px', dur: '5.4s', del: '0s', drift: '8px' },
+      { sx: '24%', sz: '3px', dur: '6.2s', del: '-1.8s', drift: '-10px' },
+      { sx: '36%', sz: '2px', dur: '4.9s', del: '-3.1s', drift: '12px' },
+      { sx: '48%', sz: '3.5px', dur: '6.8s', del: '-0.9s', drift: '-7px' },
+      { sx: '60%', sz: '2.5px', dur: '5.7s', del: '-2.4s', drift: '9px' },
+      { sx: '71%', sz: '3px', dur: '6.1s', del: '-4.2s', drift: '-11px' },
+      { sx: '82%', sz: '2px', dur: '5.2s', del: '-1.3s', drift: '6px' },
+      { sx: '90%', sz: '3px', dur: '6.5s', del: '-3.7s', drift: '-8px' },
+      { sx: '18%', sz: '2px', dur: '5.9s', del: '-2.9s', drift: '10px' }
+    ];
+    return `
+      <div class="hoc-gold-sparks" aria-hidden="true">
+        ${specs.map(s => `<span class="hoc-gold-spark" style="--sx:${s.sx};--sz:${s.sz};--dur:${s.dur};--del:${s.del};--drift:${s.drift};"></span>`).join('')}
+      </div>
+    `;
   },
 
   switchTab(tab) {
@@ -170,6 +198,9 @@ const HallOfChampionsView = {
       // Trigger GPU cross-fade + 8px slide cleanly
       void panel.offsetWidth;
       panel.classList.add('hoc-panel-enter');
+      if (next === 'current') {
+        this.enhanceHeroMotion();
+      }
     }
   },
 
@@ -316,6 +347,7 @@ const HallOfChampionsView = {
       return `
         <div class="hoc-hero-card hoc-stagger is-pending" style="--delay: 0ms;">
           <div class="hoc-hero-border-glow" aria-hidden="true"></div>
+          ${this.renderGoldSparksHtml()}
           ${silhouetteSvg}
           <div class="hoc-hero-top">
             <span class="hoc-gold-pill">
@@ -355,6 +387,7 @@ const HallOfChampionsView = {
         onclick="HallOfChampionsView.openChampionModal('${tapKey}')"
       >
         <div class="hoc-hero-border-glow" aria-hidden="true"></div>
+        ${this.renderGoldSparksHtml()}
         ${silhouetteSvg}
         <div class="hoc-hero-top">
           <span class="hoc-gold-pill">

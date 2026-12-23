@@ -1,0 +1,917 @@
+/* ==========================================================================
+   eFootball Superliga — Global 60fps Motion Engine (motion.css)
+   GPU-only transforms & opacity | Zero layout thrashing | Mobile 360px-430px safe
+   Respects @media (prefers-reduced-motion: reduce)
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   1. ZERO-LATENCY TOUCH & TACTILE BUTTON FEEDBACK
+   -------------------------------------------------------------------------- */
+button,
+.pill,
+.bnav-item,
+.tab,
+[onclick],
+.match-card,
+.admin-bento-card,
+.admin-chip,
+.round-chip-btn,
+.standings-subtab-btn,
+.hoc-pressable,
+.cup-banner-card,
+.hoc-entry-banner,
+.table-row-clickable,
+.quick-tool-chip,
+.rules-cta-card,
+.admin-quick-tool-btn,
+.admin-mini-btn,
+.admin-pay-approve-btn,
+.admin-pay-reject-btn,
+.spectator-div-btn {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.motion-pressing {
+  transform: scale(0.96) !important;
+  transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+/* Subtle inner light ripple/shine on tap */
+.motion-ripple-host {
+  position: relative;
+  overflow: hidden;
+}
+
+.motion-tap-ripple {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.34) 0%, rgba(25, 201, 255, 0.16) 45%, transparent 72%);
+  pointer-events: none;
+  transform: translate3d(-50%, -50%, 0) scale(0);
+  opacity: 0.75;
+  animation: motionTapRipple 420ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  z-index: 2;
+}
+
+@keyframes motionTapRipple {
+  0% {
+    transform: translate3d(-50%, -50%, 0) scale(0.05);
+    opacity: 0.75;
+  }
+  100% {
+    transform: translate3d(-50%, -50%, 0) scale(2.4);
+    opacity: 0;
+  }
+}
+
+/* Double-submit protection inline mini-spinner */
+.ui-btn-busy {
+  pointer-events: none;
+  opacity: 0.78;
+}
+
+.ui-btn-inline-spinner {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #ffffff;
+  margin-right: 6px;
+  vertical-align: -2px;
+  flex-shrink: 0;
+  animation: motionSpin 620ms linear infinite;
+}
+
+@keyframes motionSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   2. GLOBAL VIEW TRANSITION (blur-fade + 12px spring slide)
+   -------------------------------------------------------------------------- */
+.motion-view-enter {
+  animation: motionViewEnter 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes motionViewEnter {
+  0% {
+    opacity: 0;
+    filter: blur(4px);
+    transform: translate3d(0, 12px, 0);
+  }
+  100% {
+    opacity: 1;
+    filter: none;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   3. LIQUID BOTTOM NAVIGATION (Sliding blue-cyan neon pill + icon bounce)
+   -------------------------------------------------------------------------- */
+.bottom-nav-bar {
+  position: relative;
+}
+
+.bnav-liquid-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 12px;
+  background: linear-gradient(90deg, #1569ff 0%, #19c9ff 100%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 4px 18px rgba(25, 201, 255, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, width;
+  transition:
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.bnav-liquid-pill.is-ready {
+  opacity: 1;
+}
+
+.bottom-nav-bar.has-liquid-pill .pill {
+  position: relative;
+  z-index: 1;
+}
+
+.bottom-nav-bar.has-liquid-pill .pill.on,
+.bottom-nav-bar.has-liquid-pill .pill.active {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+.bottom-nav-bar .pill.on svg.i,
+.bottom-nav-bar .pill.active svg.i {
+  animation: motionNavIconPop 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes motionNavIconPop {
+  0% {
+    transform: scale(0.84) translate3d(0, 2px, 0);
+  }
+  55% {
+    transform: scale(1.14) translate3d(0, -2px, 0);
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   4. MODALS & TOASTS (blur(8px) overlay + spring 0.94->1 + spring drop toast)
+   -------------------------------------------------------------------------- */
+.modal-overlay {
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: motionOverlayFadeIn 200ms ease-out both;
+}
+
+.modal-overlay.closing {
+  animation: motionOverlayFadeOut 170ms ease-in both;
+}
+
+.modal-dialog {
+  animation: motionDialogSpringIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.modal-overlay.closing .modal-dialog {
+  animation: motionDialogSpringOut 170ms ease-in both;
+}
+
+@keyframes motionOverlayFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes motionOverlayFadeOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes motionDialogSpringIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.94) translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motionDialogSpringOut {
+  0% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.95) translate3d(0, 8px, 0);
+  }
+}
+
+.ui-toast {
+  animation: motionToastSpringIn 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.ui-toast.closing {
+  animation: motionToastSpringOut 200ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@keyframes motionToastSpringIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0) scale(0.94);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes motionToastSpringOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -12px, 0) scale(0.95);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   5. STANDINGS (Waterfall stagger, 1st place gold border glow, ambient banners)
+   -------------------------------------------------------------------------- */
+.motion-row-waterfall {
+  animation: motionWaterfallIn 280ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger-delay, 0ms) both;
+}
+
+@keyframes motionWaterfallIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* 1st place subtle animated gold border glow (GPU opacity pulse on pseudo-element) */
+.table-data-row.rank-first {
+  position: relative;
+}
+
+.table-data-row.rank-first::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 183, 3, 0.58);
+  box-shadow: inset 0 0 18px rgba(255, 183, 3, 0.14), 0 0 14px rgba(255, 183, 3, 0.14);
+  pointer-events: none;
+  opacity: 0.52;
+  animation: motionGoldBorderGlow 3.4s ease-in-out infinite;
+}
+
+@keyframes motionGoldBorderGlow {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 0.96; }
+}
+
+/* Slow ambient mesh-glow inside ChL, Chellenj, and Chempionlar zali banners */
+.cup-banner-card,
+.hoc-entry-banner {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.cup-banner-card::before,
+.hoc-entry-banner::before {
+  content: '';
+  position: absolute;
+  inset: -35%;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.55;
+  will-change: transform, opacity;
+  animation: motionAmbientMesh 9s ease-in-out infinite;
+}
+
+.cup-banner-ucl::before {
+  background: radial-gradient(circle at 28% 32%, rgba(25, 201, 255, 0.28), transparent 56%),
+              radial-gradient(circle at 76% 72%, rgba(21, 105, 255, 0.26), transparent 52%);
+}
+
+.cup-banner-challenge::before {
+  background: radial-gradient(circle at 26% 36%, rgba(45, 224, 138, 0.24), transparent 56%),
+              radial-gradient(circle at 78% 70%, rgba(124, 58, 237, 0.22), transparent 54%);
+  animation-delay: -3.2s;
+}
+
+.hoc-entry-banner::before {
+  background: radial-gradient(circle at 22% 45%, rgba(255, 183, 3, 0.24), transparent 54%),
+              radial-gradient(circle at 82% 55%, rgba(25, 201, 255, 0.18), transparent 54%);
+  animation-delay: -1.6s;
+}
+
+.cup-banner-card > *,
+.hoc-entry-banner > * {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes motionAmbientMesh {
+  0%, 100% {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+    opacity: 0.48;
+  }
+  50% {
+    transform: translate3d(5%, 4%, 0) scale(1.06);
+    opacity: 0.78;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   6. MATCHES & LIVE MATCH (Directional slide, VS/LIVE pulse, Neon score, Confetti)
+   -------------------------------------------------------------------------- */
+.motion-round-slide-right {
+  animation: motionRoundSlideRight 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.motion-round-slide-left {
+  animation: motionRoundSlideLeft 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes motionRoundSlideRight {
+  0% {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motionRoundSlideLeft {
+  0% {
+    opacity: 0;
+    transform: translate3d(-20px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Active VS badge gentle pulse */
+.match-score-badge.is-vs-active {
+  border-color: rgba(25, 201, 255, 0.36);
+  color: var(--cyan);
+  animation: motionVsPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes motionVsPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(25, 201, 255, 0.18);
+  }
+  50% {
+    transform: scale(1.04);
+    box-shadow: 0 0 14px rgba(25, 201, 255, 0.32);
+  }
+}
+
+/* Live indicator dot pulse */
+.live-dot-pulse {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff4d6d;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.live-dot-pulse::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 77, 109, 0.72);
+  animation: motionLiveRing 1.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes motionLiveRing {
+  0% {
+    transform: scale(0.7);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+/* Win / Loss / Draw soft neon score glow */
+.match-score-badge.score-win-glow {
+  color: #2de08a;
+  border-color: rgba(45, 224, 138, 0.48);
+  background: rgba(45, 224, 138, 0.12);
+  box-shadow: 0 0 14px rgba(45, 224, 138, 0.24);
+}
+
+.match-score-badge.score-loss-glow {
+  color: #ff6b86;
+  border-color: rgba(255, 77, 109, 0.45);
+  background: rgba(255, 77, 109, 0.11);
+  box-shadow: 0 0 14px rgba(255, 77, 109, 0.22);
+}
+
+.match-score-badge.score-draw-glow {
+  color: #19c9ff;
+  border-color: rgba(25, 201, 255, 0.42);
+  background: rgba(25, 201, 255, 0.1);
+  box-shadow: 0 0 12px rgba(25, 201, 255, 0.2);
+}
+
+/* Micro-confetti success burst (10 particles, 700ms GPU-only) */
+.motion-confetti-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 10080;
+  overflow: hidden;
+}
+
+.motion-confetti-dot {
+  position: fixed;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: motionConfettiBurst 700ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes motionConfettiBurst {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+  70% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--dx, 0px), var(--dy, -60px), 0) scale(0.3) rotate(var(--rot, 140deg));
+  }
+}
+
+/* --------------------------------------------------------------------------
+   7. PLAYOFF BRACKET (3D Floating Trophy + Progressive reveal + Winner glow)
+   -------------------------------------------------------------------------- */
+.ucl-trophy-stage {
+  position: relative;
+}
+
+.ucl-trophy-stage .ucl-trophy-svg {
+  will-change: transform;
+  animation: motionTrophyFloat 3.4s ease-in-out infinite;
+  filter: drop-shadow(0 10px 18px rgba(25, 201, 255, 0.28));
+}
+
+.arena-challenge .ucl-trophy-stage .ucl-trophy-svg {
+  filter: drop-shadow(0 10px 18px rgba(255, 183, 3, 0.3));
+}
+
+.ucl-trophy-stage .ucl-trophy-glow {
+  will-change: transform, opacity;
+  animation: motionTrophyHalo 3.4s ease-in-out infinite;
+}
+
+@keyframes motionTrophyFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) scale(1.025);
+  }
+}
+
+@keyframes motionTrophyHalo {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.52;
+  }
+  50% {
+    transform: scale(1.12);
+    opacity: 0.92;
+  }
+}
+
+.ucl-match-card.motion-bracket-reveal {
+  animation: motionBracketReveal 320ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger-delay, 0ms) both;
+}
+
+@keyframes motionBracketReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.ucl-team-row.is-winner {
+  position: relative;
+  box-shadow: inset 0 0 14px rgba(25, 201, 255, 0.26);
+}
+
+.arena-challenge .ucl-team-row.is-winner,
+.ucl-finalist-card.is-champion-slot {
+  box-shadow: 0 0 18px rgba(255, 183, 3, 0.28), inset 0 0 14px rgba(255, 183, 3, 0.16);
+}
+
+/* --------------------------------------------------------------------------
+   8. HALL OF CHAMPIONS ENHANCED (3D Tilt + Foil Shine + Floating Gold Particles)
+   -------------------------------------------------------------------------- */
+.hoc-hero-card.motion-tilt-card {
+  will-change: transform;
+  transform-style: preserve-3d;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hoc-foil-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  background: radial-gradient(
+    circle at var(--foil-x, 50%) var(--foil-y, 50%),
+    rgba(255, 234, 167, 0.34) 0%,
+    rgba(255, 183, 3, 0.14) 28%,
+    transparent 62%
+  );
+  transition: opacity 220ms ease;
+}
+
+.hoc-hero-card.is-tilting .hoc-foil-sheen {
+  opacity: 1;
+}
+
+.hoc-gold-sparks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.hoc-gold-spark {
+  position: absolute;
+  bottom: -6px;
+  left: var(--sx, 50%);
+  width: var(--sz, 3px);
+  height: var(--sz, 3px);
+  border-radius: 50%;
+  background: radial-gradient(circle, #fff3c4 0%, #ffb703 65%, transparent 100%);
+  opacity: 0;
+  will-change: transform, opacity;
+  animation: motionGoldFloat var(--dur, 5.5s) linear var(--del, 0s) infinite;
+}
+
+@keyframes motionGoldFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.6);
+  }
+  18% {
+    opacity: 0.72;
+  }
+  78% {
+    opacity: 0.45;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--drift, 10px), -145px, 0) scale(1.15);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   9. PROFILE & VIP (Black/Gold 5s Metallic Foil Sweep + GPU Stats Progress Bars)
+   -------------------------------------------------------------------------- */
+.vip-foil-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.vip-foil-sheen::after {
+  content: '';
+  position: absolute;
+  top: -20%;
+  left: 0;
+  width: 44%;
+  height: 140%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 232, 163, 0.06) 35%,
+    rgba(255, 215, 102, 0.24) 50%,
+    rgba(255, 232, 163, 0.06) 65%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 2;
+  transform: translate3d(-180%, 0, 0) skewX(-22deg);
+  will-change: transform;
+  animation: motionVipFoilSweep 5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes motionVipFoilSweep {
+  0%, 66% {
+    transform: translate3d(-180%, 0, 0) skewX(-22deg);
+  }
+  100% {
+    transform: translate3d(340%, 0, 0) skewX(-22deg);
+  }
+}
+
+.profile-stat-bars {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.profile-stat-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.profile-stat-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.profile-stat-bar-head strong {
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.profile-stat-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.profile-stat-bar-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  transition: transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.profile-stat-bar-fill.is-win {
+  background: linear-gradient(90deg, #10b981 0%, #2de08a 100%);
+}
+
+.profile-stat-bar-fill.is-goals {
+  background: linear-gradient(90deg, #1569ff 0%, #19c9ff 100%);
+}
+
+.profile-stat-bar-fill.is-filled {
+  transform: scaleX(var(--fill, 0));
+}
+
+/* --------------------------------------------------------------------------
+   10. ADMIN PANEL (KPI Count-Up, Pulse Dots, Sliding Sub-Tabs, Stagger, Collapse)
+   -------------------------------------------------------------------------- */
+.admin-pulse-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  position: relative;
+  flex-shrink: 0;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+.admin-pulse-dot.is-danger {
+  background: #ff4d6d;
+}
+
+.admin-pulse-dot.is-warn {
+  background: #ffb703;
+}
+
+.admin-pulse-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  opacity: 0.75;
+  animation: motionAdminPulseDot 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.admin-pulse-dot.is-danger::after {
+  border-color: rgba(255, 77, 109, 0.8);
+}
+
+.admin-pulse-dot.is-warn::after {
+  border-color: rgba(255, 183, 3, 0.82);
+}
+
+@keyframes motionAdminPulseDot {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.85;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+/* Admin sliding quick-tabs bar */
+.admin-sliding-tabs {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  background: rgba(16, 19, 30, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-sliding-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.admin-sliding-indicator {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: calc(100% - 8px);
+  border-radius: 9px;
+  background: linear-gradient(90deg, #1569ff 0%, #19c9ff 100%);
+  box-shadow: 0 3px 12px rgba(25, 201, 255, 0.34);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, width;
+  transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms ease;
+}
+
+.admin-sliding-indicator.is-ready {
+  opacity: 1;
+}
+
+.admin-sliding-tab-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: #9aa4b8;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+
+.admin-sliding-tab-btn.is-active {
+  color: #ffffff;
+}
+
+/* Staggered card reveal in Admin Hub & subviews */
+.motion-stagger-in {
+  animation: motionStaggerReveal 280ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger-delay, 0ms) both;
+}
+
+@keyframes motionStaggerReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Smooth 240ms card collapse on Approve / Reject / Delete */
+.motion-collapsing {
+  pointer-events: none !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  transform: translate3d(-12px, 0, 0) scale(0.95) !important;
+  max-height: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  border-top-width: 0 !important;
+  border-bottom-width: 0 !important;
+  transition:
+    opacity 220ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    max-height 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 240ms ease,
+    padding 240ms ease !important;
+}
+
+/* --------------------------------------------------------------------------
+   11. ACCESSIBILITY: PREFERS-REDUCED-MOTION
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .motion-view-enter,
+  .motion-row-waterfall,
+  .motion-round-slide-right,
+  .motion-round-slide-left,
+  .motion-stagger-in,
+  .ucl-match-card.motion-bracket-reveal,
+  .ucl-trophy-stage .ucl-trophy-svg,
+  .ucl-trophy-stage .ucl-trophy-glow,
+  .match-score-badge.is-vs-active,
+  .live-dot-pulse::after,
+  .admin-pulse-dot::after,
+  .table-data-row.rank-first::after,
+  .cup-banner-card::before,
+  .hoc-entry-banner::before,
+  .hoc-gold-spark,
+  .vip-foil-sheen::after,
+  .bottom-nav-bar .pill.on svg.i,
+  .bottom-nav-bar .pill.active svg.i,
+  .motion-tap-ripple,
+  .motion-confetti-dot,
+  .modal-overlay,
+  .modal-dialog,
+  .ui-toast {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .profile-stat-bar-fill {
+    transition: none !important;
+    transform: scaleX(var(--fill, 0)) !important;
+  }
+
+  .hoc-gold-sparks {
+    display: none !important;
+  }
+}

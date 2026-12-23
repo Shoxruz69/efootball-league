@@ -72,6 +72,8 @@ function renderClubBadgeHtml(clubName, size = 34, customColor = null) {
         src="${logoUrl}" 
         alt="${club.name}" 
         class="club-crest-img"
+        loading="lazy"
+        decoding="async"
         onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
       />
       <div class="club-circle-badge club-crest-fallback" style="display: none; background: ${color}; width: ${size}px; height: ${size}px;">

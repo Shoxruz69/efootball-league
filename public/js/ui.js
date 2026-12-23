@@ -602,6 +602,40 @@ const UI = {
   },
 
   /**
+   * Double-submit protection wrapper: disables button and shows inline mini-spinner
+   * while an async server action is in flight, then restores state cleanly.
+   * @param {HTMLElement|null} btn
+   * @param {Function} asyncFn
+   * @param {string|null} [loadingText=null]
+   */
+  async withButtonLock(btn, asyncFn, loadingText = null) {
+    if (btn && btn.dataset && btn.dataset.uiLock === '1') {
+      return undefined;
+    }
+    const prevHtml = btn ? btn.innerHTML : '';
+    const prevDisabled = btn ? Boolean(btn.disabled) : false;
+    if (btn) {
+      btn.dataset.uiLock = '1';
+      btn.disabled = true;
+      btn.classList.add('ui-btn-busy');
+      const labelHtml = loadingText
+        ? `<span>${this.escape(loadingText)}</span>`
+        : prevHtml;
+      btn.innerHTML = `<span class="ui-btn-inline-spinner" aria-hidden="true"></span>${labelHtml}`;
+    }
+    try {
+      return await asyncFn();
+    } finally {
+      if (btn) {
+        delete btn.dataset.uiLock;
+        btn.disabled = prevDisabled;
+        btn.classList.remove('ui-btn-busy');
+        btn.innerHTML = prevHtml;
+      }
+    }
+  },
+
+  /**
    * Render club logo image with automatic colored SVG monogram shield fallback on error or missing URL.
    */
   clubLogoHtml(logoUrl, clubName, color = '#19c9ff', size = 26, shortName = '') {
@@ -620,6 +654,7 @@ const UI = {
           width="${size}"
           height="${size}"
           loading="lazy"
+          decoding="async"
           onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';"
         />
         ${this.clubShieldSvgHtml(rawName, color, size, shortName, true)}

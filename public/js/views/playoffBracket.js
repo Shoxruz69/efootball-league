@@ -341,10 +341,16 @@ const PlayoffBracketView = {
     const hLose = isFinished && match.winner_side === 'away';
     const aLose = isFinished && match.winner_side === 'home';
 
+    const mid = String(match.id || '');
+    const stageDelay = mid.includes('R16') ? 40 : (mid.includes('QF') ? 140 : (mid.includes('SF') ? 220 : 280));
+    const idxNum = parseInt(mid.slice(-1), 10) || 1;
+    const delayMs = stageDelay + (idxNum - 1) * 28;
+
     return `
       <button
         type="button"
-        class="ucl-match-card theme-${theme} ${isShield ? 'is-shield' : ''} ${isEmpty ? 'is-empty-match' : ''} ${isBye ? 'is-bye-match' : ''} ${isWaitingQualifier ? 'is-tbd-match' : ''}"
+        class="ucl-match-card motion-bracket-reveal theme-${theme} ${isShield ? 'is-shield' : ''} ${isEmpty ? 'is-empty-match' : ''} ${isBye ? 'is-bye-match' : ''} ${isWaitingQualifier ? 'is-tbd-match' : ''}"
+        style="--stagger-delay: ${delayMs}ms;"
         id="playoffMatch_${this.escape(match.id)}"
         data-match-id="${this.escape(match.id)}"
         onclick="PlayoffBracketView.openMatchModal('${this.escape(match.id)}')"

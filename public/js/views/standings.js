@@ -676,7 +676,7 @@ const StandingsView = {
           <span class="col-num-mp ${p.played === 0 ? 'dimmed-zero' : ''}">${p.played || 0}</span>
           <span class="col-num-f ${p.goals_for === 0 ? 'dimmed-zero' : ''}">${p.goals_for || 0}</span>
           <span class="col-num-a ${p.goals_against === 0 ? 'dimmed-zero' : ''}">${p.goals_against || 0}</span>
-          <span class="${gdClass}">${gdText}</span>
+          <span class="${gdClass}" data-count-gd="${gd}">${gdText}</span>
         `;
       } else {
         statCells = `
@@ -684,7 +684,7 @@ const StandingsView = {
           <span class="col-num-w ${p.won === 0 ? 'dimmed-zero' : ''}">${p.won || 0}</span>
           <span class="col-num-d ${p.drawn === 0 ? 'dimmed-zero' : ''}">${p.drawn || 0}</span>
           <span class="col-num-l ${p.lost === 0 ? 'dimmed-zero' : ''}">${p.lost || 0}</span>
-          <span class="${gdClass}">${gdText}</span>
+          <span class="${gdClass}" data-count-gd="${gd}">${gdText}</span>
         `;
       }
 
@@ -711,11 +711,15 @@ const StandingsView = {
         ? `${vipBadgeHtml}${titlesHtml}`
         : '';
 
+      const waterfallCls = index < 12 ? 'motion-row-waterfall' : '';
+      const waterfallStyle = index < 12 ? `style="--stagger-delay: ${index * 28}ms;"` : '';
+
       return `
         <div
-          class="table-data-row table-row-clickable ${colClass} ${zoneClass} ${isFirst ? 'rank-first' : ''} ${isMe ? 'is-current-user' : ''} ${isVipRow ? 'row-vip-gold' : ''} ${isWithdrawn ? 'is-withdrawn-row' : ''} ${isVacant ? 'is-vacant-row' : ''} ${hasChanged ? 'flash-update' : ''}"
+          class="table-data-row table-row-clickable ${colClass} ${zoneClass} ${waterfallCls} ${isFirst ? 'rank-first' : ''} ${isMe ? 'is-current-user' : ''} ${isVipRow ? 'row-vip-gold' : ''} ${isWithdrawn ? 'is-withdrawn-row' : ''} ${isVacant ? 'is-vacant-row' : ''} ${hasChanged ? 'flash-update' : ''}"
           id="${rowId}"
           data-key="${rowId}"
+          ${waterfallStyle}
           role="button"
           tabindex="0"
           onclick="${isVacant && !this.isRegisteredPlayer() ? `RegisterModal.openClaimVacantModal(${pid})` : `StandingsView.openPlayerProfile(${pid})`}"
@@ -744,13 +748,29 @@ const StandingsView = {
             </span>
           </span>
           ${statCells}
-          <span class="col-num-pts">${p.points || 0}</span>
+          <span class="col-num-pts" data-count-pts="${p.points || 0}">${p.points || 0}</span>
         </div>
       `;
     }).join('');
 
     if (animateFlip && this.previousPositions.size > 0) {
       this.applyFlipAnimation();
+    }
+
+    // Smooth 450ms Count-Up on Points (O) and Goal Diff (+/-)
+    if (window.Motion && typeof Motion.countUp === 'function') {
+      const ptsEls = bodyContainer.querySelectorAll('.col-num-pts[data-count-pts]');
+      ptsEls.forEach((el, idx) => {
+        if (idx >= 14) return;
+        const val = parseInt(el.getAttribute('data-count-pts') || '0', 10);
+        if (val !== 0) Motion.countUp(el, val, { duration: 450 });
+      });
+      const gdEls = bodyContainer.querySelectorAll('.col-num-gd[data-count-gd]');
+      gdEls.forEach((el, idx) => {
+        if (idx >= 14) return;
+        const val = parseInt(el.getAttribute('data-count-gd') || '0', 10);
+        if (val !== 0) Motion.countUp(el, val, { duration: 450, signed: true });
+      });
     }
   },
 

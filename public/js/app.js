@@ -31,6 +31,7 @@ const App = {
   _subGateActive: false,
   _lastSubStatus: null,
   _pendingBoot: null,
+  _prefetchScheduled: false,
 
   async init() {
     this.initialized = true;
@@ -229,6 +230,43 @@ const App = {
         }
       }, 400);
     }
+
+    // 6. Schedule silent background prefetch 500ms after initial view mounts (0ms future tab switches)
+    this.scheduleCorePrefetch();
+  },
+
+  scheduleCorePrefetch() {
+    if (this._prefetchScheduled) return;
+    this._prefetchScheduled = true;
+
+    const trigger = () => {
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => this.prefetchCoreViews(), { timeout: 1500 });
+      } else {
+        this.prefetchCoreViews();
+      }
+    };
+    setTimeout(trigger, 500);
+  },
+
+  prefetchCoreViews() {
+    if (!window.API) return;
+    const code = this.activeLeagueCode || this.getOwnLeagueCode() || 'A';
+    const silentOpts = { silent: true };
+
+    const jobs = [
+      API.getLeagueMatches(code, {}, silentOpts),
+      API.getMyProfile(null, silentOpts),
+      API.getHallOfChampions(silentOpts),
+      API.getLeagues(silentOpts)
+    ];
+
+    if (this.isEffectiveAdmin()) {
+      jobs.push(API.checkAdminAuth(silentOpts));
+      jobs.push(API.adminGetOverview(code, silentOpts));
+    }
+
+    Promise.allSettled(jobs).catch(() => {});
   },
 
   isRealAdmin() {
@@ -240,6 +278,7 @@ const App = {
   },
 
   async refreshAll(targetView = null) {
+    window.API?.invalidateCache();
     try {
       await this.checkUserRegistration();
     } catch (e) { }
@@ -512,14 +551,22 @@ const App = {
     // Toggle main 3-tab bottom nav vs dedicated Admin Panel chrome
     this.updateChrome(viewName);
 
-    // Update bottom nav active state (.on) for standard 3 tabs
+    // Update bottom nav active state (.on) for standard 3 tabs + Liquid sliding pill
     const navHighlight = (viewName === 'playoffs' || viewName === 'hall_of_champions') ? 'standings' : viewName;
     document.querySelectorAll('#bottomNav .pill').forEach(tab => {
       tab.classList.toggle('on', tab.getAttribute('data-view') === navHighlight);
     });
+    try {
+      window.Motion?.updateLiquidNav(navHighlight);
+    } catch (e) { }
 
     const content = document.getElementById('mainContent');
     if (!content) return;
+
+    // 60fps blur-fade + 12px spring view transition
+    content.classList.remove('motion-view-enter');
+    void content.offsetWidth;
+    content.classList.add('motion-view-enter');
 
     try {
       window.TelegramService?.haptic('selection');
@@ -737,6 +784,9 @@ const App = {
 
   handleWebSocketMessage(msg) {
     const t = msg?.type;
+    if (!t) return;
+    // Invalidate SWR cache immediately on server push events
+    window.API?.invalidateCache();
     if (
       t === 'standings_updated' ||
       t === 'participants_updated' ||
@@ -778,11 +828,14 @@ const App = {
   },
 
   refreshStandings() {
+    window.API?.invalidateCache('/standings');
+    window.API?.invalidateCache('/leagues');
     try { window.TelegramService?.haptic('medium'); } catch (e) { }
     if (window.StandingsView) StandingsView.loadData();
   },
 
   refreshMatches() {
+    window.API?.invalidateCache('/matches');
     try { window.TelegramService?.haptic('medium'); } catch (e) { }
     if (window.MatchesView) MatchesView.loadMatches();
   },

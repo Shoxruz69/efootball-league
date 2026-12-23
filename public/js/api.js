@@ -1,11 +1,45 @@
 /**
- * eFootball League API Client with Timeout, Safe Error Handling & Auto-Retry
+ * eFootball League API Client with Smart SWR Cache, Deduplication, Timeout & Auto-Retry
  */
 const API = {
   baseUrl: '',
-  REQUEST_TIMEOUT_MS: 28000,
+  REQUEST_TIMEOUT_MS: 12000,
   COLD_START_NOTICE_MS: 4000,
+  CACHE_TTL_MS: 45000,
+  STALE_MAX_AGE_MS: 300000,
+  REVALIDATE_MIN_AGE_MS: 2000,
   _slowRequestsCount: 0,
+  _getCache: new Map(),
+  _inFlight: new Map(),
+  _cacheEpoch: 0,
+
+  _cacheKey(endpoint) {
+    const mode = window.App?.playerPreviewMode === true ? 'preview' : 'real';
+    const lang = window.I18n?.getLang ? window.I18n.getLang() : 'uz';
+    return `${mode}|${lang}|${endpoint}`;
+  },
+
+  invalidateCache(prefix = null) {
+    this._cacheEpoch += 1;
+    if (!prefix) {
+      this._getCache.clear();
+      return;
+    }
+    const needle = String(prefix);
+    for (const key of Array.from(this._getCache.keys())) {
+      if (key.includes(needle)) {
+        this._getCache.delete(key);
+      }
+    }
+  },
+
+  getCacheStats() {
+    return {
+      entries: this._getCache.size,
+      inFlight: this._inFlight.size,
+      epoch: this._cacheEpoch
+    };
+  },
 
   getHeaders(endpoint = '') {
     const headers = {};
@@ -37,7 +71,9 @@ const API = {
     return headers;
   },
 
-  async request(endpoint, options = {}, retries = 1) {
+  async _fetchNetwork(endpoint, options = {}, retries = 1, meta = {}) {
+    const { silent = false, cacheKey = null, startEpoch = this._cacheEpoch } = meta;
+    const method = String(options.method || 'GET').toUpperCase();
     const url = `${this.baseUrl}${endpoint}`;
     const headers = {
       ...this.getHeaders(endpoint),
@@ -48,20 +84,20 @@ const API = {
       headers['Content-Type'] = 'application/json';
     }
 
-    // 28-second timeout for Render Free Tier cold starts
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), this.REQUEST_TIMEOUT_MS);
+    const timeoutMs = Number(options.timeoutMs) || this.REQUEST_TIMEOUT_MS;
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    // Show waking message if loading takes longer than 4 seconds
+    // Show waking message if visible request takes longer than 4 seconds
     let markedSlow = false;
-    const coldStartTimer = setTimeout(() => {
+    const coldStartTimer = !silent ? setTimeout(() => {
       markedSlow = true;
       this._slowRequestsCount += 1;
       try { window.UI?.showColdStartBanner(); } catch (e) {}
-    }, this.COLD_START_NOTICE_MS);
+    }, this.COLD_START_NOTICE_MS) : null;
 
     const clearSlowState = () => {
-      clearTimeout(coldStartTimer);
+      if (coldStartTimer) clearTimeout(coldStartTimer);
       if (markedSlow) {
         markedSlow = false;
         this._slowRequestsCount = Math.max(0, this._slowRequestsCount - 1);
@@ -71,12 +107,28 @@ const API = {
       }
     };
 
+    const canKeepalive = Boolean(
+      options.keepalive !== false &&
+      !(options.body instanceof FormData) &&
+      (!options.body || (typeof options.body === 'string' && options.body.length < 48000))
+    );
+
+    const fetchOptions = {
+      ...options,
+      method,
+      headers,
+      signal: controller.signal
+    };
+    delete fetchOptions.forceRefresh;
+    delete fetchOptions.skipCache;
+    delete fetchOptions.silent;
+    delete fetchOptions.timeoutMs;
+    if (canKeepalive) {
+      fetchOptions.keepalive = true;
+    }
+
     try {
-      const response = await fetch(url, {
-        ...options,
-        headers,
-        signal: controller.signal
-      });
+      const response = await fetch(url, fetchOptions);
       clearTimeout(timeoutId);
       clearSlowState();
 
@@ -103,20 +155,30 @@ const API = {
         throw apiErr;
       }
 
+      // Store GET response in SWR RAM cache only if no mutation invalidated cache mid-flight
+      if (method === 'GET' && cacheKey && startEpoch === this._cacheEpoch) {
+        this._getCache.set(cacheKey, { data, ts: Date.now() });
+      }
+
+      // Auto-invalidate GET caches after every successful mutating request
+      if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
+        this.invalidateCache();
+      }
+
       return data;
     } catch (err) {
       clearTimeout(timeoutId);
       clearSlowState();
 
       // Auto-retry once on network or abort timeout errors
-      if (retries > 0 && (err.name === 'AbortError' || err.message.includes('fetch') || err.message.includes('Failed to fetch'))) {
+      if (!silent && retries > 0 && (err.name === 'AbortError' || String(err.message || '').includes('fetch') || String(err.message || '').includes('Failed to fetch'))) {
         console.warn(`[API Retry] ${endpoint} qayta urinilmoqda...`);
-        await new Promise(r => setTimeout(r, 1500));
-        return this.request(endpoint, options, retries - 1);
+        await new Promise(r => setTimeout(r, 1200));
+        return this._fetchNetwork(endpoint, options, retries - 1, meta);
       }
 
       const isPt = window.I18n?.getLang?.() === 'pt';
-      let errorMsg = err.message;
+      let errorMsg = err.message || 'Server xatosi';
       if (err.name === 'AbortError') {
         errorMsg = isPt
           ? 'Tempo esgotado ao aguardar o servidor (Timeout). Tente novamente em instantes.'
@@ -129,11 +191,71 @@ const API = {
 
       const wrappedErr = new Error(errorMsg);
       if (err.status) wrappedErr.status = err.status;
-      if (err.status !== 401) {
+      if (!silent && err.status !== 401) {
         console.error(`API Xatosi (${endpoint}):`, errorMsg);
       }
       throw wrappedErr;
     }
+  },
+
+  _startTrackedGet(endpoint, options, retries, cacheKey, silent = false) {
+    if (this._inFlight.has(cacheKey)) {
+      return this._inFlight.get(cacheKey);
+    }
+    const startEpoch = this._cacheEpoch;
+    const p = this._fetchNetwork(endpoint, options, retries, {
+      silent,
+      cacheKey,
+      startEpoch
+    }).finally(() => {
+      if (this._inFlight.get(cacheKey) === p) {
+        this._inFlight.delete(cacheKey);
+      }
+    });
+    this._inFlight.set(cacheKey, p);
+    return p;
+  },
+
+  async request(endpoint, options = {}, retries = 1) {
+    const method = String(options?.method || 'GET').toUpperCase();
+    const forceRefresh = Boolean(options?.forceRefresh);
+    const skipCache = Boolean(options?.skipCache);
+    const silent = Boolean(options?.silent);
+
+    if (method === 'GET' && !skipCache) {
+      const cacheKey = this._cacheKey(endpoint);
+      const cached = this._getCache.get(cacheKey);
+
+      if (cached && !forceRefresh) {
+        const age = Date.now() - cached.ts;
+        const withinSwrWindow = age < this.STALE_MAX_AGE_MS;
+        if (withinSwrWindow) {
+          // 0ms SWR hit: return cached payload immediately, silently revalidate in background
+          if (age >= this.REVALIDATE_MIN_AGE_MS && !this._inFlight.has(cacheKey)) {
+            this._startTrackedGet(endpoint, { ...options, method: 'GET' }, 0, cacheKey, true).catch(() => {});
+          }
+          return cached.data;
+        }
+      }
+
+      if (forceRefresh) {
+        const startEpoch = this._cacheEpoch;
+        return this._fetchNetwork(endpoint, { ...options, method: 'GET' }, retries, {
+          silent,
+          cacheKey,
+          startEpoch
+        });
+      }
+
+      // Deduplicate simultaneous identical GET requests
+      return this._startTrackedGet(endpoint, { ...options, method: 'GET' }, retries, cacheKey, silent);
+    }
+
+    return this._fetchNetwork(endpoint, { ...options, method }, retries, {
+      silent,
+      cacheKey: null,
+      startEpoch: this._cacheEpoch
+    });
   },
 
   // League & 4 Divisions (A, B, C, D)
@@ -144,24 +266,24 @@ const API = {
     params.set('lang', lang);
     return this.request(`/api/league/current?${params.toString()}`);
   },
-  getLeagues() {
-    return this.request('/api/leagues');
+  getLeagues(opts = {}) {
+    return this.request('/api/leagues', opts);
   },
-  getLeagueClubs(code = 'A') {
-    return this.request(`/api/leagues/${encodeURIComponent(code)}/clubs`);
+  getLeagueClubs(code = 'A', opts = {}) {
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/clubs`, opts);
   },
-  getLeagueStandings(code = 'A') {
-    return this.request(`/api/leagues/${encodeURIComponent(code)}/standings`);
+  getLeagueStandings(code = 'A', opts = {}) {
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/standings`, opts);
   },
-  getLeagueContacts(code = 'A') {
-    return this.request(`/api/leagues/${encodeURIComponent(code)}/contacts`);
+  getLeagueContacts(code = 'A', opts = {}) {
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/contacts`, opts);
   },
-  getLeagueScorers(code = 'A') {
-    return this.request(`/api/leagues/${encodeURIComponent(code)}/scorers`);
+  getLeagueScorers(code = 'A', opts = {}) {
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/scorers`, opts);
   },
-  getLeagueMatches(code = 'A', params = {}) {
+  getLeagueMatches(code = 'A', params = {}, opts = {}) {
     const query = new URLSearchParams(params).toString();
-    return this.request(`/api/leagues/${encodeURIComponent(code)}/matches${query ? '?' + query : ''}`);
+    return this.request(`/api/leagues/${encodeURIComponent(code)}/matches${query ? '?' + query : ''}`, opts);
   },
   getRules() {
     const lang = window.I18n?.getLang ? I18n.getLang() : 'uz';
@@ -191,9 +313,9 @@ const API = {
       })
     });
   },
-  getMyProfile(leagueCode = null) {
+  getMyProfile(leagueCode = null, opts = {}) {
     const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
-    return this.request(`/api/participants/me${q}`);
+    return this.request(`/api/participants/me${q}`, opts);
   },
   register(data) {
     return this.request('/api/participants/register', {
@@ -373,8 +495,8 @@ const API = {
   getH2H(p1, p2) {
     return this.request(`/api/stats/h2h?p1=${p1}&p2=${p2}`);
   },
-  getHallOfChampions() {
-    return this.request('/api/hall-of-champions');
+  getHallOfChampions(opts = {}) {
+    return this.request('/api/hall-of-champions', opts);
   },
 
   getRoundMatches(round) {
@@ -409,11 +531,11 @@ const API = {
   adminLogout() {
     return this.request('/api/admin/logout', { method: 'POST' });
   },
-  checkAdminAuth() {
-    return this.request('/api/admin/auth/check');
+  checkAdminAuth(opts = {}) {
+    return this.request('/api/admin/auth/check', opts);
   },
-  adminGetOverview(leagueCode = 'A') {
-    return this.request(`/api/admin/overview?league=${encodeURIComponent(leagueCode || 'A')}`);
+  adminGetOverview(leagueCode = 'A', opts = {}) {
+    return this.request(`/api/admin/overview?league=${encodeURIComponent(leagueCode || 'A')}`, opts);
   },
   adminGetSlots(leagueCode = 'A') {
     return this.request(`/api/admin/slots?league=${encodeURIComponent(leagueCode || 'A')}`);
