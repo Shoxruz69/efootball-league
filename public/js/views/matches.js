@@ -224,8 +224,13 @@ const MatchesView = {
   },
 
   async render(container) {
-    const code = (window.App && App.activeLeagueCode) ? App.activeLeagueCode : 'A';
+    const myLeagueCode = window.App?.currentUser?.league_code;
     const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
+    const code = isAdmin
+      ? (window.App?.activeLeagueCode || 'A')
+      : (myLeagueCode || window.App?.activeLeagueCode || 'A');
+    const hasCached = Boolean(window.API?.getCachedMatches && API.getCachedMatches(code));
+
     container.innerHTML = `
       <section class="view-section">
         <div class="view-header">
@@ -246,17 +251,19 @@ const MatchesView = {
 
         <!-- Round Selector Chips (shown for Admins or multi-round view) -->
         <div class="chips-scroll-bar" id="roundChipsBar">
-          <div style="color: var(--muted); font-size: 13px; padding: 6px;">${this.escape(this.tr('ui.matches.loadingRounds', 'Turlar yuklanmoqda...'))}</div>
+          ${hasCached ? '' : `<div style="color: var(--muted); font-size: 13px; padding: 6px;">${this.escape(this.tr('ui.matches.loadingRounds', 'Turlar yuklanmoqda...'))}</div>`}
         </div>
 
         <!-- Matches List -->
         <div class="matches-list" id="matchesList">
-          <div style="padding: 32px 16px; text-align: center;">
-            <div class="spinner"></div>
-            <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
-              ${this.escape(this.tr('ui.matches.loadingMatches', "O'yinlar yuklanmoqda..."))}
+          ${hasCached ? '' : `
+            <div style="padding: 32px 16px; text-align: center;">
+              <div class="spinner"></div>
+              <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
+                ${this.escape(this.tr('ui.matches.loadingMatches', "O'yinlar yuklanmoqda..."))}
+              </div>
             </div>
-          </div>
+          `}
         </div>
       </section>
     `;
@@ -267,6 +274,7 @@ const MatchesView = {
   switchLeague(code) {
     if (!['A', 'B', 'C', 'D'].includes(code)) return;
     if (window.App) App.setActiveLeague(code);
+    try { window.UISound?.tab(); } catch (e) {}
     this.currentRound = null;
     document.querySelectorAll('#matchesLeagueSwitcher .league-tab-btn').forEach(b => {
       b.classList.toggle('active', b.getAttribute('data-league-code') === code);
@@ -285,8 +293,49 @@ const MatchesView = {
       ? (window.App?.activeLeagueCode || 'A')
       : (myLeagueCode || window.App?.activeLeagueCode || 'A');
 
+    // 0ms Synchronous Cache-First Render (no spinner flash on tab switch)
+    const cachedData = window.API?.getCachedMatches ? API.getCachedMatches(activeCode) : null;
+    if (cachedData) {
+      const cachedHash = API.hashPayload(cachedData);
+      this.applyMatchesPayload(cachedData, activeCode, { listContainer, chipsBar, subEl, fromCache: true });
+
+      // Silent background revalidation; update DOM ONLY if payload changed
+      API.getLeagueMatches(activeCode, {}, { forceRefresh: true, silent: true }).then((freshData) => {
+        if (window.App?.currentView !== 'matches') return;
+        const freshHash = API.hashPayload(freshData);
+        if (freshHash !== cachedHash && document.getElementById('matchesList')) {
+          this.applyMatchesPayload(freshData, activeCode, {
+            listContainer: document.getElementById('matchesList'),
+            chipsBar: document.getElementById('roundChipsBar'),
+            subEl: document.getElementById('matchesSubtitle'),
+            fromCache: true
+          });
+        }
+      }).catch(() => {});
+      return;
+    }
+
     try {
       const data = await API.getLeagueMatches(activeCode);
+      if (window.App?.currentView !== 'matches') return;
+      this.applyMatchesPayload(data, activeCode, { listContainer, chipsBar, subEl, fromCache: false });
+    } catch (err) {
+      console.error('Matches loading error:', err);
+      if (listContainer) {
+        listContainer.innerHTML = `
+          <div class="state-box">
+            <h3 style="color: var(--loss);">${this.escape(this.tr('ui.matches.loadError', "O'yinlarni yuklab bo'lmadi"))}</h3>
+            <p>${this.escape(err.message || this.tr('ui.common.serverError', 'Serverga ulanish xatosi'))}</p>
+            <button class="pill" onclick="MatchesView.loadMatches()" type="button">
+              ${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}
+            </button>
+          </div>
+        `;
+      }
+    }
+  },
+
+  applyMatchesPayload(data, activeCode, { listContainer, chipsBar, subEl, fromCache = false } = {}) {
       const matches = (data && Array.isArray(data.matches)) ? data.matches : [];
       const postponedMatches = (data && Array.isArray(data.postponedMatches)) ? data.postponedMatches : [];
       const rounds = (data && Array.isArray(data.rounds)) ? data.rounds : [];
@@ -589,7 +638,9 @@ const MatchesView = {
 
           const hasScreenshot = Boolean(m.screenshot_url);
           const isJustConfirmed = this.lastConfirmedMatchId === m.id;
-          const animDelay = idx * 60;
+          const animStyle = (!fromCache && idx < 8)
+            ? `animation: viewFadeIn 190ms ease-out ${idx * 20}ms both;`
+            : '';
 
           const homeTitle = m.home_club_name || m.home_player_name || this.tr('ui.common.home', 'Mezbon');
           const awayTitle = m.away_club_name || m.away_player_name || this.tr('ui.common.away', 'Mehmon');
@@ -684,7 +735,7 @@ const MatchesView = {
           const youSuffix = ` ${this.tr('ui.common.youParen', '(Siz)')}`;
 
           return `
-            <div style="display:flex;flex-direction:column;gap:8px;animation: viewFadeIn 280ms ease-out ${animDelay}ms both;">
+            <div style="display:flex;flex-direction:column;gap:8px;${animStyle}">
               <button 
                 class="match-card ${isJustConfirmed ? 'card-success-pulse' : ''}" 
                 onclick="MatchesView.openMatchModal(${m.id})" 
@@ -741,21 +792,6 @@ const MatchesView = {
           listContainer.classList.add(slideCls);
         }
       }
-
-    } catch (err) {
-      console.error('Matches loading error:', err);
-      if (listContainer) {
-        listContainer.innerHTML = `
-          <div class="state-box">
-            <h3 style="color: var(--loss);">${this.escape(this.tr('ui.matches.loadError', "O'yinlarni yuklab bo'lmadi"))}</h3>
-            <p>${this.escape(err.message || this.tr('ui.common.serverError', 'Serverga ulanish xatosi'))}</p>
-            <button class="pill" onclick="MatchesView.loadMatches()" type="button">
-              ${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}
-            </button>
-          </div>
-        `;
-      }
-    }
   },
 
   selectRound(roundNum) {
@@ -765,7 +801,7 @@ const MatchesView = {
       this._roundSlideDir = next > prev ? 'right' : 'left';
     }
     this.currentRound = next;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.UISound?.tab(); } catch (e) {}
     this.loadMatches();
   },
 
@@ -1355,7 +1391,7 @@ const MatchesView = {
 
       this.closeModal();
       await this.loadMatches();
-      try { window.Motion?.burstSuccess(document.getElementById('matchesListContainer')); } catch (e) {}
+      try { window.Motion?.burstSuccess(document.getElementById('matchesList')); } catch (e) {}
       if (window.App && typeof window.App.refreshStandings === 'function') {
         window.App.refreshStandings();
       }
@@ -1458,7 +1494,7 @@ const MatchesView = {
 
       this.closeModal();
       await this.loadMatches();
-      try { window.Motion?.burstSuccess(document.getElementById('matchesListContainer')); } catch (e) {}
+      try { window.Motion?.burstSuccess(document.getElementById('matchesList')); } catch (e) {}
       UI.toast(this.tr('ui.matches.modalResultSentToast', "Natija muvaffaqiyatli kiritildi! Raqib tasdiqlashi uchun yuborildi."), 'success', 4200);
 
     } catch (err) {
@@ -1486,7 +1522,7 @@ const MatchesView = {
       this.lastConfirmedMatchId = matchId;
       this.closeModal();
       await this.loadMatches();
-      try { window.Motion?.burstSuccess(document.querySelector('.card-success-pulse') || document.getElementById('matchesListContainer')); } catch (e) {}
+      try { window.Motion?.burstSuccess(document.querySelector('.card-success-pulse') || document.getElementById('matchesList')); } catch (e) {}
 
       if (window.App) App.refreshStandings();
       UI.toast(this.tr('ui.matches.modalConfirmSuccess', 'Uchrashuv natijasi rasman tasdiqlandi!'), 'success', 4200);

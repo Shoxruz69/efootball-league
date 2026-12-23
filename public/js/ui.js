@@ -63,6 +63,10 @@ const UI = {
     toastEl.appendChild(textEl);
     container.appendChild(toastEl);
 
+    if (safeType === 'success') {
+      try { window.UISound?.success(); } catch (e) {}
+    }
+
     let dismissed = false;
     const dismiss = () => {
       if (dismissed) return;
@@ -326,6 +330,7 @@ const UI = {
    */
   modal(id, bodyHtml, { maxWidth = '440px' } = {}) {
     this.closeModal(id);
+    try { window.UISound?.tap(); } catch (e) {}
     const html = `
       <div class="modal-overlay ui-custom-modal" id="${this.escape(id)}" onclick="if(event.target===this) UI.closeModal('${this.escape(id)}')">
         <div class="modal-dialog" style="max-width: ${this.escape(maxWidth)}; width: 94%;">
@@ -401,7 +406,9 @@ const UI = {
     'share-2': '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" x2="15.42" y1="13.51" y2="17.49"/><line x1="15.41" x2="8.59" y1="6.51" y2="10.49"/>',
     history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
     'chevron-right': '<path d="m9 18 6-6-6-6"/>',
-    sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/>'
+    sparkles: '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/>',
+    'volume-2': '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>',
+    'volume-x': '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/>'
   },
 
   /**

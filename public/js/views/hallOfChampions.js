@@ -26,11 +26,7 @@ const HallOfChampionsView = {
 
   hapticLight() {
     try {
-      if (window.Telegram?.WebApp?.HapticFeedback?.impactOccurred) {
-        window.Telegram.WebApp.HapticFeedback.impactOccurred('light');
-      } else if (window.TelegramService?.haptic) {
-        window.TelegramService.haptic('selection');
-      }
+      window.UISound?.tap();
     } catch (e) {}
   },
 
@@ -109,9 +105,32 @@ const HallOfChampionsView = {
   async render(container) {
     this._container = container;
     this.bindBackButton();
-    this.loading = true;
     this.error = null;
 
+    // 0ms Synchronous Cache-First Render (zero skeleton flash on repeat open)
+    const cached = window.API?.getCachedHallOfChampions ? API.getCachedHallOfChampions() : null;
+    if (cached && cached.success) {
+      this.data = cached;
+      this.loading = false;
+      if (Array.isArray(this.data.history) && this.data.history.length > 0 && this.expandedSeasons.size === 0) {
+        this.expandedSeasons.add(String(this.data.history[0].season || '0'));
+      }
+      const cachedHash = API.hashPayload(cached);
+      this.paint(true);
+
+      // Silent background revalidation; repaint ONLY if changed
+      API.getHallOfChampions({ forceRefresh: true, silent: true }).then((fresh) => {
+        if (window.App?.currentView !== 'hall_of_champions' || !this._container) return;
+        const normalized = fresh && fresh.success ? fresh : null;
+        if (normalized && API.hashPayload(normalized) !== cachedHash) {
+          this.data = normalized;
+          this.paint(true);
+        }
+      }).catch(() => {});
+      return;
+    }
+
+    this.loading = true;
     container.innerHTML = this.renderShellHtml(true);
     await this.loadData();
   },
@@ -127,7 +146,6 @@ const HallOfChampionsView = {
         current: { ucl: null, challenge: null, leagues: [] },
         history: []
       };
-      // Expand most recent archived season by default if history exists
       if (Array.isArray(this.data.history) && this.data.history.length > 0 && this.expandedSeasons.size === 0) {
         this.expandedSeasons.add(String(this.data.history[0].season || '0'));
       }
@@ -136,48 +154,21 @@ const HallOfChampionsView = {
       this.error = err.message || this.tr('ui.hall.loadError', "Chempionlar zalini yuklab bo'lmadi");
     } finally {
       this.loading = false;
-      this.paint();
+      this.paint(false);
     }
   },
 
-  paint() {
+  paint(fromCache = false) {
     if (!this._container) return;
+    this._fromCache = Boolean(fromCache);
     this._championIndex.clear();
     this._container.innerHTML = this.renderShellHtml(false);
-    this.enhanceHeroMotion();
-  },
-
-  enhanceHeroMotion() {
-    if (!window.Motion || typeof Motion.attachTilt !== 'function') return;
-    const heroEl = document.querySelector('#hocPanelContainer .hoc-hero-card');
-    if (heroEl) {
-      Motion.attachTilt(heroEl, 6);
-    }
-  },
-
-  renderGoldSparksHtml() {
-    const specs = [
-      { sx: '12%', sz: '2.5px', dur: '5.4s', del: '0s', drift: '8px' },
-      { sx: '24%', sz: '3px', dur: '6.2s', del: '-1.8s', drift: '-10px' },
-      { sx: '36%', sz: '2px', dur: '4.9s', del: '-3.1s', drift: '12px' },
-      { sx: '48%', sz: '3.5px', dur: '6.8s', del: '-0.9s', drift: '-7px' },
-      { sx: '60%', sz: '2.5px', dur: '5.7s', del: '-2.4s', drift: '9px' },
-      { sx: '71%', sz: '3px', dur: '6.1s', del: '-4.2s', drift: '-11px' },
-      { sx: '82%', sz: '2px', dur: '5.2s', del: '-1.3s', drift: '6px' },
-      { sx: '90%', sz: '3px', dur: '6.5s', del: '-3.7s', drift: '-8px' },
-      { sx: '18%', sz: '2px', dur: '5.9s', del: '-2.9s', drift: '10px' }
-    ];
-    return `
-      <div class="hoc-gold-sparks" aria-hidden="true">
-        ${specs.map(s => `<span class="hoc-gold-spark" style="--sx:${s.sx};--sz:${s.sz};--dur:${s.dur};--del:${s.del};--drift:${s.drift};"></span>`).join('')}
-      </div>
-    `;
   },
 
   switchTab(tab) {
     const next = tab === 'history' ? 'history' : 'current';
     if (next === this.activeTab && !this.loading) return;
-    this.hapticLight();
+    try { window.UISound?.tab(); } catch (e) {}
     this.activeTab = next;
 
     const indicator = document.getElementById('hocTabIndicator');
@@ -195,12 +186,8 @@ const HallOfChampionsView = {
       this._championIndex.clear();
       panel.classList.remove('hoc-panel-enter');
       panel.innerHTML = next === 'history' ? this.renderHistoryTabHtml() : this.renderCurrentTabHtml();
-      // Trigger GPU cross-fade + 8px slide cleanly
       void panel.offsetWidth;
       panel.classList.add('hoc-panel-enter');
-      if (next === 'current') {
-        this.enhanceHeroMotion();
-      }
     }
   },
 
@@ -345,9 +332,7 @@ const HallOfChampionsView = {
 
     if (!ucl) {
       return `
-        <div class="hoc-hero-card hoc-stagger is-pending" style="--delay: 0ms;">
-          <div class="hoc-hero-border-glow" aria-hidden="true"></div>
-          ${this.renderGoldSparksHtml()}
+        <div class="hoc-hero-card ${this._fromCache ? '' : 'hoc-stagger'} is-pending" style="--delay: 0ms;">
           ${silhouetteSvg}
           <div class="hoc-hero-top">
             <span class="hoc-gold-pill">
@@ -382,12 +367,10 @@ const HallOfChampionsView = {
     return `
       <button
         type="button"
-        class="hoc-hero-card hoc-stagger hoc-pressable"
+        class="hoc-hero-card ${this._fromCache ? '' : 'hoc-stagger'} hoc-pressable"
         style="--delay: 0ms;"
         onclick="HallOfChampionsView.openChampionModal('${tapKey}')"
       >
-        <div class="hoc-hero-border-glow" aria-hidden="true"></div>
-        ${this.renderGoldSparksHtml()}
         ${silhouetteSvg}
         <div class="hoc-hero-top">
           <span class="hoc-gold-pill">

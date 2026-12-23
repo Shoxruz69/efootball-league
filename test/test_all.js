@@ -1963,7 +1963,9 @@ async function runTests() {
     assert.strictEqual(res2.version, 1);
     assert.strictEqual(res3.version, 1);
 
-    // 37B: Immediate SWR cache hit returns in <10ms without extra network call
+    // 37B: Synchronous API.getCached() + SWR cache hit return in 0ms without extra network call
+    const syncCached = TestAPI.getCachedStandings('A');
+    assert(syncCached && syncCached.version === 1, 'API.getCachedStandings() sinxron tarzda keshdan qaytishi shart');
     const t0 = Date.now();
     const cachedRes = await TestAPI.getLeagueStandings('A');
     const elapsed = Date.now() - t0;
@@ -1976,32 +1978,55 @@ async function runTests() {
     assert.strictEqual(fetchCalls, 2, 'forceRefresh: true serverga to‘g‘ridan-to‘g‘ri murojaat qilishi kerak');
     assert.strictEqual(forcedRes.version, 1);
 
-    // 37D: POST mutation automatically invalidates GET cache -> next GET reads fresh server version!
+    // 37D: POST mutation automatically invalidates GET cache -> sync getCached() is null & next GET reads fresh server version!
     await TestAPI.submitResult(1, { home_score: 2, away_score: 1 });
     assert.strictEqual(TestAPI.getCacheStats().entries, 0, 'POST muvaffaqiyatli tugagach GET kesh 0 bo‘lishi shart');
+    assert.strictEqual(TestAPI.getCachedStandings('A'), null, 'Invalidation dan keyin sinxron getCached null bo‘lishi shart');
     const afterMutRes = await TestAPI.getLeagueStandings('A');
     assert.strictEqual(afterMutRes.version, 2, 'Mutation dan keyin eski kesh emas, yangi server versiyasi (2) qaytishi shart');
-    console.log('✅ Test 37: API SWR kesh (0ms), _inFlight deduplikatsiya, forceRefresh va POST auto-invalidation tasdiqlandi');
+    console.log('✅ Test 37: API.getCached() (0ms sinxron), _inFlight deduplikatsiya, forceRefresh va POST auto-invalidation tasdiqlandi');
 
     // ====================================================================
-    // TEST 38: GLOBAL MOTION ENGINE, 7-DAY ASSET CACHE & UI SAFETY CHECKS
+    // TEST 38: ZERO HAPTICS, WEB AUDIO SOUND, NO BLUR/LAG CSS, 2-ROW ADMIN HEADER
     // ====================================================================
-    console.log('\n▶ Test 38: Global Motion Engine, 7 kunlik static asset keshi va UI qoidalari tekshirilmoqda...');
+    console.log('\n▶ Test 38: Vibratsiya 0, UISound, blur/backdrop-filter tozaligi, 7d asset kesh va 2-qator Admin header tekshirilmoqda...');
     const motionCss = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'css', 'motion.css'), 'utf8');
+    const styleCss = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
     const motionJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'motion.js'), 'utf8');
+    const soundJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'sound.js'), 'utf8');
     const indexHtml = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     const uiJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'ui.js'), 'utf8');
+    const adminJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'adminView.js'), 'utf8');
     const serverIndexJs = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'index.js'), 'utf8');
 
+    // Recursively verify zero HapticFeedback anywhere in public/
+    const scanFiles = (dir) => {
+      let out = [];
+      for (const ent of fsMod.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) out = out.concat(scanFiles(full));
+        else if (/\.(js|html|css)$/i.test(ent.name)) out.push(full);
+      }
+      return out;
+    };
+    for (const f of scanFiles(path.join(__dirname, '..', 'public'))) {
+      const content = fsMod.readFileSync(f, 'utf8');
+      assert(!content.includes('HapticFeedback'), `Vibratsiya (HapticFeedback) qolmasligi shart: ${f}`);
+    }
+
+    assert(!/filter\s*:\s*blur/i.test(motionCss) && !/backdrop-filter/i.test(motionCss), 'motion.css da blur/backdrop-filter bo‘lmasligi shart');
+    assert(!/backdrop-filter/i.test(styleCss) && !/filter\s*:\s*blur/i.test(styleCss), 'style.css da blur/backdrop-filter bo‘lmasligi shart');
+    assert(!motionCss.includes('.bnav-liquid-pill'), 'Singan absolute bottom-nav pill olib tashlangan bo‘lishi shart');
     assert(motionCss.includes('prefers-reduced-motion: reduce'), 'motion.css prefers-reduced-motion ni hurmat qilishi shart');
     assert(motionCss.includes('touch-action: manipulation'), 'Zero-latency touch-action: manipulation bo‘lishi shart');
-    assert(motionCss.includes('.bnav-liquid-pill'), 'Liquid Bottom Nav CSS mavjud bo‘lishi shart');
     assert(motionCss.includes('.motion-collapsing'), 'Admin collapse animatsiyasi CSS mavjud bo‘lishi shart');
-    assert(motionJs.includes('countUp') && motionJs.includes('attachTilt') && motionJs.includes('burstSuccess') && motionJs.includes('collapseAndRemove') && motionJs.includes('updateLiquidNav'), 'window.Motion barcha asosiy metodlarga ega bo‘lishi shart');
-    assert(indexHtml.includes('css/motion.css?v=20261221_33') && indexHtml.includes('js/motion.js?v=20261221_33'), 'index.html motion.css va motion.js ni yangi cache-buster bilan ulashi shart');
+    assert(soundJs.includes('window.UISound') && soundJs.includes('ef_ui_sound') && soundJs.includes('tab()') && soundJs.includes('tap()') && soundJs.includes('success()'), 'sound.js Web Audio UISound (tab/tap/success) ga ega bo‘lishi shart');
+    assert(motionJs.includes('countUp') && motionJs.includes('burstSuccess') && motionJs.includes('collapseAndRemove'), 'window.Motion asosiy metodlarga ega bo‘lishi shart');
+    assert(adminJs.includes('admin-topbar-row1') && adminJs.includes('admin-topbar-row2'), 'Admin Panel headeri 2 qatorli 360px-safe bo‘lishi shart');
+    assert(indexHtml.includes('css/motion.css?v=20261221_34') && indexHtml.includes('js/sound.js?v=20261221_34') && indexHtml.includes('js/motion.js?v=20261221_34'), 'index.html sound.js va motion.css/js ni v34 cache-buster bilan ulashi shart');
     assert(uiJs.includes('decoding="async"') && uiJs.includes('loading="lazy"') && uiJs.includes('withButtonLock'), 'ui.js lazy+async rasmlar va double-submit himoyasiga ega bo‘lishi shart');
     assert(serverIndexJs.includes("maxAge: '7d'") && serverIndexJs.includes("max-age=604800"), 'server/index.js statik klub rasmlari uchun 7 kunlik kesh o‘rnatishi shart');
-    console.log('✅ Test 38: Global Motion Engine, 7d statik asset kesh, lazy/async img va prefers-reduced-motion tasdiqlandi');
+    console.log('✅ Test 38: 0 HapticFeedback, Web Audio UISound, 0 blur/backdrop-filter, 2-qator Admin header va 7d asset kesh tasdiqlandi');
   }
 
   console.log('\n==========================================');

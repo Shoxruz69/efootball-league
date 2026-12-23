@@ -32,6 +32,7 @@ const App = {
   _lastSubStatus: null,
   _pendingBoot: null,
   _prefetchScheduled: false,
+  _hasRenderedView: false,
 
   async init() {
     this.initialized = true;
@@ -255,6 +256,7 @@ const App = {
     const silentOpts = { silent: true };
 
     const jobs = [
+      API.getLeagueStandings(code, silentOpts),
       API.getLeagueMatches(code, {}, silentOpts),
       API.getMyProfile(null, silentOpts),
       API.getHallOfChampions(silentOpts),
@@ -289,7 +291,7 @@ const App = {
     }
     this.renderHeaderUser();
     const view = targetView || this.currentView || 'standings';
-    this.navigateTo(view);
+    this.navigateTo(view, { force: true });
   },
 
   async enterPlayerPreview() {
@@ -432,13 +434,6 @@ const App = {
   },
 
   openHallOfChampions() {
-    try {
-      if (window.Telegram?.WebApp?.HapticFeedback?.impactOccurred) {
-        window.Telegram.WebApp.HapticFeedback.impactOccurred('light');
-      } else {
-        window.TelegramService?.haptic('selection');
-      }
-    } catch (e) { }
     this.navigateTo('hall_of_champions');
   },
 
@@ -521,6 +516,7 @@ const App = {
       return this.showRegisterModal();
     }
     this.currentView = 'payment_gate';
+    this._hasRenderedView = false;
     this.updateChrome('payment_gate');
     const content = document.getElementById('mainContent');
     if (content) {
@@ -534,43 +530,48 @@ const App = {
       sessionStorage.setItem('efootball_spectator', '1');
     } catch (e) { }
     this.renderHeaderUser();
-    this.navigateTo('standings');
+    this.navigateTo('standings', { force: true });
   },
 
-  navigateTo(viewName) {
+  navigateTo(viewName, opts = {}) {
     if (!['standings', 'matches', 'profile', 'admin', 'playoffs', 'hall_of_champions'].includes(viewName)) {
       viewName = 'standings';
     }
+
+    // Do not flicker or re-render if user taps the already active tab
+    if (!opts.force && this._hasRenderedView && this.currentView === viewName) {
+      return;
+    }
+
+    const wasRendered = this._hasRenderedView;
     this.currentView = viewName;
+    this._hasRenderedView = true;
     try {
       if (viewName !== 'playoffs' && viewName !== 'hall_of_champions') {
         sessionStorage.setItem('efootball_active_view', viewName);
       }
     } catch (e) { }
 
+    if (wasRendered) {
+      try { window.UISound?.tab(); } catch (e) { }
+    }
+
     // Toggle main 3-tab bottom nav vs dedicated Admin Panel chrome
     this.updateChrome(viewName);
 
-    // Update bottom nav active state (.on) for standard 3 tabs + Liquid sliding pill
+    // Update bottom nav active state (.on) for standard 3 tabs (clean CSS transition, no overlay pill)
     const navHighlight = (viewName === 'playoffs' || viewName === 'hall_of_champions') ? 'standings' : viewName;
     document.querySelectorAll('#bottomNav .pill').forEach(tab => {
       tab.classList.toggle('on', tab.getAttribute('data-view') === navHighlight);
     });
-    try {
-      window.Motion?.updateLiquidNav(navHighlight);
-    } catch (e) { }
 
     const content = document.getElementById('mainContent');
     if (!content) return;
 
-    // 60fps blur-fade + 12px spring view transition
+    // Lightweight 160ms GPU-only view transition (opacity + 6px translateY, zero blur)
     content.classList.remove('motion-view-enter');
     void content.offsetWidth;
     content.classList.add('motion-view-enter');
-
-    try {
-      window.TelegramService?.haptic('selection');
-    } catch (e) { }
 
     try {
       if (viewName === 'standings' && window.StandingsView) {
@@ -593,7 +594,7 @@ const App = {
         <div class="state-box">
           <h3 style="color: var(--loss);">${this.escape(tr('ui.common.screenLoadError', 'Ekranni yuklashda xatolik'))}</h3>
           <p>${this.escape(err.message || tr('ui.common.unknownError', "Noma'lum xatolik"))}</p>
-          <button class="pill on" onclick="App.navigateTo('${viewName}')" type="button">
+          <button class="pill on" onclick="App.navigateTo('${viewName}', { force: true })" type="button">
             ${this.escape(tr('ui.common.retry', 'Qayta urinish'))}
           </button>
         </div>

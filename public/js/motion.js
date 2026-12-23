@@ -1,15 +1,13 @@
 /**
- * eFootball Superliga — Global 60fps Motion Engine (window.Motion)
- * GPU-only utilities: countUp, 3D tilt, staggered observer, confetti burst,
- * liquid bottom nav indicator, admin sliding tab indicator, smooth collapse,
- * and zero-latency pointerdown haptic & ripple feedback.
+ * eFootball Superliga — Ultra-Light 60fps Motion Engine (window.Motion)
+ * - Zero device vibration (audio feedback handled by window.UISound)
+ * - Zero heavy 3D tilt, zero floating particle loops, zero absolute bottom-nav pill
+ * - GPU-only helpers: countUp, observeStagger (max 8 @ 20ms), burstSuccess,
+ *   updateSlidingTabs, animateProgressBars, collapseAndRemove, subtle tap feedback
  */
 (function () {
   const Motion = {
     _tapBound: false,
-    _navResizeBound: false,
-    _lastHapticTs: 0,
-    _activeNavView: 'standings',
 
     prefersReducedMotion() {
       try {
@@ -19,19 +17,8 @@
       }
     },
 
-    hapticLight() {
-      const now = Date.now();
-      if (now - this._lastHapticTs < 45) return;
-      this._lastHapticTs = now;
-      try {
-        if (window.Telegram?.WebApp?.HapticFeedback?.impactOccurred) {
-          window.Telegram.WebApp.HapticFeedback.impactOccurred('light');
-        }
-      } catch (e) {}
-    },
-
     /**
-     * Smooth numeric Count-Up using requestAnimationFrame (450ms default)
+     * Smooth numeric Count-Up using requestAnimationFrame (380ms default)
      * @param {HTMLElement|string} elOrId
      * @param {number} target
      * @param {{ duration?: number, prefix?: string, suffix?: string, signed?: boolean, from?: number }} [opts]
@@ -43,7 +30,7 @@
       const end = Number(target);
       if (!Number.isFinite(end)) return;
 
-      const duration = Number(opts.duration) > 0 ? Number(opts.duration) : 450;
+      const duration = Number(opts.duration) > 0 ? Number(opts.duration) : 380;
       const prefix = opts.prefix || '';
       const suffix = opts.suffix || '';
       const signed = Boolean(opts.signed);
@@ -81,66 +68,23 @@
     },
 
     /**
-     * Pointer/touch 3D tilt + metallic foil highlight (maxDeg default 6deg)
-     * @param {HTMLElement|null} el
-     * @param {number} [maxDeg=6]
+     * Disabled 3D tilt (kept as safe no-op for API compatibility)
      */
-    attachTilt(el, maxDeg = 6) {
-      if (!el || this.prefersReducedMotion()) return;
-      if (el.dataset.motionTiltBound === '1') return;
-      el.dataset.motionTiltBound = '1';
-      el.classList.add('motion-tilt-card');
+    attachTilt() {},
 
-      let foil = el.querySelector('.hoc-foil-sheen');
-      if (!foil) {
-        foil = document.createElement('div');
-        foil.className = 'hoc-foil-sheen';
-        foil.setAttribute('aria-hidden', 'true');
-        el.appendChild(foil);
-      }
-
-      let rafId = null;
-      let latestX = 0.5;
-      let latestY = 0.5;
-
-      const applyFrame = () => {
-        rafId = null;
-        const rx = (0.5 - latestY) * (maxDeg * 2);
-        const ry = (latestX - 0.5) * (maxDeg * 2);
-        el.style.transform = `perspective(820px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) scale3d(1.01, 1.01, 1)`;
-        el.style.setProperty('--foil-x', `${Math.round(latestX * 100)}%`);
-        el.style.setProperty('--foil-y', `${Math.round(latestY * 100)}%`);
-      };
-
-      const onMove = (ev) => {
-        const rect = el.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
-        const clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
-        const clientY = ev.touches ? ev.touches[0].clientY : ev.clientY;
-        latestX = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-        latestY = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-        el.classList.add('is-tilting');
-        if (!rafId) rafId = requestAnimationFrame(applyFrame);
-      };
-
-      const onReset = () => {
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-        el.classList.remove('is-tilting');
-        el.style.transform = '';
-      };
-
-      el.addEventListener('pointerdown', onMove, { passive: true });
-      el.addEventListener('pointermove', onMove, { passive: true });
-      el.addEventListener('pointerup', onReset, { passive: true });
-      el.addEventListener('pointercancel', onReset, { passive: true });
-      el.addEventListener('pointerleave', onReset, { passive: true });
+    /**
+     * Disabled absolute sliding pill on bottom nav (clean CSS transitions used instead)
+     */
+    updateLiquidNav() {
+      const nav = document.getElementById('bottomNav');
+      if (!nav) return;
+      nav.classList.remove('has-liquid-pill');
+      const oldPill = nav.querySelector('.bnav-liquid-pill');
+      if (oldPill) oldPill.remove();
     },
 
     /**
-     * Progressive staggered entrance for lists, table rows, and cards
+     * Light staggered entrance for first 8 visible elements (20ms interval)
      * @param {HTMLElement|null} container
      * @param {string} selector
      * @param {{ stepMs?: number, maxItems?: number, className?: string }} [opts]
@@ -150,8 +94,8 @@
       const nodes = Array.from(container.querySelectorAll(selector));
       if (!nodes.length) return;
 
-      const stepMs = Number(opts.stepMs) > 0 ? Number(opts.stepMs) : 28;
-      const maxItems = Number(opts.maxItems) > 0 ? Number(opts.maxItems) : 12;
+      const stepMs = Number(opts.stepMs) > 0 ? Number(opts.stepMs) : 20;
+      const maxItems = Number(opts.maxItems) > 0 ? Math.min(Number(opts.maxItems), 8) : 8;
       const cls = opts.className || 'motion-stagger-in';
 
       if (this.prefersReducedMotion()) {
@@ -169,7 +113,7 @@
     },
 
     /**
-     * Emit 10 lightweight green-gold micro-confetti dots on match result success (700ms)
+     * Emit 8 lightweight green-gold micro-confetti dots on match result success (620ms)
      * @param {HTMLElement|null} [anchorEl=null]
      */
     burstSuccess(anchorEl = null) {
@@ -187,73 +131,30 @@
 
         const layer = document.createElement('div');
         layer.className = 'motion-confetti-layer';
-        const palette = ['#2de08a', '#ffb703', '#19c9ff', '#ffd166', '#34d399'];
+        const palette = ['#2de08a', '#ffb703', '#19c9ff', '#ffd166'];
 
-        for (let i = 0; i < 10; i++) {
+        for (let i = 0; i < 8; i++) {
           const dot = document.createElement('span');
           dot.className = 'motion-confetti-dot';
-          const angle = ((Math.PI * 2) / 10) * i + (Math.random() * 0.35 - 0.17);
-          const dist = 46 + Math.random() * 44;
+          const angle = ((Math.PI * 2) / 8) * i + (Math.random() * 0.25 - 0.12);
+          const dist = 42 + Math.random() * 34;
           const dx = Math.round(Math.cos(angle) * dist);
-          const dy = Math.round(Math.sin(angle) * dist - 14);
-          const rot = Math.round((Math.random() > 0.5 ? 1 : -1) * (110 + Math.random() * 140));
+          const dy = Math.round(Math.sin(angle) * dist - 10);
           dot.style.left = `${Math.round(cx)}px`;
           dot.style.top = `${Math.round(cy)}px`;
           dot.style.background = palette[i % palette.length];
           dot.style.setProperty('--dx', `${dx}px`);
           dot.style.setProperty('--dy', `${dy}px`);
-          dot.style.setProperty('--rot', `${rot}deg`);
           layer.appendChild(dot);
         }
 
         document.body.appendChild(layer);
-        setTimeout(() => layer.remove(), 760);
+        setTimeout(() => layer.remove(), 660);
       } catch (e) {}
     },
 
     /**
-     * Liquid Bottom Navigation sliding pill updater
-     * @param {string} [activeView]
-     */
-    updateLiquidNav(activeView = null) {
-      if (activeView) this._activeNavView = activeView;
-      const nav = document.getElementById('bottomNav');
-      if (!nav || nav.style.display === 'none') return;
-
-      const targetBtn = nav.querySelector(`.pill[data-view="${this._activeNavView}"]`) || nav.querySelector('.pill.on');
-      if (!targetBtn) return;
-
-      let pill = nav.querySelector('.bnav-liquid-pill');
-      if (!pill) {
-        pill = document.createElement('div');
-        pill.className = 'bnav-liquid-pill';
-        pill.setAttribute('aria-hidden', 'true');
-        nav.prepend(pill);
-      }
-
-      const positionPill = () => {
-        if (!targetBtn.offsetWidth) return;
-        nav.classList.add('has-liquid-pill');
-        pill.style.width = `${targetBtn.offsetWidth}px`;
-        pill.style.height = `${targetBtn.offsetHeight}px`;
-        pill.style.transform = `translate3d(${targetBtn.offsetLeft}px, ${targetBtn.offsetTop}px, 0)`;
-        pill.classList.add('is-ready');
-      };
-
-      requestAnimationFrame(positionPill);
-
-      if (!this._navResizeBound) {
-        this._navResizeBound = true;
-        let resizeTimer = null;
-        window.addEventListener('resize', () => {
-          clearTimeout(resizeTimer);
-          resizeTimer = setTimeout(() => this.updateLiquidNav(), 80);
-        }, { passive: true });
-      }
-    },
-
-    /**
-     * Slide active indicator inside a horizontal tab strip (e.g. Admin quick tabs)
+     * Slide active indicator inside horizontal Admin sub-tab strip
      * @param {HTMLElement|string} containerOrId
      * @param {string} activeSelector
      */
@@ -270,7 +171,7 @@
         indicator.style.transform = `translate3d(${activeBtn.offsetLeft}px, 0, 0)`;
         indicator.classList.add('is-ready');
         try {
-          activeBtn.scrollIntoView({ block: 'nearest', inline: 'center', behavior: this.prefersReducedMotion() ? 'auto' : 'smooth' });
+          activeBtn.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'auto' });
         } catch (e) {}
       });
     },
@@ -321,52 +222,19 @@
     },
 
     /**
-     * Delegated zero-latency tap feedback + haptic + subtle inner ripple on pointerdown
+     * Lightweight visual press feedback + subtle tap sound ONLY on primary CTA/action buttons
      */
     bindGlobalTapFeedback() {
       if (this._tapBound) return;
       this._tapBound = true;
 
-      const interactiveSel = 'button, .pill, .bnav-item, .tab, .match-card, .admin-bento-card, .hoc-pressable, .cup-banner-card, .hoc-entry-banner, .table-row-clickable, .quick-tool-chip, .rules-cta-card';
-      const rippleSel = '.pill, .admin-bento-card, .cup-banner-card, .hoc-entry-banner, .admin-quick-tool-btn, .admin-pay-approve-btn, .admin-pay-reject-btn, .spectator-cta-btn';
-      let pressedEl = null;
+      const primarySoundSel = '.pill.on, .admin-bento-card, .cup-banner-card, .hoc-entry-banner, .spectator-cta-btn, .admin-pay-approve-btn, .admin-pay-reject-btn, .admin-preview-pill-btn, .quick-tool-chip, .rules-cta-card';
 
-      const clearPress = () => {
-        if (pressedEl) {
-          pressedEl.classList.remove('motion-pressing');
-          pressedEl = null;
-        }
-      };
-
-      document.addEventListener('pointerdown', (e) => {
-        const target = e.target?.closest?.(interactiveSel);
-        if (!target || target.disabled || target.getAttribute('aria-disabled') === 'true') return;
-
-        clearPress();
-        pressedEl = target;
-        target.classList.add('motion-pressing');
-        this.hapticLight();
-
-        if (!this.prefersReducedMotion() && target.matches(rippleSel)) {
-          try {
-            const rect = target.getBoundingClientRect();
-            const size = Math.max(rect.width, rect.height, 44);
-            target.classList.add('motion-ripple-host');
-            const ripple = document.createElement('span');
-            ripple.className = 'motion-tap-ripple';
-            ripple.style.width = `${size}px`;
-            ripple.style.height = `${size}px`;
-            ripple.style.left = `${e.clientX - rect.left}px`;
-            ripple.style.top = `${e.clientY - rect.top}px`;
-            target.appendChild(ripple);
-            setTimeout(() => ripple.remove(), 440);
-          } catch (err) {}
-        }
+      document.addEventListener('click', (e) => {
+        const btn = e.target?.closest?.(primarySoundSel);
+        if (!btn || btn.disabled || btn.closest('#bottomNav')) return;
+        try { window.UISound?.tap(); } catch (err) {}
       }, { passive: true });
-
-      document.addEventListener('pointerup', clearPress, { passive: true });
-      document.addEventListener('pointercancel', clearPress, { passive: true });
-      document.addEventListener('pointerleave', clearPress, { passive: true });
     }
   };
 

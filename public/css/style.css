@@ -926,9 +926,7 @@ svg.i {
   grid-template-columns: repeat(3, 1fr);
   gap: 10px;
   padding: 10px 16px calc(env(safe-area-inset-bottom, 0px) + 12px);
-  background: rgba(10, 10, 14, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(10, 11, 16, 0.98);
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   z-index: 20;
   flex-shrink: 0;
@@ -945,7 +943,7 @@ svg.i {
   background: transparent;
   border: 1px solid transparent;
   box-shadow: none;
-  transition: background 180ms ease, color 180ms ease, border-color 180ms ease, box-shadow 180ms ease, transform 120ms ease;
+  transition: background 160ms ease, color 160ms ease, transform 120ms ease;
 }
 
 .bottom-nav-bar .pill:hover:not(.on) {
@@ -993,15 +991,13 @@ svg.i {
 .modal-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.76);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(5, 5, 8, 0.80);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
   z-index: 999;
-  animation: overlayFadeIn 200ms ease-out both;
+  animation: overlayFadeIn 160ms ease-out both;
 }
 
 .modal-overlay.closing {
@@ -1669,11 +1665,11 @@ select.form-control option {
 }
 
 .app-container.admin-mode .main-content {
-  padding: 0 14px 18px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 14px 24px;
 }
 
 .admin-panel-shell {
-  padding-top: calc(env(safe-area-inset-top, 0px) + 10px);
+  padding-top: 2px;
 }
 
 /* Sticky Top Bar with Back Button */
@@ -1687,10 +1683,8 @@ select.form-control option {
   gap: 10px;
   padding: 10px 0 12px;
   margin-bottom: 8px;
-  background: rgba(5, 5, 8, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: #080a12;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .admin-back-btn {
@@ -2444,9 +2438,7 @@ select.form-control option {
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
   padding: 8px 10px calc(env(safe-area-inset-bottom, 0px) + 10px);
-  background: rgba(10, 10, 14, 0.94);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(10, 11, 16, 0.98);
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   z-index: 25;
   flex-shrink: 0;
@@ -4499,9 +4491,7 @@ select.form-control option {
 .reg-wiz-footer {
   flex-shrink: 0;
   padding: 12px 16px calc(env(safe-area-inset-bottom, 0px) + 14px);
-  background: rgba(10, 10, 14, 0.96);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: #0b0d14;
   border-top: 1px solid var(--border);
 }
 
@@ -4930,13 +4920,11 @@ select.form-control option {
   position: fixed;
   inset: 0;
   z-index: 10015;
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: rgba(5, 5, 8, 0.78);
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  animation: viewFadeIn 180ms ease-out both;
+  animation: viewFadeIn 160ms ease-out both;
 }
 
 .bottom-sheet-overlay.closing {
@@ -6958,16 +6946,27 @@ select.form-control option {
   padding-bottom: 24px !important;
 }
 
+/* Clean 2-Row Mobile-Safe Admin Panel Header (360px+ zero wrap/clip) */
 .admin-topbar-bento {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+  background: #10131e;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 15px;
+  position: static;
+}
+
+.admin-topbar-row1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 11px;
-  margin-bottom: 12px;
-  background: #10131e;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 14px;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
 }
 
 .admin-topbar-left {
@@ -6979,10 +6978,10 @@ select.form-control option {
 }
 
 .admin-exit-icon-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
   background: #080b14;
   color: #ffffff;
   display: inline-flex;
@@ -6993,9 +6992,9 @@ select.form-control option {
 }
 
 .admin-shield-badge {
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
   background: linear-gradient(135deg, rgba(21, 105, 255, 0.24), rgba(25, 201, 255, 0.16));
   border: 1px solid rgba(25, 201, 255, 0.35);
   color: var(--cyan);
@@ -7005,48 +7004,58 @@ select.form-control option {
   flex-shrink: 0;
 }
 
-.admin-topbar-bento .admin-topbar-meta {
+.admin-topbar-title {
+  font-size: 18px;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.15;
+  white-space: nowrap;
+  letter-spacing: -0.2px;
+}
+
+.admin-topbar-row2 {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding-top: 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.admin-topbar-league-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
   min-width: 0;
 }
 
-.admin-topbar-title {
-  font-size: 13.5px;
+.admin-topbar-league-label {
+  font-size: 10px;
   font-weight: 700;
-  color: #ffffff;
-  line-height: 1.15;
-}
-
-.admin-topbar-bento .admin-topbar-league {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--cyan);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--text-secondary);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-  margin-top: 1px;
-}
-
-.admin-topbar-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   flex-shrink: 0;
 }
 
+.admin-topbar-bento .admin-topbar-league {
+  display: none;
+}
+
 .admin-league-select {
-  height: 32px;
-  padding: 0 24px 0 10px;
-  border-radius: 9px;
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 28px 0 11px;
+  border-radius: 10px;
   border: 1px solid rgba(25, 201, 255, 0.38);
   background-color: #080b14;
   color: #ffffff;
   font-family: var(--font-family);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
   outline: none;
@@ -7054,7 +7063,19 @@ select.form-control option {
   -webkit-appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2319c9ff' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 7px center;
+  background-position: right 9px center;
+}
+
+.admin-topbar-refresh-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.admin-preview-pill-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .admin-league-select option {
@@ -7296,9 +7317,7 @@ select.form-control option {
   padding: 9px 11px;
   margin-bottom: 12px;
   border-radius: 13px;
-  background: rgba(16, 19, 30, 0.94);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: #10131e;
   border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
@@ -9025,10 +9044,9 @@ select.form-control option {
   justify-content: space-between;
   gap: 8px;
   padding: calc(env(safe-area-inset-top, 0px) + 7px) 12px 7px;
-  background: linear-gradient(90deg, rgba(16, 22, 42, 0.97) 0%, rgba(12, 34, 62, 0.97) 100%);
+  background: linear-gradient(90deg, #10162a 0%, #0c223e 100%);
   border-bottom: 1px solid rgba(25, 201, 255, 0.42);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
 }
 
 .player-preview-banner-left {
@@ -9885,24 +9903,12 @@ body,
   }
 }
 
-/* Ambient Trophy Border Breathing (GPU opacity/transform only) */
 .hoc-hero-border-glow {
   position: absolute;
   inset: 0;
   border-radius: 18px;
-  border: 1.5px solid rgba(255, 183, 3, 0.65);
+  border: 1px solid rgba(255, 183, 3, 0.42);
   pointer-events: none;
-  will-change: opacity;
-  animation: hocBorderBreathe 4s ease-in-out infinite;
-}
-
-@keyframes hocBorderBreathe {
-  0%, 100% {
-    opacity: 0.22;
-  }
-  50% {
-    opacity: 0.72;
-  }
 }
 
 .hoc-hero-silhouette {
@@ -9912,17 +9918,14 @@ body,
   width: 122px;
   height: 122px;
   color: var(--warning);
+  opacity: 0.9;
   pointer-events: none;
-  will-change: transform, opacity;
-  animation: hocTrophyBreathe 4s ease-in-out infinite;
 }
 
 .hoc-breathe-icon {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  will-change: transform;
-  animation: hocTrophyBreathe 4s ease-in-out infinite;
 }
 
 @keyframes hocTrophyBreathe {

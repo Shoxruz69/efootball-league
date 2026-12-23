@@ -96,30 +96,30 @@ const AdminView = {
     }
     this.state.adminView = 'hub';
     const curCode = this.state.activeLeagueCode || 'A';
+    const cachedAuth = window.API?.getCachedAdminAuth ? API.getCachedAdminAuth() : null;
+    const cachedOverview = window.API?.getCachedAdminOverview ? API.getCachedAdminOverview(curCode) : null;
+    const hasCachedReady = Boolean(cachedAuth && cachedAuth.isAdmin && cachedOverview);
 
     container.innerHTML = `
       <section class="view-section admin-panel-shell admin-bento-shell" id="adminPanelRoot">
-        <!-- Persistent Compact Admin Header -->
+        <!-- Clean 2-Row 360px-Safe Admin Panel Header -->
         <header class="admin-topbar admin-topbar-bento" id="adminTopHeader">
-          <div class="admin-topbar-left">
-            <button
-              class="admin-exit-icon-btn"
-              id="adminBackBtn"
-              onclick="AdminView.handleTopBack()"
-              title="Orqaga"
-              aria-label="Orqaga"
-              type="button"
-            >
-              ${UI.icon('arrow-left', 16)}
-            </button>
-            <span class="admin-shield-badge" aria-hidden="true">${UI.icon('shield-check', 17)}</span>
-            <div class="admin-topbar-meta">
+          <div class="admin-topbar-row1">
+            <div class="admin-topbar-left">
+              <button
+                class="admin-exit-icon-btn"
+                id="adminBackBtn"
+                onclick="AdminView.handleTopBack()"
+                title="Orqaga"
+                aria-label="Orqaga"
+                type="button"
+              >
+                ${UI.icon('arrow-left', 16)}
+              </button>
+              <span class="admin-shield-badge" aria-hidden="true">${UI.icon('shield-check', 17)}</span>
               <strong class="admin-topbar-title">Admin Panel</strong>
-              <span class="admin-topbar-league" id="adminTopLeagueName">Tekshirilmoqda...</span>
             </div>
-          </div>
 
-          <div class="admin-topbar-right">
             <button
               class="admin-preview-pill-btn"
               id="adminPlayerPreviewTopBtn"
@@ -130,27 +130,42 @@ const AdminView = {
               ${UI.icon('eye', 14)}
               <span>O'yinchilar</span>
             </button>
-            <select
-              id="adminLeagueDropdown"
-              class="admin-league-select"
-              aria-label="Ligani tanlash"
-              onchange="AdminView.switchDivision(this.value)"
+          </div>
+
+          <div class="admin-topbar-row2">
+            <div class="admin-topbar-league-wrap">
+              <span class="admin-topbar-league-label">TANLANGAN LIGA</span>
+              <select
+                id="adminLeagueDropdown"
+                class="admin-league-select"
+                aria-label="Ligani tanlash"
+                onchange="AdminView.switchDivision(this.value)"
+              >
+                ${['A', 'B', 'C', 'D'].map(c => `<option value="${c}" ${c === curCode ? 'selected' : ''}>${c} Liga</option>`).join('')}
+              </select>
+            </div>
+            <button
+              class="admin-icon-btn admin-topbar-refresh-btn"
+              onclick="AdminView.loadAdminData(false, { forceRefresh: true })"
+              title="Yangilash"
+              aria-label="Yangilash"
+              type="button"
             >
-              ${['A', 'B', 'C', 'D'].map(c => `<option value="${c}" ${c === curCode ? 'selected' : ''}>${c} Liga</option>`).join('')}
-            </select>
-            <button class="admin-icon-btn" onclick="AdminView.loadAdminData()" title="Yangilash" aria-label="Yangilash" type="button">
               ${UI.icon('refresh-cw', 15)}
             </button>
           </div>
+          <span class="admin-topbar-league" id="adminTopLeagueName" aria-hidden="true"></span>
         </header>
 
         <div id="adminBodyArea">
-          <div class="state-box" style="margin-top: 24px;">
-            <div class="spinner"></div>
-            <div class="loading-status-text" style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">
-              Admin ruxsati tekshirilmoqda...
+          ${hasCachedReady ? '' : `
+            <div class="state-box" style="margin-top: 24px;">
+              <div class="spinner"></div>
+              <div class="loading-status-text" style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">
+                Admin ruxsati tekshirilmoqda...
+              </div>
             </div>
-          </div>
+          `}
         </div>
       </section>
     `;
@@ -181,11 +196,11 @@ const AdminView = {
       return;
     }
     this.state.adminView = viewName;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
-    this.renderDashboardBody();
+    try { window.UISound?.tab(); } catch (e) {}
+    this.renderDashboardBody(false);
     const main = document.getElementById('mainContent');
     if (main) {
-      try { main.scrollTo({ top: 0, behavior: 'smooth' }); } catch (e) { main.scrollTop = 0; }
+      try { main.scrollTo({ top: 0, behavior: 'auto' }); } catch (e) { main.scrollTop = 0; }
     }
   },
 
@@ -218,44 +233,12 @@ const AdminView = {
     this.state.drawUserEdited = false;
     this.state.matchRoundFilter = null;
     if (window.App) App.setActiveLeague(code);
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.UISound?.tab(); } catch (e) {}
     this.loadAdminData(true);
   },
 
-  async loadAdminData(silent = false) {
-    const bodyArea = document.getElementById('adminBodyArea');
-    if (!bodyArea) return;
-
-    try {
-      // 1. Strict server-side Admin Auth check every time
-      const auth = await API.checkAdminAuth().catch(() => ({ isAdmin: false }));
-      if (!auth || !auth.isAdmin) {
-        this.state.authorized = false;
-        this.unmount();
-        const topName = document.getElementById('adminTopLeagueName');
-        if (topName) topName.textContent = "Ruxsat yo'q";
-        bodyArea.innerHTML = `
-          <div class="state-box" style="margin-top: 24px; padding: 36px 20px;">
-            <div class="modal-icon-wrap ui-icon-danger" style="margin-bottom: 14px;">
-              <svg class="i" viewBox="0 0 24 24">
-                <circle cx="12" cy="12" r="10"/>
-                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
-              </svg>
-            </div>
-            <h3 style="color: var(--loss);">Kirish taqiqlangan</h3>
-            <p>Ushbu Admin Panel faqat tasdiqlangan liga adminlari uchun mo'ljallangan.</p>
-            <button class="pill on" onclick="AdminView.exitAdmin()" type="button" style="width: 100%;">
-              Profilga qaytish
-            </button>
-          </div>
-        `;
-        return;
-      }
-
+  applyOverviewState(overview, fromCache = false) {
       this.state.authorized = true;
-
-      // 2. Fetch full admin overview for active division
-      const overview = await API.adminGetOverview(this.state.activeLeagueCode);
       this.state.divisions = overview.divisions || [];
       this.state.league = overview.league || null;
       this.state.active = overview.active || [];
@@ -334,11 +317,67 @@ const AdminView = {
         leagueSelect.value = code;
       }
 
-      // Ensure legacy bottom nav is removed (Bento Hub replaces 4 bottom tabs)
       const oldAdminNav = document.getElementById('adminBottomNav');
       if (oldAdminNav) oldAdminNav.remove();
 
-      this.renderDashboardBody();
+      this.renderDashboardBody(fromCache);
+  },
+
+  async loadAdminData(silent = false, opts = {}) {
+    const bodyArea = document.getElementById('adminBodyArea');
+    if (!bodyArea) return;
+    const forceRefresh = Boolean(opts?.forceRefresh);
+    const code = this.state.activeLeagueCode || 'A';
+
+    // 0ms Synchronous Cache-First Render (eliminates spinner flash on Admin Panel open)
+    if (!forceRefresh && window.API?.getCachedAdminAuth && window.API?.getCachedAdminOverview) {
+      const cachedAuth = API.getCachedAdminAuth();
+      const cachedOverview = API.getCachedAdminOverview(code);
+      if (cachedAuth && cachedAuth.isAdmin && cachedOverview) {
+        const cachedHash = API.hashPayload(cachedOverview);
+        this.applyOverviewState(cachedOverview, true);
+
+        // Silent background revalidation; repaint ONLY if payload changed
+        API.adminGetOverview(code, { forceRefresh: true, silent: true }).then((freshOverview) => {
+          if (window.App?.currentView !== 'admin' || this.state.activeLeagueCode !== code) return;
+          if (freshOverview && API.hashPayload(freshOverview) !== cachedHash && document.getElementById('adminBodyArea')) {
+            this.applyOverviewState(freshOverview, true);
+          }
+        }).catch(() => {});
+        return;
+      }
+    }
+
+    try {
+      // 1. Strict server-side Admin Auth check
+      const auth = await API.checkAdminAuth(forceRefresh ? { forceRefresh: true } : {}).catch(() => ({ isAdmin: false }));
+      if (!auth || !auth.isAdmin) {
+        this.state.authorized = false;
+        this.unmount();
+        const topName = document.getElementById('adminTopLeagueName');
+        if (topName) topName.textContent = "Ruxsat yo'q";
+        bodyArea.innerHTML = `
+          <div class="state-box" style="margin-top: 24px; padding: 36px 20px;">
+            <div class="modal-icon-wrap ui-icon-danger" style="margin-bottom: 14px;">
+              <svg class="i" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/>
+              </svg>
+            </div>
+            <h3 style="color: var(--loss);">Kirish taqiqlangan</h3>
+            <p>Ushbu Admin Panel faqat tasdiqlangan liga adminlari uchun mo'ljallangan.</p>
+            <button class="pill on" onclick="AdminView.exitAdmin()" type="button" style="width: 100%;">
+              Profilga qaytish
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      // 2. Fetch full admin overview for active division
+      const overview = await API.adminGetOverview(code, forceRefresh ? { forceRefresh: true } : {});
+      if (window.App?.currentView !== 'admin' || this.state.activeLeagueCode !== code) return;
+      this.applyOverviewState(overview, false);
     } catch (err) {
       console.error('Admin panel yuklash xatosi:', err);
       if (!silent && bodyArea) {
@@ -346,7 +385,7 @@ const AdminView = {
           <div class="state-box" style="margin-top: 20px;">
             <h3 style="color: var(--loss);">Admin paneliga ulanib bo'lmadi</h3>
             <p>${this.escape(err.message || 'Server xatosi')}</p>
-            <button class="pill on" onclick="AdminView.loadAdminData()" type="button">Qayta urinish</button>
+            <button class="pill on" onclick="AdminView.loadAdminData(false, { forceRefresh: true })" type="button">Qayta urinish</button>
           </div>
         `;
       }
@@ -386,12 +425,12 @@ const AdminView = {
     this.openSubView(map[tabName] || 'hub');
   },
 
-  renderDashboardBody() {
+  renderDashboardBody(fromCache = false) {
     const bodyArea = document.getElementById('adminBodyArea');
     if (!bodyArea) return;
 
     if (!this.state.adminView || this.state.adminView === 'hub') {
-      this.renderHubScreen(bodyArea);
+      this.renderHubScreen(bodyArea, fromCache);
       return;
     }
 
@@ -440,14 +479,14 @@ const AdminView = {
       </div>
     `;
 
-    this.renderTabContent();
+    this.renderTabContent(fromCache);
     try { window.Motion?.updateSlidingTabs('adminSlidingTabs'); } catch (e) {}
   },
 
   /**
    * 2-Variant: Compact 0-Scroll Bento Hub Screen
    */
-  renderHubScreen(container) {
+  renderHubScreen(container, fromCache = false) {
     const l = this.state.league || {};
     const code = this.state.activeLeagueCode || 'A';
     const activeCount = this.state.active.length;
@@ -578,17 +617,17 @@ const AdminView = {
       </div>
     `;
 
-    // Animate Hub KPI numbers & stagger Bento cards
-    if (window.Motion) {
+    // Animate Hub KPI numbers & stagger Bento cards only on cold load (instant from cache)
+    if (!fromCache && window.Motion) {
       container.querySelectorAll('[data-admin-kpi]').forEach((el) => {
         const val = parseInt(el.getAttribute('data-admin-kpi') || '0', 10);
-        if (val > 0) Motion.countUp(el, val, { duration: 450 });
+        if (val > 0) Motion.countUp(el, val, { duration: 360 });
       });
-      Motion.observeStagger(container, '.admin-bento-card', { stepMs: 32, maxItems: 8 });
+      Motion.observeStagger(container, '.admin-bento-card', { stepMs: 20, maxItems: 8 });
     }
   },
 
-  renderTabContent() {
+  renderTabContent(fromCache = false) {
     const panel = document.getElementById('adminTabPanel');
     if (!panel) return;
 
@@ -609,8 +648,8 @@ const AdminView = {
       this.renderScheduleImportPage(panel);
     }
 
-    if (window.Motion) {
-      Motion.observeStagger(panel, '.admin-card', { stepMs: 36, maxItems: 10 });
+    if (!fromCache && window.Motion) {
+      Motion.observeStagger(panel, '.admin-card', { stepMs: 20, maxItems: 8 });
     }
   },
 

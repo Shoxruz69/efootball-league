@@ -27,6 +27,7 @@ const ProfileView = {
   },
 
   async render(container) {
+    const hasCached = Boolean(window.API?.getCachedProfile && API.getCachedProfile());
     container.innerHTML = `
       <section class="view-section">
         <div class="view-header">
@@ -41,17 +42,57 @@ const ProfileView = {
         </div>
 
         <div id="profileCardsArea">
-          <div style="padding: 32px 16px; text-align: center;">
-            <div class="spinner"></div>
-            <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
-              ${this.escape(this.tr('ui.profile.loadingProfile', 'Profil yuklanmoqda...'))}
+          ${hasCached ? '' : `
+            <div style="padding: 32px 16px; text-align: center;">
+              <div class="spinner"></div>
+              <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
+                ${this.escape(this.tr('ui.profile.loadingProfile', 'Profil yuklanmoqda...'))}
+              </div>
             </div>
-          </div>
+          `}
         </div>
       </section>
     `;
 
     await this.loadProfile();
+  },
+
+  renderSoundCardHtml() {
+    const enabled = window.UISound ? UISound.isEnabled() : true;
+    const onLabel = this.tr('ui.profile.soundOn', 'Yoqilgan');
+    const offLabel = this.tr('ui.profile.soundOff', "O'chirilgan");
+    return `
+      <div class="white-card profile-sound-card" id="profileSoundCard">
+        <div style="flex:1;min-width:0;">
+          <small style="color:var(--cyan);font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
+            ${UI.icon(enabled ? 'volume-2' : 'volume-x', 13)}
+            <span>${this.escape(this.tr('ui.profile.soundTitle', 'Tugma ovozlari'))}</span>
+          </small>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
+            ${this.escape(this.tr('ui.profile.soundSub', 'Mayin interfeys tovushlari (vibratsiyasiz)'))}
+          </div>
+        </div>
+        <button
+          type="button"
+          class="sound-toggle-btn ${enabled ? 'is-on' : ''}"
+          id="btnToggleUiSound"
+          aria-pressed="${enabled ? 'true' : 'false'}"
+          onclick="ProfileView.toggleUiSound()"
+        >
+          ${UI.icon(enabled ? 'volume-2' : 'volume-x', 14)}
+          <span>${this.escape(enabled ? onLabel : offLabel)}</span>
+        </button>
+      </div>
+    `;
+  },
+
+  toggleUiSound() {
+    if (!window.UISound) return;
+    UISound.toggle();
+    const card = document.getElementById('profileSoundCard');
+    if (card) {
+      card.outerHTML = this.renderSoundCardHtml();
+    }
   },
 
   async loadProfile() {
@@ -81,12 +122,50 @@ const ProfileView = {
             <span>${this.escape(this.tr('ui.standings.rulesBtnTitle', 'Qoidalar bilan tanishish'))}</span>
           </button>
         </div>
+        ${this.renderSoundCardHtml()}
       `;
+      return;
+    }
+
+    // 0ms Synchronous Cache-First Render (no spinner flash on repeat Profile visits)
+    const cachedData = window.API?.getCachedProfile ? API.getCachedProfile() : null;
+    if (cachedData) {
+      const cachedHash = API.hashPayload(cachedData);
+      await this.applyProfilePayload(cachedData, area, { fromCache: true });
+
+      // Silent background revalidation; repaint ONLY if payload changed
+      API.getMyProfile(null, { forceRefresh: true, silent: true }).then((freshData) => {
+        if (window.App?.currentView !== 'profile') return;
+        const freshArea = document.getElementById('profileCardsArea');
+        if (!freshArea) return;
+        if (API.hashPayload(freshData) !== cachedHash) {
+          this.applyProfilePayload(freshData, freshArea, { fromCache: true });
+        }
+      }).catch(() => {});
       return;
     }
 
     try {
       const data = await API.getMyProfile();
+      if (window.App?.currentView !== 'profile') return;
+      await this.applyProfilePayload(data, area, { fromCache: false });
+    } catch (err) {
+      console.error('Profile loading error:', err);
+      if (area) {
+        area.innerHTML = `
+          <div class="state-box">
+            <h3 style="color: var(--loss);">${this.escape(this.tr('ui.profile.profileLoadError', "Profilni yuklab bo'lmadi"))}</h3>
+            <p>${this.escape(err.message || this.tr('ui.common.serverError', 'Serverga ulanish xatosi'))}</p>
+            <button class="pill" onclick="ProfileView.loadProfile()" type="button">
+              ${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}
+            </button>
+          </div>
+        `;
+      }
+    }
+  },
+
+  async applyProfilePayload(data, area, { fromCache = false } = {}) {
       const p = data.participant;
       const vip = data.vip || {
         isVip: Boolean(data.isVip),
@@ -232,6 +311,7 @@ const ProfileView = {
             </button>
           </div>
           ${langCardHtml}
+          ${this.renderSoundCardHtml()}
           ${puskasCardHtml}
           ${quickShortcutsHtml}
           ${adminEntryCardHtml}
@@ -338,6 +418,7 @@ const ProfileView = {
         </div>
 
         ${langCardHtml}
+        ${this.renderSoundCardHtml()}
         ${puskasCardHtml}
         ${quickShortcutsHtml}
 
@@ -463,53 +544,40 @@ const ProfileView = {
         ${adminEntryCardHtml}
       `;
 
-      // Trigger GPU progress bars + count-up animation for numerical fields
-      if (window.Motion && typeof Motion.countUp === 'function') {
-        Motion.countUp('cntPts', stats.current_points || 0, { duration: 480 });
-        Motion.countUp('cntWon', stats.won || 0, { duration: 480 });
-        Motion.countUp('cntDrawn', stats.drawn || 0, { duration: 480 });
-        Motion.countUp('cntLost', stats.lost || 0, { duration: 480 });
-        Motion.countUp('cntGf', stats.goals_for || 0, { duration: 480 });
-        Motion.countUp('cntGa', stats.goals_against || 0, { duration: 480 });
-        Motion.countUp('cntWinPct', winRatePct, { duration: 540 });
-        Motion.countUp('cntGoalPct', goalSharePct, { duration: 540 });
+      // Trigger GPU progress bars + count-up animation (instant fill on cache hit)
+      if (fromCache) {
+        area.querySelectorAll('.profile-stat-bar-fill').forEach((f) => f.classList.add('is-filled'));
+      } else if (window.Motion && typeof Motion.countUp === 'function') {
+        Motion.countUp('cntPts', stats.current_points || 0, { duration: 380 });
+        Motion.countUp('cntWon', stats.won || 0, { duration: 380 });
+        Motion.countUp('cntDrawn', stats.drawn || 0, { duration: 380 });
+        Motion.countUp('cntLost', stats.lost || 0, { duration: 380 });
+        Motion.countUp('cntGf', stats.goals_for || 0, { duration: 380 });
+        Motion.countUp('cntGa', stats.goals_against || 0, { duration: 380 });
+        Motion.countUp('cntWinPct', winRatePct, { duration: 420 });
+        Motion.countUp('cntGoalPct', goalSharePct, { duration: 420 });
         Motion.animateProgressBars(area);
       } else {
-        this.animateCountUp('cntPts', 0, stats.current_points || 0, 500);
-        this.animateCountUp('cntWon', 0, stats.won || 0, 500);
-        this.animateCountUp('cntDrawn', 0, stats.drawn || 0, 500);
-        this.animateCountUp('cntLost', 0, stats.lost || 0, 500);
-        this.animateCountUp('cntGf', 0, stats.goals_for || 0, 500);
-        this.animateCountUp('cntGa', 0, stats.goals_against || 0, 500);
+        this.animateCountUp('cntPts', 0, stats.current_points || 0, 420);
+        this.animateCountUp('cntWon', 0, stats.won || 0, 420);
+        this.animateCountUp('cntDrawn', 0, stats.drawn || 0, 420);
+        this.animateCountUp('cntLost', 0, stats.lost || 0, 420);
+        this.animateCountUp('cntGf', 0, stats.goals_for || 0, 420);
+        this.animateCountUp('cntGa', 0, stats.goals_against || 0, 420);
       }
 
       await Promise.all([
         this.initRoundResults(),
         this.loadSeasonHistory()
       ]);
-
-    } catch (err) {
-      console.error('Profile loading error:', err);
-      if (area) {
-        area.innerHTML = `
-          <div class="state-box">
-            <h3 style="color: var(--loss);">${this.escape(this.tr('ui.profile.profileLoadError', "Profilni yuklab bo'lmadi"))}</h3>
-            <p>${this.escape(err.message || this.tr('ui.common.serverError', 'Serverga ulanish xatosi'))}</p>
-            <button class="pill" onclick="ProfileView.loadProfile()" type="button">
-              ${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}
-            </button>
-          </div>
-        `;
-      }
-    }
   },
 
   async initRoundResults() {
     const chipsContainer = document.getElementById('profileRoundChips');
     const indicator = document.getElementById('currentRoundIndicator');
     const divCode = window.App?.currentUser?.league_code || window.App?.activeLeagueCode || 'A';
-    try {
-      const matchData = await API.getLeagueMatches(divCode);
+
+    const applyRoundData = (matchData) => {
       const rounds = (matchData && Array.isArray(matchData.rounds)) ? matchData.rounds : [];
       const currentRound = parseInt(matchData.currentRound, 10) || 1;
 
@@ -518,12 +586,14 @@ const ProfileView = {
       this._cachedMatches = Array.isArray(matchData.matches) ? matchData.matches : [];
       this._restrictedMatches = Boolean(matchData.restrictedView);
 
-      if (indicator) {
-        indicator.textContent = `${this.fmtLeague(matchData.leagueCode || divCode)} • ${this.fmtRound(currentRound)}`;
+      const ind = document.getElementById('currentRoundIndicator');
+      if (ind) {
+        ind.textContent = `${this.fmtLeague(matchData.leagueCode || divCode)} • ${this.fmtRound(currentRound)}`;
       }
 
+      const chips = document.getElementById('profileRoundChips');
       if (rounds.length === 0) {
-        if (chipsContainer) chipsContainer.innerHTML = '';
+        if (chips) chips.innerHTML = '';
         const list = document.getElementById('profileRoundMatchesList');
         if (list) {
           list.innerHTML = `
@@ -535,8 +605,8 @@ const ProfileView = {
         return;
       }
 
-      if (chipsContainer) {
-        chipsContainer.innerHTML = rounds.map(r => `
+      if (chips) {
+        chips.innerHTML = rounds.map(r => `
           <button 
             class="round-chip-btn ${parseInt(r, 10) === parseInt(this.selectedRound, 10) ? 'active' : ''}" 
             data-round="${r}"
@@ -549,6 +619,17 @@ const ProfileView = {
       }
 
       this.renderRoundMatchesList(this.selectedRound);
+    };
+
+    const cachedMatches = window.API?.getCachedMatches ? API.getCachedMatches(divCode) : null;
+    if (cachedMatches) {
+      applyRoundData(cachedMatches);
+      return;
+    }
+
+    try {
+      const matchData = await API.getLeagueMatches(divCode);
+      if (chipsContainer || indicator) applyRoundData(matchData);
     } catch (err) {
       console.error('Init round results error:', err);
       const list = document.getElementById('profileRoundMatchesList');
@@ -560,7 +641,7 @@ const ProfileView = {
 
   async selectRound(roundNum) {
     this.selectedRound = parseInt(roundNum, 10);
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.UISound?.tab(); } catch (e) {}
 
     const chips = document.querySelectorAll('#profileRoundChips .round-chip-btn');
     chips.forEach(btn => {
@@ -659,12 +740,13 @@ const ProfileView = {
     const list = document.getElementById('profileSeasonHistoryList');
     if (!list) return;
 
-    try {
-      const data = await API.getSeasonsHistory();
+    const renderArchives = (data) => {
+      const targetList = document.getElementById('profileSeasonHistoryList');
+      if (!targetList) return;
       const archives = (data && Array.isArray(data.archives)) ? data.archives : [];
 
       if (archives.length === 0) {
-        list.innerHTML = `
+        targetList.innerHTML = `
           <div style="padding: 14px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5;">
             ${this.escape(this.tr('ui.profile.noArchives', 'Hozircha yakunlangan avvalgi mavsumlar mavjud emas.'))}<br>
             <span style="font-size: 12px; color: var(--cyan);">${this.escape(this.tr('ui.profile.currentSeasonOngoing', 'Joriy mavsum davom etmoqda.'))}</span>
@@ -674,7 +756,7 @@ const ProfileView = {
       }
 
       const loc = this.dateLocale();
-      list.innerHTML = archives.map(a => {
+      targetList.innerHTML = archives.map(a => {
         const completedDate = a.completed_at ? new Date(a.completed_at).toLocaleDateString(loc) : '';
         return `
           <div class="season-archive-card" onclick="ProfileView.openArchiveModal(${a.id})">
@@ -692,7 +774,23 @@ const ProfileView = {
           </div>
         `;
       }).join('');
+    };
 
+    const cached = window.API?.getCachedSeasonsHistory ? API.getCachedSeasonsHistory() : null;
+    if (cached) {
+      const cachedHash = API.hashPayload(cached);
+      renderArchives(cached);
+      API.getSeasonsHistory({ forceRefresh: true, silent: true }).then((fresh) => {
+        if (window.App?.currentView === 'profile' && API.hashPayload(fresh) !== cachedHash) {
+          renderArchives(fresh);
+        }
+      }).catch(() => {});
+      return;
+    }
+
+    try {
+      const data = await API.getSeasonsHistory();
+      renderArchives(data);
     } catch (err) {
       console.error('Load season history error:', err);
       list.innerHTML = `

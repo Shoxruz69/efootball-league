@@ -62,27 +62,8 @@ const TelegramService = {
     return (tgApp && typeof tgApp.initData === 'string') ? tgApp.initData : '';
   },
 
-  haptic(type = 'medium') {
-    try {
-      if (!tgApp || !tgApp.HapticFeedback) return;
-      if (type === 'selection') {
-        if (typeof tgApp.HapticFeedback.selectionChanged === 'function') {
-          tgApp.HapticFeedback.selectionChanged();
-        }
-      } else if (type === 'success' || type === 'error' || type === 'warning') {
-        if (typeof tgApp.HapticFeedback.notificationOccurred === 'function') {
-          tgApp.HapticFeedback.notificationOccurred(type);
-        }
-      } else {
-        const allowedStyles = ['light', 'medium', 'heavy', 'rigid', 'soft'];
-        const style = allowedStyles.includes(type) ? type : 'light';
-        if (typeof tgApp.HapticFeedback.impactOccurred === 'function') {
-          tgApp.HapticFeedback.impactOccurred(style);
-        }
-      }
-    } catch (e) {
-      // Never allow haptic feedback failure to interrupt execution
-    }
+  haptic() {
+    // Device vibration disabled intentionally; audio feedback is handled by window.UISound
   },
 
   close() {

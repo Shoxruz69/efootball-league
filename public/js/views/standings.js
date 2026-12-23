@@ -262,6 +262,10 @@ const StandingsView = {
   },
 
   async render(container) {
+    const code = this.getActiveCode();
+    const cachedStandings = window.API?.getCachedStandings ? API.getCachedStandings(code) : null;
+    const hasCachedTable = Boolean(this.activeSubTab === 'table' && cachedStandings);
+
     container.innerHTML = `
       <section class="view-section">
         <!-- 1. Tepadagi Rasmli Xalqaro Kuboklar & Reglament Bannerlari -->
@@ -278,7 +282,7 @@ const StandingsView = {
             ${UI.icon('trophy', 20)}
             <h1>${this.escape(this.tr('ui.standings.title', 'Turnir jadvali'))}</h1>
           </div>
-          <p class="view-subtitle" id="leagueSubtitle">${this.escape(this.tr('ui.common.loading', 'Yuklanmoqda...'))}</p>
+          <p class="view-subtitle" id="leagueSubtitle">${hasCachedTable ? '' : this.escape(this.tr('ui.common.loading', 'Yuklanmoqda...'))}</p>
         </div>
 
         <!-- 4. Sub-tablar: Jadval | Lichkalar | To'purarlar -->
@@ -288,7 +292,7 @@ const StandingsView = {
 
         <!-- 5. Sub-tab Kontenti -->
         <div id="standingsTabContent">
-          ${this.renderTablePanelShell()}
+          ${this.renderTablePanelShell(!hasCachedTable)}
         </div>
       </section>
     `;
@@ -296,19 +300,21 @@ const StandingsView = {
     await this.loadActiveSubTab();
   },
 
-  renderTablePanelShell() {
+  renderTablePanelShell(showSpinner = true) {
     return `
       <div class="table-box" id="tableBoxContainer">
         <div class="table-header-row ${this.showSetB ? 'cols-b' : 'cols-a'}" id="tableHeaderRow">
           ${this.renderHeaderHtml()}
         </div>
         <div id="tableBodyRows">
-          <div style="padding: 32px 16px; text-align: center;">
-            <div class="spinner"></div>
-            <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
-              ${this.escape(this.tr('ui.standings.loadingTable', 'Jadval yuklanmoqda...'))}
+          ${showSpinner ? `
+            <div style="padding: 32px 16px; text-align: center;">
+              <div class="spinner"></div>
+              <div class="loading-status-text" style="color: var(--muted); font-size: 13px; font-weight: 500; margin-top: 8px;">
+                ${this.escape(this.tr('ui.standings.loadingTable', 'Jadval yuklanmoqda...'))}
+              </div>
             </div>
-          </div>
+          ` : ''}
         </div>
       </div>
 
@@ -344,7 +350,7 @@ const StandingsView = {
       return;
     }
     this.activeSubTab = tab;
-    try { window.TelegramService?.haptic('selection'); } catch (e) { }
+    try { window.UISound?.tab(); } catch (e) { }
 
     const tabsWrap = document.getElementById('standingsSubTabsWrap');
     if (tabsWrap) tabsWrap.innerHTML = this.renderSubTabsHtml();
@@ -365,7 +371,9 @@ const StandingsView = {
       return;
     }
 
-    content.innerHTML = this.renderTablePanelShell();
+    const code = this.getActiveCode();
+    const hasCached = Boolean(window.API?.getCachedStandings && API.getCachedStandings(code));
+    content.innerHTML = this.renderTablePanelShell(!hasCached);
     await this.loadData();
   },
 
@@ -374,12 +382,12 @@ const StandingsView = {
     if (window.App) {
       App.setActiveLeague(code);
     }
-    try { window.TelegramService?.haptic('selection'); } catch (e) { }
+    try { window.UISound?.tab(); } catch (e) { }
     this.closeOtherLeaguesSheet();
     this.updateLeagueHeaderBar();
 
     if (window.App && App.currentView !== 'standings') {
-      App.navigateTo('standings');
+      App.navigateTo('standings', { force: true });
       return;
     }
     this.loadActiveSubTab();
@@ -539,10 +547,87 @@ const StandingsView = {
     this.renderRows(this.currentStandings, false);
   },
 
+  applyStandingsPayload(data, wlRes, vsRes, code, { fromCache = false } = {}) {
+    if (wlRes && wlRes.success) {
+      this.waitlistStatus = wlRes;
+    }
+    if (vsRes && Array.isArray(vsRes.slots)) {
+      this.vacantSlots = vsRes.slots;
+      if (window.RegisterModal?.state) {
+        RegisterModal.state.vacantSlots = vsRes.slots;
+      }
+    } else if (this.isRegisteredPlayer()) {
+      this.vacantSlots = [];
+    }
+    const rawStandings = data?.standings || [];
+    const league = data?.league || {};
+    this.currentLeague = league;
+
+    this.updateLeagueHeaderBar();
+
+    const sub = document.getElementById('leagueSubtitle');
+    if (sub && league.name) {
+      const lgLbl = this.fmtLeague(league.code || code);
+      sub.textContent = this.tr('ui.standings.subtitle', `${lgLbl} (${rawStandings.length}/${league.participant_limit || 14}) • ${league.current_round || 1}-tur`, {
+        league: lgLbl,
+        count: rawStandings.length,
+        limit: league.participant_limit || 14,
+        round: league.current_round || 1
+      });
+    }
+
+    const topText = document.getElementById('headerLeagueText');
+    if (topText && league.name) {
+      topText.textContent = `${this.fmtLeague(league.code || code)} • ${league.season || this.tr('ui.common.seasonDefault', '1-Mavsum')}`;
+    }
+
+    this.recordRowPositions();
+
+    const sorted = [...rawStandings].sort((a, b) => {
+      const ptsDiff = (b.points || 0) - (a.points || 0);
+      if (ptsDiff !== 0) return ptsDiff;
+      const gdDiff = (b.goal_diff || 0) - (a.goal_diff || 0);
+      if (gdDiff !== 0) return gdDiff;
+      const fDiff = (b.goals_for || 0) - (a.goals_for || 0);
+      if (fDiff !== 0) return fDiff;
+      return (a.player_name || '').localeCompare(b.player_name || '');
+    });
+
+    sorted.forEach((row, idx) => {
+      row.rank = idx + 1;
+    });
+
+    this.currentStandings = sorted;
+    this.renderRows(sorted, !fromCache, { skipStagger: fromCache });
+  },
+
   async loadData() {
     const bodyContainer = document.getElementById('tableBodyRows');
     if (!bodyContainer) return;
     const code = this.getActiveCode();
+
+    // 0ms Synchronous Cache-First Render (eliminates spinner & dark flash on tab switch)
+    const cachedData = window.API?.getCachedStandings ? API.getCachedStandings(code) : null;
+    if (cachedData) {
+      const cachedWl = !this.isRegisteredPlayer() ? API.getCachedWaitlistStatus() : null;
+      const cachedVs = !this.isRegisteredPlayer() ? API.getCachedVacantSlots() : null;
+      const cachedHash = API.hashPayload([cachedData, cachedWl, cachedVs]);
+      this.applyStandingsPayload(cachedData, cachedWl, cachedVs, code, { fromCache: true });
+
+      // Silent background revalidation; update DOM ONLY if payload changed
+      Promise.all([
+        API.getLeagueStandings(code, { forceRefresh: true, silent: true }),
+        !this.isRegisteredPlayer() ? API.getWaitlistStatus({ forceRefresh: true, silent: true }).catch(() => null) : Promise.resolve(null),
+        !this.isRegisteredPlayer() ? API.getVacantSlots({ forceRefresh: true, silent: true }).catch(() => null) : Promise.resolve(null)
+      ]).then(([freshData, freshWl, freshVs]) => {
+        if (window.App?.currentView !== 'standings' || this.activeSubTab !== 'table' || this.getActiveCode() !== code) return;
+        const freshHash = API.hashPayload([freshData, freshWl, freshVs]);
+        if (freshHash !== cachedHash && document.getElementById('tableBodyRows')) {
+          this.applyStandingsPayload(freshData, freshWl, freshVs, code, { fromCache: true });
+        }
+      }).catch(() => {});
+      return;
+    }
 
     try {
       const [data, wlRes, vsRes] = await Promise.all([
@@ -550,57 +635,8 @@ const StandingsView = {
         !this.isRegisteredPlayer() ? API.getWaitlistStatus().catch(() => null) : Promise.resolve(null),
         !this.isRegisteredPlayer() ? API.getVacantSlots().catch(() => null) : Promise.resolve(null)
       ]);
-      if (wlRes && wlRes.success) {
-        this.waitlistStatus = wlRes;
-      }
-      if (vsRes && Array.isArray(vsRes.slots)) {
-        this.vacantSlots = vsRes.slots;
-        if (window.RegisterModal?.state) {
-          RegisterModal.state.vacantSlots = vsRes.slots;
-        }
-      } else if (this.isRegisteredPlayer()) {
-        this.vacantSlots = [];
-      }
-      const rawStandings = data.standings || [];
-      const league = data.league || {};
-      this.currentLeague = league;
-
-      this.updateLeagueHeaderBar();
-
-      const sub = document.getElementById('leagueSubtitle');
-      if (sub && league.name) {
-        const lgLbl = this.fmtLeague(league.code || code);
-        sub.textContent = this.tr('ui.standings.subtitle', `${lgLbl} (${rawStandings.length}/${league.participant_limit || 14}) • ${league.current_round || 1}-tur`, {
-          league: lgLbl,
-          count: rawStandings.length,
-          limit: league.participant_limit || 14,
-          round: league.current_round || 1
-        });
-      }
-
-      const topText = document.getElementById('headerLeagueText');
-      if (topText && league.name) {
-        topText.textContent = `${this.fmtLeague(league.code || code)} • ${league.season || this.tr('ui.common.seasonDefault', '1-Mavsum')}`;
-      }
-
-      this.recordRowPositions();
-
-      const sorted = [...rawStandings].sort((a, b) => {
-        const ptsDiff = (b.points || 0) - (a.points || 0);
-        if (ptsDiff !== 0) return ptsDiff;
-        const gdDiff = (b.goal_diff || 0) - (a.goal_diff || 0);
-        if (gdDiff !== 0) return gdDiff;
-        const fDiff = (b.goals_for || 0) - (a.goals_for || 0);
-        if (fDiff !== 0) return fDiff;
-        return (a.player_name || '').localeCompare(b.player_name || '');
-      });
-
-      sorted.forEach((row, idx) => {
-        row.rank = idx + 1;
-      });
-
-      this.currentStandings = sorted;
-      this.renderRows(sorted, true);
+      if (window.App?.currentView !== 'standings' || this.activeSubTab !== 'table' || this.getActiveCode() !== code) return;
+      this.applyStandingsPayload(data, wlRes, vsRes, code, { fromCache: false });
     } catch (err) {
       console.error('Standings loading error:', err);
       if (bodyContainer) {
@@ -615,7 +651,7 @@ const StandingsView = {
     }
   },
 
-  renderRows(standings, animateFlip = false) {
+  renderRows(standings, animateFlip = false, { skipStagger = false } = {}) {
     const bodyContainer = document.getElementById('tableBodyRows');
     if (!bodyContainer) return;
 
@@ -711,8 +747,8 @@ const StandingsView = {
         ? `${vipBadgeHtml}${titlesHtml}`
         : '';
 
-      const waterfallCls = index < 12 ? 'motion-row-waterfall' : '';
-      const waterfallStyle = index < 12 ? `style="--stagger-delay: ${index * 28}ms;"` : '';
+      const waterfallCls = (!skipStagger && index < 8) ? 'motion-row-waterfall' : '';
+      const waterfallStyle = (!skipStagger && index < 8) ? `style="--stagger-delay: ${index * 20}ms;"` : '';
 
       return `
         <div
@@ -757,19 +793,19 @@ const StandingsView = {
       this.applyFlipAnimation();
     }
 
-    // Smooth 450ms Count-Up on Points (O) and Goal Diff (+/-)
-    if (window.Motion && typeof Motion.countUp === 'function') {
+    // Smooth Count-Up on Points (O) and Goal Diff (+/-) only on cold render (instant when cached)
+    if (!skipStagger && window.Motion && typeof Motion.countUp === 'function') {
       const ptsEls = bodyContainer.querySelectorAll('.col-num-pts[data-count-pts]');
       ptsEls.forEach((el, idx) => {
-        if (idx >= 14) return;
+        if (idx >= 8) return;
         const val = parseInt(el.getAttribute('data-count-pts') || '0', 10);
-        if (val !== 0) Motion.countUp(el, val, { duration: 450 });
+        if (val !== 0) Motion.countUp(el, val, { duration: 360 });
       });
       const gdEls = bodyContainer.querySelectorAll('.col-num-gd[data-count-gd]');
       gdEls.forEach((el, idx) => {
-        if (idx >= 14) return;
+        if (idx >= 8) return;
         const val = parseInt(el.getAttribute('data-count-gd') || '0', 10);
-        if (val !== 0) Motion.countUp(el, val, { duration: 450, signed: true });
+        if (val !== 0) Motion.countUp(el, val, { duration: 360, signed: true });
       });
     }
   },

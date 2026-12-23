@@ -41,6 +41,63 @@ const API = {
     };
   },
 
+  /**
+   * Synchronous RAM cache read for 0ms instant tab rendering (no spinner flash).
+   * Returns cached payload if present and within STALE_MAX_AGE_MS, else null.
+   */
+  getCached(endpoint) {
+    try {
+      const cacheKey = this._cacheKey(endpoint);
+      const entry = this._getCache.get(cacheKey);
+      if (!entry) return null;
+      if ((Date.now() - entry.ts) >= this.STALE_MAX_AGE_MS) return null;
+      return entry.data;
+    } catch (e) {
+      return null;
+    }
+  },
+
+  /**
+   * Fast payload fingerprint to skip redundant DOM repaints when background revalidation returns identical data.
+   */
+  hashPayload(data) {
+    try {
+      return JSON.stringify(data === undefined ? null : data);
+    } catch (e) {
+      return String(Date.now());
+    }
+  },
+
+  getCachedStandings(code = 'A') {
+    return this.getCached(`/api/leagues/${encodeURIComponent(code || 'A')}/standings`);
+  },
+  getCachedWaitlistStatus() {
+    return this.getCached('/api/waitlist/status');
+  },
+  getCachedVacantSlots() {
+    return this.getCached('/api/participants/vacant-slots');
+  },
+  getCachedMatches(code = 'A', params = {}) {
+    const query = new URLSearchParams(params).toString();
+    return this.getCached(`/api/leagues/${encodeURIComponent(code || 'A')}/matches${query ? '?' + query : ''}`);
+  },
+  getCachedProfile(leagueCode = null) {
+    const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
+    return this.getCached(`/api/participants/me${q}`);
+  },
+  getCachedHallOfChampions() {
+    return this.getCached('/api/hall-of-champions');
+  },
+  getCachedAdminAuth() {
+    return this.getCached('/api/admin/auth/check');
+  },
+  getCachedAdminOverview(leagueCode = 'A') {
+    return this.getCached(`/api/admin/overview?league=${encodeURIComponent(leagueCode || 'A')}`);
+  },
+  getCachedSeasonsHistory() {
+    return this.getCached('/api/league/seasons-history');
+  },
+
   getHeaders(endpoint = '') {
     const headers = {};
     const ep = String(endpoint || '');
@@ -355,8 +412,8 @@ const API = {
       method: 'POST'
     });
   },
-  getVacantSlots() {
-    return this.request('/api/participants/vacant-slots');
+  getVacantSlots(opts = {}) {
+    return this.request('/api/participants/vacant-slots', opts);
   },
   claimVacantSlot(slotId, newClubId = null) {
     return this.request('/api/participants/claim-vacant-slot', {
@@ -502,8 +559,8 @@ const API = {
   getRoundMatches(round) {
     return this.request(`/api/matches/round/${round}`);
   },
-  getSeasonsHistory() {
-    return this.request('/api/league/seasons-history');
+  getSeasonsHistory(opts = {}) {
+    return this.request('/api/league/seasons-history', opts);
   },
   getSeasonArchive(id) {
     return this.request(`/api/league/seasons-history/${id}`);
@@ -679,8 +736,8 @@ const API = {
   getSubscriptionStatus(refresh = false) {
     return this.request(`/api/subscription/status${refresh ? '?refresh=1' : ''}`);
   },
-  getWaitlistStatus() {
-    return this.request('/api/waitlist/status');
+  getWaitlistStatus(opts = {}) {
+    return this.request('/api/waitlist/status', opts);
   },
   joinWaitlist(favoriteClub = '') {
     return this.request('/api/waitlist/join', {
