@@ -1119,14 +1119,25 @@ function restoreCompletedLeagueParticipants(dbRef = null) {
       });
 
       if (latest.status !== 'completed' && completedWithData && String(latest.season || '') === String(completedWithData.season || '')) {
-        const pCnt = database.prepare('SELECT COUNT(*) as c FROM participants WHERE league_id = ?').get(latest.id).c;
         const mCnt = database.prepare('SELECT COUNT(*) as c FROM matches WHERE league_id = ?').get(latest.id).c;
-        if (pCnt === 0 && mCnt === 0) {
-          if (fallbackLeagueA && fallbackLeagueA.id !== latest.id) {
-            try { database.prepare('UPDATE payment_requests SET league_id = ? WHERE league_id = ?').run(fallbackLeagueA.id, latest.id); } catch (e) {}
+        const completedMatchesCnt = database.prepare('SELECT COUNT(*) as c FROM matches WHERE league_id = ?').get(completedWithData.id).c;
+        if (mCnt === 0 && completedMatchesCnt > 0) {
+          const dupParts = database.prepare('SELECT id, telegram_id FROM participants WHERE league_id = ?').all(latest.id);
+          const allExistInCompleted = dupParts.every(dp => {
+            const found = database.prepare(
+              'SELECT id FROM participants WHERE league_id = ? AND telegram_id = ? LIMIT 1'
+            ).get(completedWithData.id, dp.telegram_id);
+            return Boolean(found);
+          });
+          if (dupParts.length === 0 || allExistInCompleted) {
+            if (fallbackLeagueA && fallbackLeagueA.id !== latest.id) {
+              try { database.prepare('UPDATE payment_requests SET league_id = ? WHERE league_id = ?').run(fallbackLeagueA.id, latest.id); } catch (e) {}
+            }
+            // Remove duplicate participant rows first so club_id unlocks cleanly for restoring the completed league's real rows
+            database.prepare('DELETE FROM participants WHERE league_id = ?').run(latest.id);
+            database.prepare('DELETE FROM leagues WHERE id = ?').run(latest.id);
+            removedEmptyDuplicates += 1;
           }
-          database.prepare('DELETE FROM leagues WHERE id = ?').run(latest.id);
-          removedEmptyDuplicates += 1;
         }
       }
     }

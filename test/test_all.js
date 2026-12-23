@@ -2351,18 +2351,26 @@ async function runTests() {
       INSERT INTO leagues (name, season, participant_limit, unique_clubs, status, current_round, total_rounds, code)
       VALUES ('eFootball B Liga', '1-Mavsum (2026)', 10, 1, 'completed', 9, 9, 'B')
     `).run().lastInsertRowid;
+    const bPIds = [];
     for (let i = 1; i <= 10; i++) {
       const uname = i === 1 ? 'woxruz16' : `b_player_${i}`;
-      db.prepare(`
+      const pid = db.prepare(`
         INSERT INTO participants (league_id, telegram_id, username, player_name, club_name, status)
         VALUES (?, ?, ?, ?, ?, 'archived')
-      `).run(bCompletedId, String(92000 + i), uname, `@${uname}`, `ClubB_${i}`);
+      `).run(bCompletedId, String(92000 + i), uname, `@${uname}`, `ClubB_${i}`).lastInsertRowid;
+      bPIds.push(pid);
     }
-    // Simulate accidental empty duplicate B Liga created by old ensureFourLeagues()
-    db.prepare(`
+    // Completed B Liga has real matches
+    db.prepare("INSERT INTO matches (league_id, round, home_participant_id, away_participant_id, home_score, away_score, status) VALUES (?, 1, ?, ?, 2, 1, 'finished')").run(bCompletedId, bPIds[0], bPIds[1]);
+    // Simulate accidental duplicate B Liga created by old ensureFourLeagues() where @woxruz16 accidentally re-registered
+    const bDupId = db.prepare(`
       INSERT INTO leagues (name, season, participant_limit, unique_clubs, status, current_round, total_rounds, code)
       VALUES ('eFootball B Liga', '1-Mavsum (2026)', 10, 1, 'registration', 1, 1, 'B')
-    `).run();
+    `).run().lastInsertRowid;
+    db.prepare(`
+      INSERT INTO participants (league_id, telegram_id, username, player_name, club_name, status)
+      VALUES (?, '92001', 'woxruz16', '@woxruz16', 'Real Madrid', 'active')
+    `).run(bDupId);
 
     const restoreOut = realDbModule.restoreCompletedLeagueParticipants(db);
     assert.strictEqual(restoreOut.removedEmptyDuplicates, 1, 'Bo‘sh dublikat B Liga o‘chirilishi shart');
