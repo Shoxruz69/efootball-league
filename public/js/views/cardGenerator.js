@@ -6,8 +6,54 @@
  * - Safe dark-mode in-app modal preview (no dead WebView navigation on iPhone)
  */
 const CardGenerator = {
+  _lastCardDataUrl: null,
+  _backBtnHandler: null,
+
   tr(key, fallback = '', vars = {}) {
     return window.I18n ? I18n.t(key, vars, fallback) : (fallback || key);
+  },
+
+  isIOSWebView() {
+    if (window.UI && typeof UI.isIOSWebView === 'function') {
+      return UI.isIOSWebView();
+    }
+    try {
+      const ua = navigator.userAgent || '';
+      const platform = navigator.platform || '';
+      const isIOS = /iPad|iPhone|iPod/i.test(ua) || (platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+      const tgPlatform = String(window.Telegram?.WebApp?.platform || '').toLowerCase();
+      return Boolean(isIOS || tgPlatform === 'ios');
+    } catch (e) {
+      return false;
+    }
+  },
+
+  bindTelegramBackButton() {
+    this.unbindTelegramBackButton();
+    const bb = window.Telegram?.WebApp?.BackButton;
+    if (!bb) return;
+    this._backBtnHandler = () => this.closeCardModal();
+    try {
+      bb.onClick(this._backBtnHandler);
+      bb.show();
+    } catch (e) {}
+  },
+
+  unbindTelegramBackButton() {
+    const bb = window.Telegram?.WebApp?.BackButton;
+    if (!bb) return;
+    try {
+      if (this._backBtnHandler) {
+        bb.offClick(this._backBtnHandler);
+        this._backBtnHandler = null;
+      }
+      bb.hide();
+    } catch (e) {}
+  },
+
+  closeCardModal() {
+    this.unbindTelegramBackButton();
+    UI.closeModal('cardModal');
   },
 
   _loadImageSafe(url) {
@@ -592,6 +638,8 @@ const CardGenerator = {
       const canvas = await this.renderPlayerStatsCard(profileData);
       const dataUrl = canvas.toDataURL('image/png');
       this._lastCardDataUrl = dataUrl;
+      const isIOS = this.isIOSWebView();
+      const iosHint = UI.escape(this.tr('ui.card.iosLongPressHint', 'Rasmni saqlash uchun ustiga bosib turing → Galereyaga saqlash'));
 
       UI.modal('cardModal', `
         <div class="pp-modal-head">
@@ -599,23 +647,35 @@ const CardGenerator = {
             ${UI.icon(isVip ? 'crown' : 'image', 13)}
             <span>${badgeLbl}</span>
           </span>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="${closeLbl}">${UI.icon('x', 15)}</button>
+          <button type="button" class="pp-close-btn" onclick="CardGenerator.closeCardModal()" aria-label="${closeLbl}">${UI.icon('x', 15)}</button>
         </div>
-        <div class="card-preview-wrap" style="margin:8px 0 12px;">
+        <div class="card-preview-wrap" style="margin:8px 0 10px;">
           <img src="${dataUrl}" alt="${badgeLbl}" class="generated-card-img" style="width:100%;border-radius:14px;display:block;" />
         </div>
+        <div class="ios-save-hint-box" id="cardIosSaveHint" style="${isIOS ? '' : 'display:none;'}">
+          ${UI.icon('image', 15)}
+          <span>${iosHint}</span>
+        </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="pill on" style="flex:1;min-height:40px;" onclick="CardGenerator.shareLastCard()">
-            ${UI.icon('send', 14)}
-            <span>${UI.escape(this.tr('ui.card.shareBtn', 'Ulashish'))}</span>
+          <button type="button" class="pill on" style="flex:1;min-height:42px;" onclick="CardGenerator.shareLastCard()">
+            ${UI.icon('share-2', 14)}
+            <span>${UI.escape(this.tr('ui.card.saveShareBtn', 'Saqlash / Ulashish'))}</span>
           </button>
-          <button type="button" class="pill" style="flex:1;min-height:40px;" onclick="UI.closeModal('cardModal')">
+          <button type="button" class="pill" style="flex:1;min-height:42px;" onclick="CardGenerator.closeCardModal()">
             ${closeLbl}
           </button>
         </div>
       `, { maxWidth: '460px' });
+
+      this.bindTelegramBackButton();
+      const overlayEl = document.getElementById('cardModal');
+      if (overlayEl) {
+        overlayEl.onclick = (ev) => {
+          if (ev.target === overlayEl) this.closeCardModal();
+        };
+      }
     } catch (err) {
-      UI.closeModal('cardModal');
+      this.closeCardModal();
       UI.toast(this.tr('ui.card.error', 'Statistika kartasini yaratishda xatolik.'), 'error');
     }
   },
@@ -627,6 +687,8 @@ const CardGenerator = {
     const isVip = Boolean(options.isVip || match.is_vip || match.home_is_vip || match.away_is_vip);
     const badgeLbl = UI.escape(isVip ? this.tr('ui.card.vipMatchBadge', 'VIP NATIJA KARTASI') : this.tr('ui.card.stdMatchBadge', 'NATIJA KARTASI'));
     const closeLbl = UI.escape(this.tr('ui.common.close', 'Yopish'));
+    const isIOS = this.isIOSWebView();
+    const iosHint = UI.escape(this.tr('ui.card.iosLongPressHint', 'Rasmni saqlash uchun ustiga bosib turing → Galereyaga saqlash'));
 
     UI.modal('cardModal', `
       <div class="pp-modal-head">
@@ -634,21 +696,33 @@ const CardGenerator = {
           ${UI.icon(isVip ? 'crown' : 'image', 13)}
           <span>${badgeLbl}</span>
         </span>
-        <button type="button" class="pp-close-btn" onclick="UI.closeModal('cardModal')" aria-label="${closeLbl}">${UI.icon('x', 15)}</button>
+        <button type="button" class="pp-close-btn" onclick="CardGenerator.closeCardModal()" aria-label="${closeLbl}">${UI.icon('x', 15)}</button>
       </div>
-      <div class="card-preview-wrap" style="margin:8px 0 12px;">
+      <div class="card-preview-wrap" style="margin:8px 0 10px;">
         <img src="${dataUrl}" alt="${badgeLbl}" class="generated-card-img" style="width:100%;border-radius:14px;display:block;" />
       </div>
+      <div class="ios-save-hint-box" id="cardIosSaveHint" style="${isIOS ? '' : 'display:none;'}">
+        ${UI.icon('image', 15)}
+        <span>${iosHint}</span>
+      </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button type="button" class="pill on" style="flex:1;min-height:40px;" onclick="CardGenerator.shareCard(CardGenerator._lastCardDataUrl, ${match.id || 0})">
-          ${UI.icon('send', 14)}
-          <span>${UI.escape(this.tr('ui.card.shareBtn', 'Ulashish'))}</span>
+        <button type="button" class="pill on" style="flex:1;min-height:42px;" onclick="CardGenerator.shareCard(CardGenerator._lastCardDataUrl, ${Number(match.id) || 0})">
+          ${UI.icon('share-2', 14)}
+          <span>${UI.escape(this.tr('ui.card.saveShareBtn', 'Saqlash / Ulashish'))}</span>
         </button>
-        <button type="button" class="pill" style="flex:1;min-height:40px;" onclick="UI.closeModal('cardModal')">
+        <button type="button" class="pill" style="flex:1;min-height:42px;" onclick="CardGenerator.closeCardModal()">
           ${closeLbl}
         </button>
       </div>
     `, { maxWidth: '460px' });
+
+    this.bindTelegramBackButton();
+    const overlayEl = document.getElementById('cardModal');
+    if (overlayEl) {
+      overlayEl.onclick = (ev) => {
+        if (ev.target === overlayEl) this.closeCardModal();
+      };
+    }
   },
 
   shareLastCard() {
@@ -656,23 +730,86 @@ const CardGenerator = {
     this.shareCard(this._lastCardDataUrl, 'stats');
   },
 
-  shareCard(dataUrl, matchId) {
+  /**
+   * iOS-safe share / save flow:
+   * 1) navigator.canShare({ files: [file] }) -> navigator.share({ files: [file] })
+   * 2) On iOS without Web Share file support: NEVER open data:/blob: via <a download>.click()!
+   *    Show inline long-press instruction inside the open modal ("Rasmni saqlash uchun ustiga bosib turing → Galereyaga saqlash").
+   * 3) On non-iOS desktop/Android: safe Blob download with automatic URL.revokeObjectURL.
+   */
+  async shareCard(dataUrl, matchId) {
     if (!dataUrl) return;
-    if (navigator.share) {
-      fetch(dataUrl)
-        .then(res => res.blob())
-        .then(blob => {
-          const file = new File([blob], `efootball_${matchId}.png`, { type: 'image/png' });
-          return navigator.share({
-            title: 'EFOOTBALL SUPERLIGA',
-            text: this.tr('ui.card.shareText', 'EFOOTBALL SUPERLIGA rasmiy statistika kartasi!'),
-            files: [file]
-          });
-        })
-        .catch(() => {});
-    } else {
-      UI.toast(this.tr('ui.card.saveHint', 'Karta tayyor! Rasmni bosib saqlab olishingiz mumkin.'), 'info');
+    const filename = `efootball_${matchId || 'card'}.png`;
+    const iosHint = this.tr('ui.card.iosLongPressHint', 'Rasmni saqlash uchun ustiga bosib turing → Galereyaga saqlash');
+
+    let file = null;
+    try {
+      if (window.UI?.dataUrlToPngFile) {
+        file = UI.dataUrlToPngFile(dataUrl, filename);
+      } else {
+        const res = await fetch(dataUrl);
+        const blob = await res.blob();
+        file = typeof File === 'function' ? new File([blob], filename, { type: 'image/png' }) : blob;
+      }
+    } catch (e) {
+      file = null;
     }
+
+    // Step 1: Web Share API with explicit canShare({ files }) check
+    if (
+      file &&
+      typeof navigator.canShare === 'function' &&
+      navigator.canShare({ files: [file] }) &&
+      typeof navigator.share === 'function'
+    ) {
+      try {
+        await navigator.share({
+          title: 'EFOOTBALL SUPERLIGA',
+          text: this.tr('ui.card.shareText', 'EFOOTBALL SUPERLIGA rasmiy statistika kartasi!'),
+          files: [file]
+        });
+        return;
+      } catch (err) {
+        if (err && err.name === 'AbortError') {
+          return; // User cancelled share sheet cleanly
+        }
+      }
+    }
+
+    // Step 2: iOS / Telegram iOS WebView fallback — NEVER call a.click() with data:/blob: URL!
+    if (this.isIOSWebView()) {
+      const hintEl = document.getElementById('cardIosSaveHint');
+      if (hintEl) {
+        hintEl.style.display = 'flex';
+        hintEl.classList.add('is-highlighted');
+      }
+      UI.toast(iosHint, 'info', 4500);
+      return;
+    }
+
+    // Step 3: Non-iOS desktop/Android fallback — safe Blob download
+    if (file) {
+      try {
+        const blobUrl = URL.createObjectURL(file);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1500);
+        UI.toast(this.tr('ui.card.savedToast', 'Rasm yuklab olindi!'), 'success', 2600);
+        return;
+      } catch (e) {}
+    }
+
+    const hintEl = document.getElementById('cardIosSaveHint');
+    if (hintEl) {
+      hintEl.style.display = 'flex';
+      hintEl.classList.add('is-highlighted');
+    }
+    UI.toast(iosHint, 'info', 4500);
   }
 };
 

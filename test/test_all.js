@@ -1579,6 +1579,120 @@ async function runTests() {
   assert.strictEqual(w3.shouldNotifyAdmins, true, '3-ogohlantirishda jonli adminlarga signal ketishi shart');
   console.log('✅ Test 29: Guruh Moderatori (rasmiy linklar ruxsati, begona t.me/ va so‘kinish bloki, 3-ogohlantirish) tasdiqlandi');
 
+  // ====================================================================
+  // TEST 30: HALL OF CHAMPIONS (BO'SH BAZA + TO'LA BAZA + XAVFSIZLIK)
+  // ====================================================================
+  console.log('\n▶ Test 30: Chempionlar zali (GET /api/hall-of-champions — bo‘sh & to‘la baza) tekshirilmoqda...');
+  const { buildHallOfChampionsData } = require('../server/routes/hallOfChampions');
+
+  // 30A: Empty database must return HTTP 200 shape with nulls & empty history (never throws)
+  const emptyHocDb = new Database(':memory:');
+  emptyHocDb.exec(`
+    CREATE TABLE leagues (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, name TEXT, season TEXT, status TEXT, current_round INTEGER, total_rounds INTEGER);
+    CREATE TABLE participants (id INTEGER PRIMARY KEY AUTOINCREMENT, league_id INTEGER, telegram_id TEXT, username TEXT, first_name TEXT, player_name TEXT, club_id TEXT, club_name TEXT, club_badge_color TEXT, vip_type TEXT, vip_expires_at TEXT, ucl_direct_qualified INTEGER DEFAULT 0, status TEXT);
+    CREATE TABLE matches (id INTEGER PRIMARY KEY AUTOINCREMENT, league_id INTEGER, round INTEGER, home_participant_id INTEGER, away_participant_id INTEGER, home_score INTEGER, away_score INTEGER, status TEXT);
+    CREATE TABLE reigning_titles (title_key TEXT PRIMARY KEY, telegram_id TEXT, participant_id INTEGER, club_name TEXT, player_name TEXT, season_label TEXT, awarded_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE season_archives (id INTEGER PRIMARY KEY AUTOINCREMENT, league_id INTEGER, league_name TEXT, season TEXT, total_rounds INTEGER, winner_name TEXT, winner_club TEXT, standings_json TEXT, matches_json TEXT, awards_json TEXT, completed_at DATETIME DEFAULT CURRENT_TIMESTAMP);
+  `);
+  const emptyHoc = buildHallOfChampionsData(emptyHocDb);
+  assert.strictEqual(emptyHoc.success, true);
+  assert.strictEqual(emptyHoc.current.ucl, null);
+  assert.strictEqual(emptyHoc.current.challenge, null);
+  assert(Array.isArray(emptyHoc.current.leagues) && emptyHoc.current.leagues.length === 4, 'Bo‘sh bazada ham A/B/C/D placeholderlari bo‘lishi kerak');
+  assert(emptyHoc.current.leagues.every(l => l.is_pending === true));
+  assert(Array.isArray(emptyHoc.history) && emptyHoc.history.length === 0);
+
+  // 30B: Populated DB with UCL, Challenge, League A, dynamic League E + season_archives (including broken JSON)
+  aiDb.exec(`
+    CREATE TABLE IF NOT EXISTS reigning_titles (
+      title_key TEXT PRIMARY KEY,
+      telegram_id TEXT NOT NULL,
+      participant_id INTEGER,
+      club_name TEXT,
+      player_name TEXT,
+      season_label TEXT,
+      awarded_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS season_archives (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      league_id INTEGER NOT NULL UNIQUE,
+      league_name TEXT NOT NULL,
+      season TEXT NOT NULL,
+      total_rounds INTEGER NOT NULL DEFAULT 1,
+      winner_name TEXT,
+      winner_club TEXT,
+      standings_json TEXT NOT NULL,
+      matches_json TEXT NOT NULL,
+      awards_json TEXT,
+      completed_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+  try { aiDb.exec("ALTER TABLE participants ADD COLUMN club_id TEXT DEFAULT NULL"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE participants ADD COLUMN vip_type TEXT DEFAULT 'none'"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE participants ADD COLUMN vip_expires_at TEXT DEFAULT NULL"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE participants ADD COLUMN ucl_direct_qualified INTEGER DEFAULT 0"); } catch (e) {}
+
+  aiDb.prepare(`INSERT OR REPLACE INTO reigning_titles (title_key, telegram_id, participant_id, club_name, player_name, season_label) VALUES (?, ?, ?, ?, ?, ?)`).run('ucl', '900001', aiPids[0], 'Real Madrid', '@rm_pro', '1-Mavsum (2026)');
+  aiDb.prepare(`INSERT OR REPLACE INTO reigning_titles (title_key, telegram_id, participant_id, club_name, player_name, season_label) VALUES (?, ?, ?, ?, ?, ?)`).run('challenge', '900002', aiPids[1], 'Inter Milan', '@inter_pro', '1-Mavsum (2026)');
+  aiDb.prepare(`INSERT OR REPLACE INTO reigning_titles (title_key, telegram_id, participant_id, club_name, player_name, season_label) VALUES (?, ?, ?, ?, ?, ?)`).run('league_A', '900001', aiPids[0], 'Real Madrid', '@rm_pro', '1-Mavsum (2026)');
+  aiDb.prepare(`INSERT OR REPLACE INTO reigning_titles (title_key, telegram_id, participant_id, club_name, player_name, season_label) VALUES (?, ?, ?, ?, ?, ?)`).run('league_E', '900099', null, 'Paxtakor', '@pax_champ', '1-Mavsum (2026)');
+
+  // Archive with valid standings + second archive with corrupted JSON (must not crash!)
+  aiDb.prepare(`INSERT OR REPLACE INTO season_archives (league_id, league_name, season, total_rounds, winner_name, winner_club, standings_json, matches_json, awards_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    901, 'A Liga', '0-Mavsum (2025)', 14, '@rm_pro', 'Real Madrid',
+    JSON.stringify([{ participant_id: aiPids[0], telegram_id: '900001', club_name: 'Real Madrid', player_name: '@rm_pro', username: 'rm_pro', played: 14, won: 12, drawn: 1, lost: 1, points: 37, goal_diff: 28 }]),
+    '[]',
+    JSON.stringify({ uclChampion: { club_name: 'Real Madrid', player_name: '@rm_pro', username: 'rm_pro' } })
+  );
+  aiDb.prepare(`INSERT OR REPLACE INTO season_archives (league_id, league_name, season, total_rounds, winner_name, winner_club, standings_json, matches_json, awards_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    902, 'B Liga', '0-Mavsum (2025)', 9, '@barca_old', 'Barcelona', '{BROKEN_JSON', '[]', '{BROKEN_AWARDS'
+  );
+
+  const fullHoc = buildHallOfChampionsData(aiDb);
+  assert.strictEqual(fullHoc.success, true);
+  assert(fullHoc.current.ucl && fullHoc.current.ucl.club_name === 'Real Madrid', 'ChL chempioni Real Madrid bo‘lishi kerak');
+  assert(fullHoc.current.ucl.stats && fullHoc.current.ucl.stats.points === 15, 'ChL chempioni real standings statistikasini olishi kerak');
+  assert(fullHoc.current.challenge && fullHoc.current.challenge.club_name === 'Inter Milan' && fullHoc.current.challenge.grants_ucl_ticket === true);
+  const lgE = fullHoc.current.leagues.find(l => l.league_code === 'E');
+  assert(lgE && lgE.club_name === 'Paxtakor' && lgE.is_pending === false, 'Dinamik league_E qo‘llab-quvvatlanishi kerak');
+  assert(fullHoc.history.length === 1 && fullHoc.history[0].season === '0-Mavsum (2025)', 'Arxiv mavsum bo‘yicha guruhlanishi kerak');
+  assert(fullHoc.history[0].winners.length === 3, '0-Mavsumda UCL + A Liga + B Liga (buzilgan JSON bilan ham) chiqishi kerak');
+  const fullHocJson = JSON.stringify(fullHoc);
+  assert(!fullHocJson.includes('telegram_id'), 'Ochiq Hall of Champions API da telegram_id umuman chiqmasligi shart');
+  assert(!/10\s*000|20\s*000|29\s*000|49\s*000/.test(fullHocJson), 'Hall of Champions da VIP narxlari ko‘rsatilmasligi shart');
+  emptyHocDb.close();
+  console.log('✅ Test 30: Hall of Champions (bo‘sh & to‘la baza, dinamik league_E, buzilgan JSON himoyasi, telegram_id/narx yo‘qligi) tasdiqlandi');
+
+  // ====================================================================
+  // TEST 31: CONCISE AI ANNOUNCEMENTS (<= 450 CHARS, ZERO FLUFF)
+  // ====================================================================
+  console.log('\n▶ Test 31: AI anonslari qisqa va lo‘nda formati (<= 450 belgi) tekshirilmoqda...');
+  const { stripHtmlTags, validateConcisePost } = require('../server/services/aiMediaService');
+
+  const motwPlain = stripHtmlTags(motwRes.postHtml);
+  assert(motwPlain.length <= 450, `MOTW post 450 belgidan oshmasligi shart (hozir: ${motwPlain.length})`);
+  assert(motwPlain.includes('MARKAZIY O‘YIN'), 'MOTW shablon sarlavhasi bo‘lishi kerak');
+  assert(motwPlain.includes('Form:') && motwPlain.includes('Taxmin:') && motwPlain.includes('Muddat:'), 'MOTW Form/Taxmin/Muddat qatorlari bo‘lishi kerak');
+  assert(motwPlain.includes('Kim yutadi? Ovoz bering!'), 'MOTW yakuniy chaqiruv qatori bo‘lishi kerak');
+
+  const recapPlain = stripHtmlTags(recapRes.postHtml);
+  assert(recapPlain.length <= 450, `Round Recap 450 belgidan oshmasligi shart (hozir: ${recapPlain.length})`);
+  const recapLinesCount = recapPlain.split(/\r?\n/).map(l => l.trim()).filter(Boolean).length;
+  assert(recapLinesCount >= 4 && recapLinesCount <= 7, `Round Recap 5-7 qator bo‘lishi kerak (hozir: ${recapLinesCount})`);
+
+  // Guardrail must reject fluff or >450-char Gemini output and fall back cleanly
+  const fluffCheck = validateConcisePost("Hurmatli do'stlar! Bugun ajoyib o'yin Real Madrid vs Inter Milan @efootballleagueuz", motwRes.postHtml, {
+    maxChars: 450,
+    requiredTokens: ['Real Madrid', 'Inter Milan']
+  });
+  assert.strictEqual(fluffCheck.keptCandidate, false, 'Ortiqcha "Hurmatli do‘stlar" kirish gapi rad etilishi kerak');
+  const longCheck = validateConcisePost('Real Madrid vs Inter Milan ' + 'A'.repeat(460), motwRes.postHtml, {
+    maxChars: 450,
+    requiredTokens: ['Real Madrid', 'Inter Milan']
+  });
+  assert.strictEqual(longCheck.keptCandidate, false, '450 belgidan uzun post rad etilib qisqa shablonga qaytishi kerak');
+  console.log(`✅ Test 31: MOTW (${motwPlain.length} belgi) va Round Recap (${recapPlain.length} belgi, ${recapLinesCount} qator) qat'iy <= 450 belgi formatda tasdiqlandi`);
+
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');
   console.log('==========================================\n');

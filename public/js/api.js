@@ -369,9 +369,12 @@ const API = {
     return this.request(`/api/taxmin/motw/vote/${matchId}`, { method: 'POST' });
   },
 
-  // H2H & Stats
+  // H2H, Stats & Hall of Champions
   getH2H(p1, p2) {
     return this.request(`/api/stats/h2h?p1=${p1}&p2=${p2}`);
+  },
+  getHallOfChampions() {
+    return this.request('/api/hall-of-champions');
   },
 
   getRoundMatches(round) {

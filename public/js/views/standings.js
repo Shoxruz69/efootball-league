@@ -96,6 +96,22 @@ const StandingsView = {
           </div>
         </button>
       </div>
+
+      <button
+        type="button"
+        class="hoc-entry-banner hoc-pressable"
+        id="hallOfChampionsEntryBanner"
+        onclick="if(window.App) App.openHallOfChampions()"
+      >
+        <div class="hoc-entry-left">
+          <span class="hoc-entry-icon">${UI.icon('trophy', 17)}</span>
+          <div class="hoc-entry-text">
+            <strong>${this.escape(this.tr('ui.hall.entryTitle', 'Chempionlar zali'))}</strong>
+            <span>${this.escape(this.tr('ui.hall.entrySub', 'Amaldagi chempionlar va kuboklar galereyasi'))}</span>
+          </div>
+        </div>
+        <span class="hoc-entry-arrow">${UI.icon('arrow-right', 15)}</span>
+      </button>
     `;
   },
 
@@ -1086,7 +1102,7 @@ const StandingsView = {
       const res = matchId
         ? await API.pingMatchOpponent(matchId, participantId)
         : await API.pingPlayer(participantId);
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
       UI.toast(res.message || this.tr('ui.standings.pingSuccessToast', 'Raqibingizga bot orqali chaqiruv yuborildi!'), 'success', 4200);
       if (btnEl) {
         btnEl.innerHTML = `${UI.icon('check', 12)} <span>${this.escape(this.tr('ui.standings.pingSent', 'Yuborildi'))}</span>`;
@@ -1098,7 +1114,7 @@ const StandingsView = {
         }, 4500);
       }
     } catch (err) {
-      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      try { window.TelegramService?.haptic('error'); } catch (e) { }
       UI.toast(err.message || this.tr('ui.standings.pingErrorToast', "Chaqiruv yuborib bo'lmadi"), err.status === 429 ? 'warning' : 'error', 4200);
       if (btnEl) {
         btnEl.disabled = false;

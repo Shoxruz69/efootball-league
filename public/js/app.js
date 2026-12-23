@@ -101,7 +101,7 @@ const App = {
     // If reloading while Player Preview Mode was active, verify true admin status first
     // via /api/admin/auth/check (which ignores x-preview-player) before fetching /me
     let savedPreview = false;
-    try { savedPreview = !requestedAdmin && sessionStorage.getItem('efootball_player_preview') === '1'; } catch (e) {}
+    try { savedPreview = !requestedAdmin && sessionStorage.getItem('efootball_player_preview') === '1'; } catch (e) { }
     if (savedPreview && window.API?.checkAdminAuth) {
       try {
         const authRes = await API.checkAdminAuth();
@@ -109,14 +109,14 @@ const App = {
           this.isAdmin = true;
           this._adminVerifiedByServer = true;
           this.playerPreviewMode = true;
-          try { localStorage.setItem('efootball_is_admin', '1'); } catch (e) {}
+          try { localStorage.setItem('efootball_is_admin', '1'); } catch (e) { }
         } else {
           this.playerPreviewMode = false;
-          try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+          try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) { }
         }
       } catch (e) {
         this.playerPreviewMode = false;
-        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) {}
+        try { sessionStorage.removeItem('efootball_player_preview'); } catch (e) { }
       }
     }
 
@@ -242,7 +242,7 @@ const App = {
   async refreshAll(targetView = null) {
     try {
       await this.checkUserRegistration();
-    } catch (e) {}
+    } catch (e) { }
     if (this.playerPreviewMode) {
       this.renderPlayerPreviewBanner();
     } else {
@@ -392,6 +392,17 @@ const App = {
     }
   },
 
+  openHallOfChampions() {
+    try {
+      if (window.Telegram?.WebApp?.HapticFeedback?.impactOccurred) {
+        window.Telegram.WebApp.HapticFeedback.impactOccurred('light');
+      } else {
+        window.TelegramService?.haptic('selection');
+      }
+    } catch (e) { }
+    this.navigateTo('hall_of_champions');
+  },
+
   renderTelegramOnlyGate() {
     const nav = document.getElementById('bottomNav');
     if (nav) nav.style.display = 'none';
@@ -431,6 +442,9 @@ const App = {
     }
     if (viewName !== 'payment_gate' && window.PaymentGateView && typeof PaymentGateView.unmount === 'function') {
       PaymentGateView.unmount();
+    }
+    if (viewName !== 'hall_of_champions' && window.HallOfChampionsView && typeof HallOfChampionsView.unmount === 'function') {
+      HallOfChampionsView.unmount();
     }
 
     if (viewName === 'admin') {
@@ -485,12 +499,12 @@ const App = {
   },
 
   navigateTo(viewName) {
-    if (!['standings', 'matches', 'profile', 'admin', 'playoffs'].includes(viewName)) {
+    if (!['standings', 'matches', 'profile', 'admin', 'playoffs', 'hall_of_champions'].includes(viewName)) {
       viewName = 'standings';
     }
     this.currentView = viewName;
     try {
-      if (viewName !== 'playoffs') {
+      if (viewName !== 'playoffs' && viewName !== 'hall_of_champions') {
         sessionStorage.setItem('efootball_active_view', viewName);
       }
     } catch (e) { }
@@ -499,7 +513,7 @@ const App = {
     this.updateChrome(viewName);
 
     // Update bottom nav active state (.on) for standard 3 tabs
-    const navHighlight = viewName === 'playoffs' ? 'standings' : viewName;
+    const navHighlight = (viewName === 'playoffs' || viewName === 'hall_of_champions') ? 'standings' : viewName;
     document.querySelectorAll('#bottomNav .pill').forEach(tab => {
       tab.classList.toggle('on', tab.getAttribute('data-view') === navHighlight);
     });
@@ -516,6 +530,8 @@ const App = {
         StandingsView.render(content);
       } else if (viewName === 'playoffs' && window.PlayoffBracketView) {
         PlayoffBracketView.render(content, this.activePlayoffType);
+      } else if (viewName === 'hall_of_champions' && window.HallOfChampionsView) {
+        HallOfChampionsView.render(content);
       } else if (viewName === 'matches' && window.MatchesView) {
         MatchesView.render(content);
       } else if (viewName === 'profile' && window.ProfileView) {

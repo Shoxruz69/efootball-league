@@ -172,7 +172,7 @@ svg.i {
   color: var(--text);
 }
 
-.top-header-title > span {
+.top-header-title>span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1987,7 +1987,7 @@ select.form-control option {
   cursor: pointer;
 }
 
-.admin-switch-row + .admin-switch-row {
+.admin-switch-row+.admin-switch-row {
   border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
@@ -2041,16 +2041,16 @@ select.form-control option {
   transition: transform 180ms ease;
 }
 
-.admin-switch input:checked + .admin-switch-slider {
+.admin-switch input:checked+.admin-switch-slider {
   background: linear-gradient(90deg, #1569ff, #19c9ff);
   border-color: transparent;
 }
 
-.admin-switch input:checked + .admin-switch-slider::before {
+.admin-switch input:checked+.admin-switch-slider::before {
   transform: translateX(20px);
 }
 
-.admin-switch input:focus-visible + .admin-switch-slider {
+.admin-switch input:focus-visible+.admin-switch-slider {
   outline: 2px solid var(--cyan);
   outline-offset: 2px;
 }
@@ -2133,11 +2133,30 @@ select.form-control option {
   font-weight: 700;
 }
 
-.badge-cyan { background: rgba(25, 201, 255, 0.16); color: var(--cyan); }
-.badge-win { background: rgba(45, 224, 138, 0.15); color: var(--win); }
-.badge-warn { background: rgba(255, 183, 3, 0.16); color: var(--warning); }
-.badge-loss { background: rgba(255, 77, 109, 0.18); color: var(--loss); }
-.badge-muted { background: rgba(255, 255, 255, 0.07); color: var(--text-secondary); }
+.badge-cyan {
+  background: rgba(25, 201, 255, 0.16);
+  color: var(--cyan);
+}
+
+.badge-win {
+  background: rgba(45, 224, 138, 0.15);
+  color: var(--win);
+}
+
+.badge-warn {
+  background: rgba(255, 183, 3, 0.16);
+  color: var(--warning);
+}
+
+.badge-loss {
+  background: rgba(255, 77, 109, 0.18);
+  color: var(--loss);
+}
+
+.badge-muted {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-secondary);
+}
 
 .admin-mini-btn {
   background: #14141a;
@@ -2246,11 +2265,27 @@ select.form-control option {
   flex-wrap: wrap;
 }
 
-.dot-sep { color: #525260; }
-.text-win { color: var(--win); font-weight: 600; }
-.text-loss { color: var(--loss); font-weight: 600; }
-.text-muted { color: var(--text-secondary); }
-.text-white { color: #ffffff; }
+.dot-sep {
+  color: #525260;
+}
+
+.text-win {
+  color: var(--win);
+  font-weight: 600;
+}
+
+.text-loss {
+  color: var(--loss);
+  font-weight: 600;
+}
+
+.text-muted {
+  color: var(--text-secondary);
+}
+
+.text-white {
+  color: #ffffff;
+}
 
 .admin-player-actions {
   display: flex;
@@ -3876,11 +3911,27 @@ select.form-control option {
 }
 
 @keyframes clubShake {
-  0%, 100% { transform: translateX(0); }
-  20% { transform: translateX(-5px); }
-  40% { transform: translateX(5px); }
-  60% { transform: translateX(-4px); }
-  80% { transform: translateX(4px); }
+
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  20% {
+    transform: translateX(-5px);
+  }
+
+  40% {
+    transform: translateX(5px);
+  }
+
+  60% {
+    transform: translateX(-4px);
+  }
+
+  80% {
+    transform: translateX(4px);
+  }
 }
 
 .club-shake {
@@ -4906,8 +4957,15 @@ select.form-control option {
 }
 
 @keyframes sheetSlideUp {
-  from { transform: translateY(36px); opacity: 0.7; }
-  to { transform: translateY(0); opacity: 1; }
+  from {
+    transform: translateY(36px);
+    opacity: 0.7;
+  }
+
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
 }
 
 .bottom-sheet-handle {
@@ -5959,7 +6017,7 @@ select.form-control option {
   gap: 8px;
 }
 
-.reglament-kv-grid > div {
+.reglament-kv-grid>div {
   background: rgba(5, 5, 8, 0.55);
   border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 10px;
@@ -6383,9 +6441,17 @@ select.form-control option {
   color: var(--text-secondary);
 }
 
-.scorer-rank.r1 { color: #fbbf24; }
-.scorer-rank.r2 { color: #cbd5e1; }
-.scorer-rank.r3 { color: #fb923c; }
+.scorer-rank.r1 {
+  color: #fbbf24;
+}
+
+.scorer-rank.r2 {
+  color: #cbd5e1;
+}
+
+.scorer-rank.r3 {
+  color: #fb923c;
+}
 
 .scorer-club {
   display: flex;
@@ -6740,6 +6806,7 @@ select.form-control option {
   .poster-type-grid {
     grid-template-columns: 1fr;
   }
+
   .poster-modal-actions {
     flex-direction: column;
   }
@@ -8831,7 +8898,7 @@ select.form-control option {
   color: var(--text-secondary);
 }
 
-.vip-profile-perks-mini > span {
+.vip-profile-perks-mini>span {
   display: inline-flex;
   align-items: flex-start;
   gap: 4px;
@@ -9161,7 +9228,7 @@ body,
   overflow: visible !important;
 }
 
-.table-data-row > span,
+.table-data-row>span,
 .table-box td {
   vertical-align: middle;
 }
@@ -9222,8 +9289,8 @@ body,
   line-height: 1.25;
 }
 
-.table-player-sub > span.table-player-handle,
-.table-player-sub > span:first-child {
+.table-player-sub>span.table-player-handle,
+.table-player-sub>span:first-child {
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
@@ -9427,7 +9494,7 @@ body,
     overflow: hidden;
   }
 
-  .user-status-pill > span:last-child {
+  .user-status-pill>span:last-child {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -9488,6 +9555,1187 @@ body,
   }
 }
 
+/* ==========================================================================
+   HALL OF CHAMPIONS ("CHEMPIONLAR ZALI" — KUBOKLAR GALEREYASI)
+   Pure Dark Mode + 60fps GPU-accelerated animations (transform & opacity only)
+   ========================================================================== */
+
+/* Entry Banner under Cup Cards on Standings screen */
+.hoc-entry-banner {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 183, 3, 0.34);
+  background:
+    radial-gradient(circle at 88% 20%, rgba(255, 183, 3, 0.18) 0%, transparent 58%),
+    linear-gradient(135deg, #1b160c 0%, var(--surface) 58%, #0d162c 100%);
+  color: #ffffff;
+  font-family: var(--font-family);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  min-width: 0;
+  transition: transform 120ms ease, border-color 180ms ease;
+}
+
+.hoc-entry-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hoc-entry-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 183, 3, 0.16);
+  border: 1px solid rgba(255, 183, 3, 0.42);
+  color: var(--warning);
+}
+
+.hoc-entry-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hoc-entry-text strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-entry-text span {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-entry-arrow {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 183, 3, 0.12);
+  color: var(--warning);
+}
+
+/* Main View Container */
+.hoc-section {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  padding-bottom: 24px;
+}
+
+.hoc-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.hoc-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: var(--surface);
+  color: #ffffff;
+  font-family: var(--font-family);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.hoc-season-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 183, 3, 0.36);
+  background: rgba(255, 183, 3, 0.12);
+  color: #ffd666;
+  font-size: 11.5px;
+  font-weight: 700;
+  max-width: 60%;
+  min-width: 0;
+}
+
+.hoc-season-pill span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-heading-block {
+  margin-bottom: 12px;
+}
+
+.hoc-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.hoc-subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+/* Sliding-Pill 2-Tab Bar */
+.hoc-tabs {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 14px;
+  overflow: hidden;
+}
+
+.hoc-tab-indicator {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--blue) 0%, var(--cyan) 100%);
+  will-change: transform;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.hoc-tab-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-family);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 200ms ease;
+}
+
+.hoc-tab-btn.is-active {
+  color: #ffffff;
+}
+
+.hoc-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+/* Panel Switch Animation (cross-fade + 8px slide) */
+.hoc-panel-enter {
+  animation: hocPanelSwitch 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes hocPanelSwitch {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Staggered Card Entrance (14px rise, 55ms --delay) */
+.hoc-stagger {
+  animation: hocCardEnter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: var(--delay, 0ms);
+  will-change: transform, opacity;
+}
+
+@keyframes hocCardEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Tactile Card Press */
+.hoc-pressable {
+  transition: transform 120ms ease;
+}
+
+.hoc-pressable:active {
+  transform: scale(0.975);
+}
+
+.hoc-current-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* HERO CARD — ChL Champion */
+.hoc-hero-card {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 15px 15px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 183, 3, 0.45);
+  background: linear-gradient(145deg, #1f1a0e 0%, var(--surface) 52%, #0d1a33 100%);
+  color: #ffffff;
+  font-family: var(--font-family);
+  text-align: left;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.hoc-hero-card.is-pending {
+  cursor: default;
+  border-color: rgba(255, 183, 3, 0.28);
+}
+
+/* Subtle Gold Shimmer Sweep (~every 5.6s, opacity: 0.14) */
+.hoc-hero-card::after {
+  content: '';
+  position: absolute;
+  inset: -20% -40%;
+  width: 48%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 215, 102, 0) 0%,
+    rgba(255, 215, 102, 0.95) 50%,
+    rgba(255, 215, 102, 0) 100%
+  );
+  opacity: 0;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: hocGoldShimmer 5.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes hocGoldShimmer {
+  0% {
+    opacity: 0;
+    transform: translate3d(-160%, 0, 0) skewX(-22deg);
+  }
+  4% {
+    opacity: 0.14;
+  }
+  20% {
+    opacity: 0.14;
+  }
+  26% {
+    opacity: 0;
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(260%, 0, 0) skewX(-22deg);
+  }
+}
+
+/* Ambient Trophy Border Breathing (GPU opacity/transform only) */
+.hoc-hero-border-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  border: 1.5px solid rgba(255, 183, 3, 0.65);
+  pointer-events: none;
+  will-change: opacity;
+  animation: hocBorderBreathe 4s ease-in-out infinite;
+}
+
+@keyframes hocBorderBreathe {
+  0%, 100% {
+    opacity: 0.22;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+.hoc-hero-silhouette {
+  position: absolute;
+  right: -14px;
+  bottom: -14px;
+  width: 122px;
+  height: 122px;
+  color: var(--warning);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: hocTrophyBreathe 4s ease-in-out infinite;
+}
+
+.hoc-breathe-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+  animation: hocTrophyBreathe 4s ease-in-out infinite;
+}
+
+@keyframes hocTrophyBreathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.92;
+  }
+  50% {
+    transform: scale(1.035);
+    opacity: 1;
+  }
+}
+
+.hoc-hero-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hoc-gold-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 183, 3, 0.16);
+  border: 1px solid rgba(255, 183, 3, 0.45);
+  color: #ffd666;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.hoc-mini-season {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.65);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-hero-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+
+.hoc-hero-crest-ring {
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 183, 3, 0.1);
+  border: 1.5px solid rgba(255, 183, 3, 0.42);
+}
+
+.hoc-hero-crest-ring.is-pending {
+  color: rgba(255, 183, 3, 0.6);
+  background: rgba(255, 183, 3, 0.06);
+  border-style: dashed;
+}
+
+.hoc-hero-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hoc-hero-club {
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-hero-club.is-pending-text {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 16px;
+}
+
+.hoc-hero-handle {
+  font-size: 13px;
+  font-weight: 500;
+  color: #ffd666;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-hero-pending-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.hoc-card-chevron {
+  color: rgba(255, 255, 255, 0.45);
+  flex-shrink: 0;
+  display: inline-flex;
+}
+
+.hoc-hero-chips {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hoc-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #d6deee;
+  max-width: 100%;
+}
+
+.hoc-chip span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-chip.is-gold {
+  background: rgba(255, 183, 3, 0.14);
+  border-color: rgba(255, 183, 3, 0.34);
+  color: #ffd666;
+}
+
+.hoc-chip.is-cyan {
+  background: rgba(25, 201, 255, 0.12);
+  border-color: rgba(25, 201, 255, 0.32);
+  color: #7de2ff;
+}
+
+/* CHALLENGE WINNER CARD */
+.hoc-challenge-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 13px;
+  border-radius: 16px;
+  border: 1px solid rgba(25, 201, 255, 0.3);
+  background: linear-gradient(135deg, #102334 0%, var(--surface) 100%);
+  color: #ffffff;
+  font-family: var(--font-family);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.hoc-challenge-card.is-pending {
+  cursor: default;
+  border-color: rgba(25, 201, 255, 0.18);
+}
+
+.hoc-ch-left {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hoc-ch-crest {
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(25, 201, 255, 0.1);
+  border: 1px solid rgba(25, 201, 255, 0.28);
+}
+
+.hoc-ch-crest.is-pending {
+  color: rgba(25, 201, 255, 0.65);
+  border-style: dashed;
+}
+
+.hoc-ch-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hoc-ch-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  color: #7de2ff;
+}
+
+.hoc-ch-club {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-ch-club.is-pending-text {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.hoc-ch-handle {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-ch-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+.hoc-ticket-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: rgba(25, 201, 255, 0.15);
+  border: 1px solid rgba(25, 201, 255, 0.36);
+  color: var(--cyan);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* LEAGUE CHAMPIONS 2x2 RESPONSIVE GRID */
+.hoc-leagues-block {
+  margin-top: 2px;
+}
+
+.hoc-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.hoc-section-head h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.hoc-section-note {
+  font-size: 11px;
+  color: var(--text-secondary);
+  min-width: 0;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-leagues-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hoc-league-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 11px 11px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: linear-gradient(160deg, var(--surface-2) 0%, var(--surface) 100%);
+  color: #ffffff;
+  font-family: var(--font-family);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.hoc-league-card.is-pending {
+  cursor: default;
+  background: var(--surface);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+.hoc-lg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hoc-lg-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.hoc-lg-tag.is-won {
+  background: rgba(21, 105, 255, 0.2);
+  border: 1px solid rgba(25, 201, 255, 0.34);
+  color: #7de2ff;
+}
+
+.hoc-lg-medal {
+  color: var(--warning);
+  display: inline-flex;
+  align-items: center;
+}
+
+.hoc-lg-medal.is-muted {
+  color: rgba(255, 255, 255, 0.25);
+}
+
+.hoc-lg-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hoc-lg-crest {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hoc-lg-crest.is-pending {
+  color: rgba(255, 255, 255, 0.32);
+  border-style: dashed;
+}
+
+.hoc-lg-club {
+  width: 100%;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-lg-club.is-pending-text {
+  color: var(--text-secondary);
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.hoc-lg-handle {
+  width: 100%;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-lg-foot {
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--win);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-lg-foot.is-muted {
+  color: rgba(255, 255, 255, 0.36);
+  font-weight: 500;
+}
+
+/* TARIX (HISTORY) TAB — Accordion Season Cards & Empty State */
+.hoc-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 32px 18px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.hoc-empty-icon {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(25, 201, 255, 0.1);
+  border: 1px solid rgba(25, 201, 255, 0.25);
+  color: var(--cyan);
+  margin-bottom: 4px;
+}
+
+.hoc-empty-icon.is-error {
+  background: rgba(255, 77, 109, 0.12);
+  border-color: rgba(255, 77, 109, 0.3);
+  color: var(--loss);
+}
+
+.hoc-empty-card h3 {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.hoc-empty-card p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  max-width: 280px;
+}
+
+.hoc-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hoc-season-acc {
+  border-radius: 15px;
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.hoc-season-acc-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 13px;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  font-family: var(--font-family);
+  text-align: left;
+  cursor: pointer;
+}
+
+.hoc-season-acc-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hoc-season-acc-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 183, 3, 0.14);
+  color: var(--warning);
+}
+
+.hoc-season-acc-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hoc-season-acc-text strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-season-acc-text small {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.hoc-season-chevron {
+  display: inline-flex;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hoc-season-acc.is-open .hoc-season-chevron {
+  transform: rotate(180deg);
+}
+
+.hoc-season-acc-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.hoc-season-acc.is-open .hoc-season-acc-body {
+  grid-template-rows: 1fr;
+}
+
+.hoc-season-acc-inner {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 11px;
+}
+
+.hoc-season-acc.is-open .hoc-season-acc-inner {
+  padding: 0 11px 11px;
+}
+
+.hoc-hist-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: var(--surface-2);
+  color: #ffffff;
+  font-family: var(--font-family);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.hoc-hist-row-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hoc-hist-kind-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.hoc-hist-kind-icon.is-gold {
+  background: rgba(255, 183, 3, 0.16);
+  color: var(--warning);
+}
+
+.hoc-hist-kind-icon.is-cyan {
+  background: rgba(25, 201, 255, 0.14);
+  color: var(--cyan);
+}
+
+.hoc-hist-kind-icon.is-league {
+  background: rgba(21, 105, 255, 0.16);
+  color: #7de2ff;
+}
+
+.hoc-hist-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.hoc-hist-row-tag {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--cyan);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.hoc-hist-row-info strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-hist-row-info small {
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hoc-hist-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.hoc-hist-pts {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--win);
+  white-space: nowrap;
+}
+
+/* Champion Detail Modal helpers */
+.hoc-modal-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.hoc-modal-nostats {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Skeleton Shimmer Loading (exact Hero + Challenge + 2x2 grid geometry) */
+.hoc-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hoc-skel-box {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.hoc-skel-box::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.065) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  will-change: transform;
+  animation: hocSkelShimmer 1.35s ease-in-out infinite;
+}
+
+@keyframes hocSkelShimmer {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.hoc-skel-hero {
+  height: 178px;
+  border-radius: 18px;
+}
+
+.hoc-skel-challenge {
+  height: 82px;
+}
+
+.hoc-skel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hoc-skel-league {
+  height: 152px;
+}
+
+/* iOS WebView Safe Image Long-Press & Save Hint */
+.poster-preview-img,
+.generated-card-img {
+  -webkit-touch-callout: default;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.ios-save-hint-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  border-radius: 11px;
+  background: rgba(25, 201, 255, 0.1);
+  border: 1px solid rgba(25, 201, 255, 0.3);
+  color: #bceeff;
+  font-size: 11.5px;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.ios-save-hint-box.is-highlighted {
+  border-color: var(--warning);
+  background: rgba(255, 183, 3, 0.14);
+  color: #ffe299;
+}
+
+@media (max-width: 390px) {
+  .hoc-hero-card {
+    padding: 14px 12px 13px;
+  }
+
+  .hoc-hero-crest-ring {
+    width: 56px;
+    height: 56px;
+  }
+
+  .hoc-hero-club {
+    font-size: 16.5px;
+  }
+
+  .hoc-challenge-card {
+    padding: 11px 10px;
+  }
+
+  .hoc-ticket-pill {
+    padding: 4px 7px;
+    font-size: 10px;
+  }
+
+  .hoc-leagues-grid {
+    gap: 8px;
+  }
+
+  .hoc-league-card {
+    padding: 10px 9px;
+  }
+}
+
 /* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */
@@ -9500,5 +10748,20 @@ body,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .hoc-hero-card::after,
+  .hoc-hero-border-glow,
+  .hoc-hero-silhouette,
+  .hoc-breathe-icon,
+  .hoc-skel-box::after {
+    animation: none !important;
+  }
+
+  .hoc-stagger,
+  .hoc-panel-enter {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 }

@@ -39,6 +39,50 @@ function getChannelDisplayHandle() {
   return '@efootballleagueuz';
 }
 
+function getLeagueDeadlineHHMM(league) {
+  const raw = league?.round_deadline_at;
+  if (raw) {
+    const str = String(raw).trim();
+    const hm = str.match(/^(\d{1,2}):(\d{2})$/);
+    if (hm) return `${hm[1].padStart(2, '0')}:${hm[2]}`;
+    const d = new Date(str);
+    if (!isNaN(d.getTime())) {
+      const uz = new Date(d.getTime() + 5 * 60 * 60 * 1000);
+      return `${String(uz.getUTCHours()).padStart(2, '0')}:${String(uz.getUTCMinutes()).padStart(2, '0')}`;
+    }
+  }
+  return '23:30';
+}
+
+function stripHtmlTags(html) {
+  return String(html || '').replace(/<[^>]+>/g, '').trim();
+}
+
+const FORBIDDEN_FLUFF_RE = /\b(hurmatli\s+do['‘’`]?stlar|assalomu\s+alaykum|aziz\s+muxlislar|salom\s+do['‘’`]?stlar|qadrli\s+do['‘’`]?stlar)\b/i;
+
+function validateConcisePost(candidateHtml, fallbackHtml, { maxChars = 450, maxLines = 9, requiredTokens = [] } = {}) {
+  const clean = String(candidateHtml || '').trim();
+  const plain = stripHtmlTags(clean);
+  if (!plain || plain.length < 40 || plain.length > maxChars) {
+    return { html: fallbackHtml, keptCandidate: false };
+  }
+  if (FORBIDDEN_FLUFF_RE.test(plain)) {
+    return { html: fallbackHtml, keptCandidate: false };
+  }
+  const nonEmptyLines = plain.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  if (nonEmptyLines.length > maxLines) {
+    return { html: fallbackHtml, keptCandidate: false };
+  }
+  const lowerPlain = plain.toLowerCase();
+  for (const tok of requiredTokens) {
+    const t = String(tok || '').trim().toLowerCase();
+    if (t && !lowerPlain.includes(t)) {
+      return { html: fallbackHtml, keptCandidate: false };
+    }
+  }
+  return { html: clean, keptCandidate: true };
+}
+
 function saveChannelDraft({ draftType, leagueId = null, round = null, title = '', postHtml, dbRef = null, skipSync = false }) {
   const database = dbRef || db;
   const info = database.prepare(`
@@ -135,6 +179,10 @@ function cancelChannelDraft(draftId) {
 
 async function polishPostWithGemini(promptText, fallbackHtml, options = {}) {
   const apiKey = options.apiKey !== undefined ? options.apiKey : config.geminiApiKey;
+  const maxChars = Number(options.maxChars) || 450;
+  const maxLines = Number(options.maxLines) || 9;
+  const requiredTokens = Array.isArray(options.requiredTokens) ? options.requiredTokens : [];
+
   if (!apiKey || options.skipGemini === true) {
     return { html: fallbackHtml, usedAi: false };
   }
@@ -143,23 +191,25 @@ async function polishPostWithGemini(promptText, fallbackHtml, options = {}) {
       systemInstruction: {
         parts: [{
           text: [
-            `Sen @efootballleagueuz (EFOOTBALL SUPERLIGA) rasmiy Telegram kanalining professional futbol jurnalistisan.`,
-            `Faqat o'zbek tilida (lotin alifbosida), qisqa, jonli va hayajonli kanal posti yoz.`,
-            `Faqat Telegram HTML teglaridan (<b>, <i>) foydalan. Markdown (** yoki ###) ISHLATMA.`,
-            `Berilgan statistik raqamlarni, foizlarni, hisoblarni va klub nomlarini O'ZGARTIRMA.`,
-            `Post oxirida @efootballleagueuz imzosini qo'y. Uzunligi 140-220 so'zdan oshmasin.`
+            `Sen @efootballleagueuz (EFOOTBALL SUPERLIGA) Telegram kanalining tezkor sport muharririsan.`,
+            `QAT'IY QOIDALAR:`,
+            `1) Maksimal uzunlik: ${maxChars} belgi (bo'sh joylar bilan). 5–8 qatordan oshmasin.`,
+            `2) Ortiqcha kirish gaplari ("Hurmatli do'stlar", "Assalomu alaykum", uzun falsafiy tahlillar) QAT'IYAN TAQIQLANADI.`,
+            `3) Faqat berilgan real baza faktlarini (liga, tur, klub nomi, forma, hisob, muddat) ishlat — o'zingdan hech qanday raqam yoki statistika to'qima.`,
+            `4) Berilgan shablon tuzilishini saqla. Faqat Telegram HTML (<b>, <i>) ishlat; Markdown (** yoki ###) ISHLATMA.`,
+            `5) Oxirida @efootballleagueuz imzosini saqla.`
           ].join('\n')
         }]
       },
       contents: [{ role: 'user', parts: [{ text: promptText }] }],
       generationConfig: {
-        temperature: 0.6,
-        maxOutputTokens: 1200
+        temperature: 0.3,
+        maxOutputTokens: 512
       }
     };
     const res = await callGeminiGenerateContent(payload, {
       apiKey,
-      thinkingBudget: 256,
+      thinkingBudget: 128,
       timeoutMs: 12000,
       recoveryRetries: 1,
       tag: 'AIMedia',
@@ -173,8 +223,10 @@ async function polishPostWithGemini(promptText, fallbackHtml, options = {}) {
       .replace(/\s*```$/i, '')
       .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
       .trim();
-    if (clean.length >= 40) {
-      return { html: clean, usedAi: true, modelUsed: res.modelUsed };
+
+    const checked = validateConcisePost(clean, fallbackHtml, { maxChars, maxLines, requiredTokens });
+    if (checked.keptCandidate) {
+      return { html: checked.html, usedAi: true, modelUsed: res.modelUsed };
     }
   } catch (err) {
     if (!options.silent) {
@@ -237,36 +289,44 @@ async function generateMatchOfTheWeekPost(leagueId, roundNumber = null, options 
   const best = scored[0];
   const matchup = analyzeMatchup(lid, best.match.home_participant_id, best.match.away_participant_id, { dbRef: database });
   const channelHandle = getChannelDisplayHandle();
+  const deadlineHHMM = getLeagueDeadlineHHMM(league);
 
   const hClub = escapeHtml(matchup.home.clubName);
   const aClub = escapeHtml(matchup.away.clubName);
-  const hUser = matchup.home.username ? `@${escapeHtml(matchup.home.username)}` : escapeHtml(matchup.home.playerName);
-  const aUser = matchup.away.username ? `@${escapeHtml(matchup.away.username)}` : escapeHtml(matchup.away.playerName);
+  const hForm = escapeHtml(matchup.home.formStr || '—');
+  const aForm = escapeHtml(matchup.away.formStr || '—');
+  const predScore = escapeHtml(matchup.predictedScore.formatted);
 
   const fallbackHtml =
-    `🔥 <b>TUR MARKAZIY O'YINI • ${escapeHtml(leagueName)} (${targetRound}-tur)</b>\n\n` +
-    `⚔️ <b>${hClub}</b> (${matchup.home.rank}-o'rin, ${matchup.home.points} ochko) vs <b>${aClub}</b> (${matchup.away.rank}-o'rin, ${matchup.away.points} ochko)\n` +
-    `👤 ${hUser} vs ${aUser}\n\n` +
-    `📊 <b>AI Prognoz:</b>\n` +
-    `• ${hClub}: <b>${matchup.winPct}%</b> | Durang: <b>${matchup.drawPct}%</b> | ${aClub}: <b>${matchup.losePct}%</b>\n` +
-    `• 🎯 Taxminiy hisob: <b>${matchup.predictedScore.formatted}</b>\n\n` +
-    `🧬 <b>Jamoalar uslubi:</b>\n` +
-    `• ${hClub}: <i>${escapeHtml(matchup.home.dna.label)}</i> (Forma: ${escapeHtml(matchup.home.formStr)})\n` +
-    `• ${aClub}: <i>${escapeHtml(matchup.away.dna.label)}</i> (Forma: ${escapeHtml(matchup.away.formStr)})\n\n` +
-    `Sizningcha bu super to'qnashuvda kim g'alaba qozonadi? 👇\n\n` +
+    `🔥 <b>MARKAZIY O‘YIN • ${escapeHtml(leagueName)} | ${targetRound}-tur</b>\n\n` +
+    `⚔️ <b>${hClub}</b> vs <b>${aClub}</b>\n\n` +
+    `📊 Form: ${hForm} — ${aForm}\n` +
+    `🎯 Taxmin: <b>${predScore}</b>\n` +
+    `⏰ Muddat: ${escapeHtml(deadlineHHMM)} gacha\n\n` +
+    `👇 Kim yutadi? Ovoz bering!\n` +
     `${channelHandle}`;
 
   const promptText = [
-    `Liga: ${leagueName}, ${targetRound}-tur markaziy o'yini anonsi.`,
-    `Mezbon: ${matchup.home.clubName} (${matchup.home.rank}-o'rin, ${matchup.home.points} ochko, forma: ${matchup.home.formStr}, DNK: ${matchup.home.dna.label}, o'yinchi: ${matchup.home.username ? '@' + matchup.home.username : matchup.home.playerName})`,
-    `Mehmon: ${matchup.away.clubName} (${matchup.away.rank}-o'rin, ${matchup.away.points} ochko, forma: ${matchup.away.formStr}, DNK: ${matchup.away.dna.label}, o'yinchi: ${matchup.away.username ? '@' + matchup.away.username : matchup.away.playerName})`,
-    `AI ehtimollar: Mezbon ${matchup.winPct}% | Durang ${matchup.drawPct}% | Mehmon ${matchup.losePct}%`,
-    `Taxminiy hisob: ${matchup.predictedScore.formatted}`,
-    `H2H: ${matchup.h2h.summary}`,
-    `Kanal: ${channelHandle}`
+    `Quyidagi qat'iy shablon asosida maksimal 450 belgilik qisqa anons tuz (hech qanday kirish gapi yoki o'ylab topilgan statistika qo'shma):`,
+    ``,
+    `🔥 <b>MARKAZIY O‘YIN • ${leagueName} | ${targetRound}-tur</b>`,
+    ``,
+    `⚔️ <b>${matchup.home.clubName}</b> vs <b>${matchup.away.clubName}</b>`,
+    ``,
+    `📊 Form: ${matchup.home.formStr || '—'} — ${matchup.away.formStr || '—'}`,
+    `🎯 Taxmin: <b>${matchup.predictedScore.formatted}</b>`,
+    `⏰ Muddat: ${deadlineHHMM} gacha`,
+    ``,
+    `👇 Kim yutadi? Ovoz bering!`,
+    `${channelHandle}`
   ].join('\n');
 
-  const polished = await polishPostWithGemini(promptText, fallbackHtml, options);
+  const polished = await polishPostWithGemini(promptText, fallbackHtml, {
+    ...options,
+    maxChars: 450,
+    maxLines: 8,
+    requiredTokens: [matchup.home.clubName, matchup.away.clubName, channelHandle]
+  });
   let draft = null;
   if (options.saveDraft !== false) {
     draft = saveChannelDraft({
@@ -331,6 +391,7 @@ async function generateRoundRecapPost(leagueId, roundNumber = null, options = {}
   let totalGoals = 0;
   let biggestScoreMatch = null;
   let biggestUpset = null;
+  let centralMatch = null;
 
   for (const m of roundFinished) {
     const hs = Number(m.home_score);
@@ -343,6 +404,13 @@ async function generateRoundRecapPost(leagueId, roundNumber = null, options = {}
     const aP = pById.get(Number(m.away_participant_id)) || {};
     const hClub = hP.club_name || hP.player_name || 'Mezbon';
     const aClub = aP.club_name || aP.player_name || 'Mehmon';
+    const hRank = rankById.get(Number(m.home_participant_id)) || 99;
+    const aRank = rankById.get(Number(m.away_participant_id)) || 99;
+    const rankSum = hRank + aRank;
+
+    if (!centralMatch || rankSum < centralMatch.rankSum || (rankSum === centralMatch.rankSum && m.id < centralMatch.matchId)) {
+      centralMatch = { matchId: m.id, homeClub: hClub, awayClub: aClub, score: `${hs}:${as}`, rankSum };
+    }
 
     if (!biggestScoreMatch || margin > biggestScoreMatch.margin || (margin === biggestScoreMatch.margin && sum > biggestScoreMatch.sum)) {
       biggestScoreMatch = { matchId: m.id, homeClub: hClub, awayClub: aClub, score: `${hs}:${as}`, margin, sum };
@@ -360,7 +428,7 @@ async function generateRoundRecapPost(leagueId, roundNumber = null, options = {}
         const lP = pById.get(loserId) || {};
         biggestUpset = {
           matchId: m.id,
-          winnerClub: wP.club_name || wP.player_name || 'G\'olib',
+          winnerClub: wP.club_name || wP.player_name || "G'olib",
           loserClub: lP.club_name || lP.player_name || 'Raqib',
           winnerRank: wRank,
           loserRank: lRank,
@@ -374,38 +442,42 @@ async function generateRoundRecapPost(leagueId, roundNumber = null, options = {}
   }
 
   const leader = standings[0] || null;
-  const second = standings[1] || null;
   const channelHandle = getChannelDisplayHandle();
 
-  const upsetLine = biggestUpset
-    ? `⚡ <b>Tur sensatsiyasi:</b> <b>${escapeHtml(biggestUpset.winnerClub)}</b> (${biggestUpset.winnerRank}-o'rin) kuchli raqib <b>${escapeHtml(biggestUpset.loserClub)}</b> (${biggestUpset.loserRank}-o'rin) ni mag'lub etdi (${escapeHtml(biggestUpset.homeClub)} ${biggestUpset.score} ${escapeHtml(biggestUpset.awayClub)})!`
-    : `⚡ <b>Favoritlar xato qilmadi:</b> Kuchli jamoalar o'z ochkolarini saqlab qoldi.`;
+  const recapLines = [
+    `📰 <b>TUR SHARHI • ${escapeHtml(leagueName)} | ${targetRound}-tur</b>`,
+    ``,
+    `💥 Eng yirik: <b>${escapeHtml(biggestScoreMatch.homeClub)} ${biggestScoreMatch.score} ${escapeHtml(biggestScoreMatch.awayClub)}</b>`
+  ];
 
-  const leaderLine = leader
-    ? `👑 <b>Jadval yetakchisi:</b> <b>${escapeHtml(leader.club_name || leader.player_name)}</b> — <b>${leader.points} ochko</b> (${leader.goal_diff >= 0 ? '+' : ''}${leader.goal_diff} TF)${second ? `, eng yaqin ta'qibchi ${escapeHtml(second.club_name || second.player_name)} (${second.points} ochko)` : ''}.`
-    : '';
+  if (biggestUpset) {
+    recapLines.push(`⚡ Sensatsiya: <b>${escapeHtml(biggestUpset.homeClub)} ${biggestUpset.score} ${escapeHtml(biggestUpset.awayClub)}</b>`);
+  } else if (centralMatch && centralMatch.matchId !== biggestScoreMatch.matchId) {
+    recapLines.push(`⚔️ Markaziy o‘yin: <b>${escapeHtml(centralMatch.homeClub)} ${centralMatch.score} ${escapeHtml(centralMatch.awayClub)}</b>`);
+  }
 
-  const fallbackHtml =
-    `📰 <b>TUR SHARHI • ${escapeHtml(leagueName)} (${targetRound}-tur)</b>\n\n` +
-    `⚽ <b>${roundFinished.length} ta o'yin</b>da jami <b>${totalGoals} ta gol</b> urildi (o'rtacha ${(totalGoals / roundFinished.length).toFixed(1)} gol/o'yin).\n\n` +
-    `💥 <b>Eng yirik hisob:</b> <b>${escapeHtml(biggestScoreMatch.homeClub)} ${biggestScoreMatch.score} ${escapeHtml(biggestScoreMatch.awayClub)}</b>\n` +
-    `${upsetLine}\n` +
-    `${leaderLine}\n\n` +
-    `Keyingi tur yanada qizg'in bo'lishi aniq! 🔥\n\n` +
-    `${channelHandle}`;
+  if (leader) {
+    recapLines.push(`👑 Peshqadam: <b>${escapeHtml(leader.club_name || leader.player_name)}</b> (${leader.points} ochko)`);
+  }
+
+  recapLines.push(`⚽ Jami: ${roundFinished.length} o‘yin • ${totalGoals} gol`);
+  recapLines.push(``);
+  recapLines.push(channelHandle);
+
+  const fallbackHtml = recapLines.join('\n');
 
   const promptText = [
-    `Liga: ${leagueName}, ${targetRound}-tur yakuniy sharhi.`,
-    `O'tkazilgan o'yinlar: ${roundFinished.length}, jami gollar: ${totalGoals}`,
-    `Eng yirik hisob: ${biggestScoreMatch.homeClub} ${biggestScoreMatch.score} ${biggestScoreMatch.awayClub}`,
-    biggestUpset
-      ? `Eng katta sensatsiya: ${biggestUpset.winnerClub} (${biggestUpset.winnerRank}-o'rin) vs ${biggestUpset.loserClub} (${biggestUpset.loserRank}-o'rin), hisob ${biggestUpset.homeClub} ${biggestUpset.score} ${biggestUpset.awayClub}`
-      : `Sensatsiya: favoritlar g'alaba qozondi`,
-    leader ? `Yetakchi: ${leader.club_name || leader.player_name} (${leader.points} ochko)` : '',
-    `Kanal: ${channelHandle}`
-  ].filter(Boolean).join('\n');
+    `Maksimal 450 belgilik, 5–7 qatorlik lo'nda tur yakuni sharhini tuz (ortiqcha kirish gapi yo'q, faqat berilgan real faktlar):`,
+    ``,
+    stripHtmlTags(fallbackHtml)
+  ].join('\n');
 
-  const polished = await polishPostWithGemini(promptText, fallbackHtml, options);
+  const polished = await polishPostWithGemini(promptText, fallbackHtml, {
+    ...options,
+    maxChars: 450,
+    maxLines: 7,
+    requiredTokens: [biggestScoreMatch.homeClub, leader ? (leader.club_name || leader.player_name) : '', channelHandle].filter(Boolean)
+  });
   let draft = null;
   if (options.saveDraft !== false) {
     draft = saveChannelDraft({
@@ -546,7 +618,12 @@ async function handleInterviewResponse(winnerTgId, rawQuote, options = {}) {
     `Kanal: ${channelHandle}`
   ].join('\n');
 
-  const polished = await polishPostWithGemini(promptText, fallbackHtml, options);
+  const polished = await polishPostWithGemini(promptText, fallbackHtml, {
+    ...options,
+    maxChars: 450,
+    maxLines: 8,
+    requiredTokens: [sess.winnerClub, channelHandle]
+  });
   const draft = saveChannelDraft({
     draftType: 'press_conference',
     leagueId: sess.leagueId,
@@ -716,6 +793,8 @@ function getLeagueRecords(leagueId, options = {}) {
 module.exports = {
   INTERVIEW_TTL_MS,
   interviewSessions,
+  stripHtmlTags,
+  validateConcisePost,
   saveChannelDraft,
   sendChannelDraftToAdmins,
   publishChannelDraft,

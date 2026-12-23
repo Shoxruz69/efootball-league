@@ -48,6 +48,21 @@ const PosterGenerator = {
     return Boolean(window.App && App.isAdmin === true);
   },
 
+  isIOSWebView() {
+    if (window.UI && typeof UI.isIOSWebView === 'function') {
+      return UI.isIOSWebView();
+    }
+    try {
+      const ua = navigator.userAgent || '';
+      const platform = navigator.platform || '';
+      const isIOS = /iPad|iPhone|iPod/i.test(ua) || (platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+      const tgPlatform = String(window.Telegram?.WebApp?.platform || '').toLowerCase();
+      return Boolean(isIOS || tgPlatform === 'ios');
+    } catch (e) {
+      return false;
+    }
+  },
+
   escape(str) {
     return window.UI ? UI.escape(str) : String(str || '');
   },
@@ -1007,17 +1022,21 @@ const PosterGenerator = {
           ? `${leagueCode} Liga • ${resolvedRound}-tur natijalari`
           : `${leagueCode} Liga • Turnir jadvali posteri`);
 
+      const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
+      const iosHintText = tr('ui.poster.iosLongPressHint', 'Rasmni saqlash uchun ustiga bosib turing → Galereyaga saqlash');
+      const isIOS = this.isIOSWebView();
+
       UI.modal('posterPreviewModal', `
         <div class="poster-modal-head">
-          <button type="button" class="poster-back-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="Orqaga">
+          <button type="button" class="poster-back-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="${this.escape(tr('ui.common.back', 'Orqaga'))}">
             ${UI.icon('arrow-left', 15)}
-            <span>Orqaga</span>
+            <span>${this.escape(tr('ui.common.back', 'Orqaga'))}</span>
           </button>
           <div style="min-width:0;flex:1;text-align:center;">
             <span class="admin-eyebrow">KANAL POSTERI • 1080×1350</span>
             <h3 style="margin:1px 0 0;font-size:14px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(titleLabel)}</h3>
           </div>
-          <button type="button" class="pp-close-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="Yopish">
+          <button type="button" class="pp-close-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="${this.escape(tr('ui.common.close', 'Yopish'))}">
             ${UI.icon('x', 15)}
           </button>
         </div>
@@ -1026,19 +1045,24 @@ const PosterGenerator = {
           <img src="${result.dataUrl}" alt="${this.escape(titleLabel)}" class="poster-preview-img" id="posterPreviewImg" />
         </div>
 
+        <div class="ios-save-hint-box" id="posterIosSaveHint" style="${isIOS ? '' : 'display:none;'}">
+          ${UI.icon('image', 15)}
+          <span>${this.escape(iosHintText)}</span>
+        </div>
+
         <div class="poster-modal-actions" style="flex-direction:column;gap:8px;">
           <button type="button" class="pill on" id="btnSendPosterBot" style="width:100%;min-height:46px;" onclick="PosterGenerator.sendToBot(false)">
             ${UI.icon('send', 15)}
-            <span>${this.escape(window.I18n ? I18n.t('ui.poster.sendHdBtn', {}, 'Botga yuborish (HD)') : 'Botga yuborish (HD)')}</span>
+            <span>${this.escape(tr('ui.poster.sendHdBtn', 'Botga yuborish (HD)'))}</span>
           </button>
           <div style="display:flex;gap:8px;width:100%;">
             <button type="button" class="pill" id="btnSendPosterDoc" style="flex:1;min-height:40px;font-size:12px;" onclick="PosterGenerator.sendToBot(true)">
               ${UI.icon('file-text', 14)}
-              <span>${this.escape(window.I18n ? I18n.t('ui.poster.sendDocBtn', {}, 'HD Fayl (Document)') : 'HD Fayl (Document)')}</span>
+              <span>${this.escape(tr('ui.poster.sendDocBtn', 'HD Fayl (Document)'))}</span>
             </button>
-            <button type="button" class="pill" style="min-height:40px;padding:0 16px;font-size:12px;" onclick="PosterGenerator.closePreviewModal()">
-              ${UI.icon('x', 14)}
-              <span>${this.escape(window.I18n ? I18n.t('ui.common.close', {}, 'Yopish') : 'Yopish')}</span>
+            <button type="button" class="pill" id="btnSharePoster" style="flex:1;min-height:40px;font-size:12px;" onclick="PosterGenerator.shareOrSavePoster()">
+              ${UI.icon('share-2', 14)}
+              <span>${this.escape(tr('ui.poster.shareBtn', 'Saqlash / Ulashish'))}</span>
             </button>
           </div>
         </div>
@@ -1061,16 +1085,82 @@ const PosterGenerator = {
     }
   },
 
+  /**
+   * iOS-safe share / save helper:
+   * - NEVER triggers <a download>.click() with data:/blob: URL on iOS WebView
+   * - Priority: Web Share API (files) -> in-modal long-press guidance on iOS -> Blob download on desktop/Android
+   */
+  async shareOrSavePoster() {
+    if (!this._lastResult?.dataUrl) return;
+    const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
+    const filename = this._lastResult.filename || 'efootball_poster.png';
+    const iosHintText = tr('ui.poster.iosLongPressHint', 'Rasmni saqlash uchun ustiga bosib turing → Galereyaga saqlash');
+
+    try {
+      const file = window.UI?.dataUrlToPngFile
+        ? UI.dataUrlToPngFile(this._lastResult.dataUrl, filename)
+        : null;
+
+      if (file && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] }) && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title: 'EFOOTBALL SUPERLIGA',
+            files: [file]
+          });
+          return;
+        } catch (shareErr) {
+          if (shareErr && shareErr.name === 'AbortError') return;
+        }
+      }
+
+      // On iOS Safari / Telegram iOS WebView: NEVER call a.click() with data:/blob: URL!
+      if (this.isIOSWebView()) {
+        const hintEl = document.getElementById('posterIosSaveHint');
+        if (hintEl) {
+          hintEl.style.display = 'flex';
+          hintEl.classList.add('is-highlighted');
+        }
+        UI.toast(iosHintText, 'info', 4500);
+        return;
+      }
+
+      // Desktop / Android non-WebShare fallback: clean Blob download
+      if (file) {
+        const blobUrl = URL.createObjectURL(file);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = filename;
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => { try { URL.revokeObjectURL(blobUrl); } catch (e) {} }, 1500);
+        UI.toast(tr('ui.card.savedToast', 'Rasm yuklab olindi!'), 'success', 2600);
+        return;
+      }
+    } catch (e) {
+      // Safe fallback: reveal long-press instructions without ever navigating away
+    }
+
+    const hintEl = document.getElementById('posterIosSaveHint');
+    if (hintEl) {
+      hintEl.style.display = 'flex';
+      hintEl.classList.add('is-highlighted');
+    }
+    UI.toast(iosHintText, 'info', 4500);
+  },
+
   async sendToBot(asDocument = false) {
     if (!this.isAdminAllowed() || !this._lastResult || this._sending) return;
     this._sending = true;
+    const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
     const btnPhoto = document.getElementById('btnSendPosterBot');
     const btnDoc = document.getElementById('btnSendPosterDoc');
     if (btnPhoto) btnPhoto.disabled = true;
     if (btnDoc) btnDoc.disabled = true;
     const activeBtn = asDocument ? btnDoc : btnPhoto;
     if (activeBtn) {
-      activeBtn.innerHTML = `${UI.icon('refresh-cw', 15)}<span>${this.escape(window.I18n ? I18n.t('ui.poster.sendingBtn', {}, 'Yuborilmoqda...') : 'Yuborilmoqda...')}</span>`;
+      activeBtn.innerHTML = `${UI.icon('refresh-cw', 15)}<span>${this.escape(tr('ui.poster.sendingBtn', 'Yuborilmoqda...'))}</span>`;
     }
 
     try {
@@ -1081,19 +1171,23 @@ const PosterGenerator = {
         asDocument: Boolean(asDocument)
       });
       try { window.TelegramService?.haptic('success'); } catch (e) {}
-      UI.toast(res.message || (window.I18n ? I18n.t('ui.poster.sentToast', {}, 'Poster botingizga yuborildi') : 'Poster botingizga yuborildi'), 'success', 3800);
+      const successMsg = tr(
+        'ui.poster.sentToastDetailed',
+        'Tayyor HD poster Telegram bot chatiga yuborildi — u yerdan galereyaga saqlashingiz mumkin.'
+      );
+      UI.toast(successMsg || res.message, 'success', 4400);
     } catch (err) {
       try { window.TelegramService?.haptic('error'); } catch (e) {}
-      UI.toast(err.message || 'Posterni botga yuborib bo‘lmadi', 'error', 4200);
+      UI.toast(err.message || tr('ui.poster.sendError', 'Posterni botga yuborib bo‘lmadi'), 'error', 4200);
     } finally {
       this._sending = false;
       if (btnPhoto) {
         btnPhoto.disabled = false;
-        btnPhoto.innerHTML = `${UI.icon('send', 15)}<span>${this.escape(window.I18n ? I18n.t('ui.poster.sendHdBtn', {}, 'Botga yuborish (HD)') : 'Botga yuborish (HD)')}</span>`;
+        btnPhoto.innerHTML = `${UI.icon('send', 15)}<span>${this.escape(tr('ui.poster.sendHdBtn', 'Botga yuborish (HD)'))}</span>`;
       }
       if (btnDoc) {
         btnDoc.disabled = false;
-        btnDoc.innerHTML = `${UI.icon('file-text', 14)}<span>${this.escape(window.I18n ? I18n.t('ui.poster.sendDocBtn', {}, 'HD Fayl (Document)') : 'HD Fayl (Document)')}</span>`;
+        btnDoc.innerHTML = `${UI.icon('file-text', 14)}<span>${this.escape(tr('ui.poster.sendDocBtn', 'HD Fayl (Document)'))}</span>`;
       }
     }
   }
