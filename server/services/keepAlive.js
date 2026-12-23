@@ -20,7 +20,7 @@ const state = {
   enabled: false,
   targetUrl: null,
   pingUrl: null,
-  intervalMs: 10 * 60 * 1000, // 10 minutes (well under Render's 15 min idle threshold)
+  intervalMs: 4 * 60 * 1000, // 4 minutes (keeps Render Free Tier warm continuously)
   pingCount: 0,
   successfulPings: 0,
   failedPings: 0,
@@ -36,6 +36,7 @@ function resolveTargetUrl() {
   const candidates = [
     process.env.KEEP_ALIVE_URL,
     process.env.RENDER_EXTERNAL_URL,
+    process.env.MINI_APP_URL,
     process.env.SERVER_URL,
     config.miniAppUrl
   ];
@@ -157,7 +158,7 @@ function startKeepAlive() {
 
   state.enabled = true;
   state.targetUrl = targetUrl;
-  state.pingUrl = `${targetUrl}/ping`;
+  state.pingUrl = `${targetUrl}/api/health`;
 
   const intervalMinutes = Math.round(state.intervalMs / 60000);
 

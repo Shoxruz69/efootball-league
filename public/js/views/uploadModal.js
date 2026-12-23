@@ -163,7 +163,10 @@ const UploadModal = {
     loadingContent.style.display = 'block';
 
     try {
-      const res = await API.uploadScreenshot(this.currentMatchId, file);
+      const uploadFile = window.UI?.compressImage
+        ? await UI.compressImage(file, { maxWidth: 1280, maxHeight: 1280, quality: 0.78 })
+        : file;
+      const res = await API.uploadScreenshot(this.currentMatchId, uploadFile);
       this.uploadedUrl = res.screenshotUrl;
       const analysis = res.analysis || {};
 

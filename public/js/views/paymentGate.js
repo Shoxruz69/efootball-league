@@ -268,6 +268,29 @@ const PaymentGateView = {
                 : this.tr('ui.paymentGate.playDesc', "Bir martalik kirish to'lovi orqali rasmiy mavsum, jadval va sovrinli o'yinlarga qo'shiling."))
             )}</p>
           </div>
+
+          <!-- Compact Gold Prize Pool Showcase (2 150 000 so'm) -->
+          <div class="pg-prize-box" id="pgPrizePoolBox">
+            <div class="pg-prize-pill">
+              ${UI.icon('trophy', 13)}
+              <span>${this.escape(this.tr('ui.paymentGate.prizePoolTitle', "SOVRIN FONDI: 2 150 000 SO'M"))}</span>
+            </div>
+            <div class="pg-prize-list">
+              <div class="pg-prize-row">
+                <span class="pg-prize-ic is-gold">${UI.icon('award', 13)}</span>
+                <span>${this.escape(this.tr('ui.paymentGate.prizeLine1', "Ligada 1–8 o'rinlar pul yutadi (1-o'rin: 110 000 so'm)"))}</span>
+              </div>
+              <div class="pg-prize-row">
+                <span class="pg-prize-ic is-cyan">${UI.icon('trophy', 13)}</span>
+                <span>${this.escape(this.tr('ui.paymentGate.prizeLine2', "ChL: 300 000 so'm • Chellenj: 140 000 so'm"))}</span>
+              </div>
+              <div class="pg-prize-row">
+                <span class="pg-prize-ic is-fire">${UI.icon('flame', 13)}</span>
+                <span>${this.escape(this.tr('ui.paymentGate.prizeLine3', "Bitta o'yinchi 410 000 so'mgacha + bepul VIP yutishi mumkin"))}</span>
+              </div>
+            </div>
+          </div>
+
           <div class="pg-role-cta">
             <span>${this.escape(this.tr('ui.paymentGate.continueBtn', 'Davom etish'))}</span>
             <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><polyline points="12 5 19 12 12 19"/></svg>
@@ -788,7 +811,7 @@ const PaymentGateView = {
       return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
+    if (file.size > 15 * 1024 * 1024) {
       UI.toast(this.tr('ui.paymentGate.fileTooBig', "Chek rasmi hajmi 5 MB dan kichik bo'lishi kerak."), 'error');
       event.target.value = '';
       return;
@@ -843,12 +866,16 @@ const PaymentGateView = {
     }
 
     try {
+      const compressedReceipt = window.UI?.compressImage
+        ? await UI.compressImage(this.state.receiptFile, { maxWidth: 1280, maxHeight: 1280, quality: 0.78 })
+        : this.state.receiptFile;
+
       const formData = new FormData();
       formData.append('nickname', nickname);
       formData.append('currency', this.state.currency);
       formData.append('league_code', this.state.leagueCode || 'A');
       formData.append('club_id', this.state.selectedClubId);
-      formData.append('receipt', this.state.receiptFile);
+      formData.append('receipt', compressedReceipt);
 
       const res = await API.submitPayment(formData);
       try { window.TelegramService?.haptic('success'); } catch (e) {}

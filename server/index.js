@@ -1,4 +1,5 @@
 const express = require('express');
+const compression = require('compression');
 const http = require('http');
 const path = require('path');
 const cors = require('cors');
@@ -103,7 +104,8 @@ const corsOptionsDelegate = (req, callback) => {
   });
 };
 
-// Middleware (strict CORS + tight 1mb JSON limit for normal routes; admin restore routes define their own higher limit)
+// Middleware (gzip compression >= 1KB, strict CORS, tight 1mb JSON limit for normal routes)
+app.use(compression({ threshold: 1024 }));
 app.use(cors(corsOptionsDelegate));
 const defaultJsonParser = express.json({ limit: '1mb' });
 app.use((req, res, next) => {

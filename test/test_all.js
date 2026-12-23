@@ -2029,10 +2029,67 @@ async function runTests() {
     const bracketJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'playoffBracket.js'), 'utf8');
     assert(standingsJs.includes("App.openPlayoffs('UCL')") && standingsJs.includes("App.openPlayoffs('CHALLENGE')"), 'ChL/Chellenj bannerlari to‘g‘ridan-to‘g‘ri Pley-off setkasini ochishi shart');
     assert(bracketJs.includes('btnBracketCompactRules') && bracketJs.includes('openCompactRulesModal'), 'Setka ichida ixcham ⓘ Qoidalar tugmasi va 4 blokli modal bo‘lishi shart');
-    assert(indexHtml.includes('css/motion.css?v=20261221_35') && indexHtml.includes('js/sound.js?v=20261221_35') && indexHtml.includes('js/motion.js?v=20261221_35'), 'index.html sound.js va motion.css/js ni v35 cache-buster bilan ulashi shart');
-    assert(uiJs.includes('decoding="async"') && uiJs.includes('loading="lazy"') && uiJs.includes('withButtonLock') && uiJs.includes('scoreBoardPillHtml'), 'ui.js lazy+async rasmlar, withButtonLock va scoreBoardPillHtml ga ega bo‘lishi shart');
+    assert(indexHtml.includes('css/motion.css?v=20261221_37') && indexHtml.includes('js/sound.js?v=20261221_37') && indexHtml.includes('js/motion.js?v=20261221_37'), 'index.html sound.js va motion.css/js ni v37 cache-buster bilan ulashi shart');
+    assert(uiJs.includes('decoding="async"') && uiJs.includes('loading="lazy"') && uiJs.includes('withButtonLock') && uiJs.includes('scoreBoardPillHtml') && uiJs.includes('compressImage'), 'ui.js lazy+async rasmlar, withButtonLock, scoreBoardPillHtml va compressImage ga ega bo‘lishi shart');
     assert(serverIndexJs.includes("maxAge: '7d'") && serverIndexJs.includes("max-age=604800"), 'server/index.js statik klub rasmlari uchun 7 kunlik kesh o‘rnatishi shart');
     console.log('✅ Test 38: 0 HapticFeedback, 0 blur, directional slide, direct Playoffs + compact Qoidalar, TV-Broadcast scoreboard va 7d kesh tasdiqlandi');
+
+    // ====================================================================
+    // TEST 39: IMAGE COMPRESSION, GZIP, SMART 503 RETRY, 4-MIN KEEPALIVE & PRIZE POOL
+    // ====================================================================
+    console.log('\n▶ Test 39: UI.compressImage, JPEG poster, Gzip compression, 503 jimjit retry, 4-daq keepAlive va 2 150 000 sovrin fondi tekshirilmoqda...');
+    const pkgJson = JSON.parse(fsMod.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+    assert(pkgJson.dependencies && pkgJson.dependencies.compression, 'package.json da compression paketi bo‘lishi shart');
+    assert(serverIndexJs.includes("require('compression')") && serverIndexJs.includes('compression({ threshold: 1024 })'), 'server/index.js da Express gzip compression yoqilgan bo‘lishi shart');
+
+    const keepAliveMod = require('../server/services/keepAlive');
+    const kaStatus = keepAliveMod.getKeepAliveStatus();
+    assert(kaStatus.intervalMinutes >= 4 && kaStatus.intervalMinutes <= 5, `Keep-alive interval 4-5 daqiqa bo‘lishi shart (hozir: ${kaStatus.intervalMinutes})`);
+    const kaSrc = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'services', 'keepAlive.js'), 'utf8');
+    assert(kaSrc.includes('/api/health') && kaSrc.includes('RENDER_EXTERNAL_URL') && kaSrc.includes('MINI_APP_URL'), 'keepAlive.js /api/health va RENDER_EXTERNAL_URL / MINI_APP_URL bilan ishlashi shart');
+
+    const posterJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'posterGenerator.js'), 'utf8');
+    const adminRouteJs = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'admin.js'), 'utf8');
+    const uploadJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'uploadModal.js'), 'utf8');
+    const matchesJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'matches.js'), 'utf8');
+    const payGateJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'paymentGate.js'), 'utf8');
+    const appJsSrc = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+
+    assert(posterJs.includes("toDataURL('image/jpeg', 0.88)"), 'PosterGenerator JPEG 0.88 bilan yuborishi shart');
+    assert(adminRouteJs.includes('0xff') && adminRouteJs.includes('0xd8'), 'Backend poster endpointi PNG va JPEG ni qabul qilishi shart');
+    assert(uploadJs.includes('UI.compressImage') && matchesJs.includes('UI.compressImage') && payGateJs.includes('UI.compressImage'), 'Barcha rasm yuklash joylari UI.compressImage dan foydalanishi shart');
+    assert(appJsSrc.includes('saveData') && appJsSrc.includes('2000') && appJsSrc.includes('800'), 'App.prefetchCoreViews saveData ni tekshirib ketma-ket 2000ms/800ms bilan ishlashi shart');
+    assert(payGateJs.includes('pgPrizePoolBox') && payGateJs.includes("2 150 000") && styleCss.includes('.pg-prize-box'), 'PaymentGate 1-qadamda 2 150 000 so‘m sovrin fondi bloki bo‘lishi shart');
+
+    // TestAPI smart timeouts (15s GET / 45s upload / 6s cold-start) + silent 1x retry on transient 503
+    assert.strictEqual(TestAPI.REQUEST_TIMEOUT_MS, 15000);
+    assert.strictEqual(TestAPI.UPLOAD_TIMEOUT_MS, 45000);
+    assert.strictEqual(TestAPI.COLD_START_NOTICE_MS, 6000);
+
+    let flakyHits = 0;
+    const prevFetch = mockSandbox.fetch;
+    mockSandbox.fetch = async (url) => {
+      flakyHits += 1;
+      if (flakyHits === 1) {
+        return {
+          ok: false,
+          status: 503,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ message: 'Service Unavailable' })
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ success: true, recovered: true, url })
+      };
+    };
+    const retryRes = await TestAPI.request('/api/flaky-test', { skipCache: true });
+    mockSandbox.fetch = prevFetch;
+    assert.strictEqual(flakyHits, 2, '503 xatoda GET 1 marta jimjit retry qilishi shart');
+    assert.strictEqual(retryRes.recovered, true, '2-urinish muvaffaqiyatli qaytishi shart');
+    console.log('✅ Test 39: UI.compressImage, JPEG poster, Express gzip, 15s/45s timeout + 503 retry, 4-daq keepAlive va 2 150 000 sovrin fondi tasdiqlandi');
   }
 
   console.log('\n==========================================');

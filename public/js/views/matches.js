@@ -1350,7 +1350,10 @@ const MatchesView = {
 
       if (this.adminSelectedFile) {
         if (saveBtn) saveBtn.textContent = this.tr('ui.matches.modalShotUploading', 'Skrinshot yuklanmoqda...');
-        const uploadRes = await API.uploadScreenshot(matchId, this.adminSelectedFile);
+        const compressedAdminFile = window.UI?.compressImage
+          ? await UI.compressImage(this.adminSelectedFile, { maxWidth: 1280, maxHeight: 1280, quality: 0.78 })
+          : this.adminSelectedFile;
+        const uploadRes = await API.uploadScreenshot(matchId, compressedAdminFile);
         if (uploadRes && uploadRes.screenshotUrl) {
           screenshotUrl = uploadRes.screenshotUrl;
         }
@@ -1457,7 +1460,10 @@ const MatchesView = {
     const awayScore = isHome ? oppGoals : myGoals;
 
     try {
-      const uploadRes = await API.uploadScreenshot(matchId, fileInput.files[0]);
+      const compressedFile = window.UI?.compressImage
+        ? await UI.compressImage(fileInput.files[0], { maxWidth: 1280, maxHeight: 1280, quality: 0.78 })
+        : fileInput.files[0];
+      const uploadRes = await API.uploadScreenshot(matchId, compressedFile);
       const screenshotUrl = uploadRes.screenshotUrl;
 
       if (submitBtn) submitBtn.textContent = this.tr('ui.matches.modalSavingResult', 'Natija saqlanmoqda...');

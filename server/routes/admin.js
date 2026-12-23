@@ -3472,19 +3472,23 @@ async function handleSendPosterToAdmin(req, res) {
       return res.status(400).json({ success: false, message: 'Poster tasviri (imageBase64) yuborilmadi.' });
     }
 
-    const cleanBase64 = imageBase64.replace(/^data:image\/png;base64,/i, '').trim();
-    const pngBuffer = Buffer.from(cleanBase64, 'base64');
+    const cleanBase64 = imageBase64.replace(/^data:image\/(png|jpe?g);base64,/i, '').trim();
+    const imgBuffer = Buffer.from(cleanBase64, 'base64');
 
-    // Validate PNG signature (89 50 4E 47) & size limit (<= 14 MB)
-    const isPng = pngBuffer.length >= 100
-      && pngBuffer[0] === 0x89
-      && pngBuffer[1] === 0x50
-      && pngBuffer[2] === 0x4e
-      && pngBuffer[3] === 0x47;
-    if (!isPng) {
-      return res.status(400).json({ success: false, message: 'Yaroqli PNG fayli yuborilmadi.' });
+    // Validate PNG (89 50 4E 47) or JPEG (FF D8 FF) signature & size limit (<= 14 MB)
+    const isPng = imgBuffer.length >= 100
+      && imgBuffer[0] === 0x89
+      && imgBuffer[1] === 0x50
+      && imgBuffer[2] === 0x4e
+      && imgBuffer[3] === 0x47;
+    const isJpeg = imgBuffer.length >= 100
+      && imgBuffer[0] === 0xff
+      && imgBuffer[1] === 0xd8
+      && imgBuffer[2] === 0xff;
+    if (!isPng && !isJpeg) {
+      return res.status(400).json({ success: false, message: 'Yaroqli PNG yoki JPEG rasm fayli yuborilmadi.' });
     }
-    if (pngBuffer.length > 14 * 1024 * 1024) {
+    if (imgBuffer.length > 14 * 1024 * 1024) {
       return res.status(413).json({ success: false, message: 'Poster hajmi 14 MB dan oshmasligi kerak.' });
     }
 
@@ -3498,20 +3502,26 @@ async function handleSendPosterToAdmin(req, res) {
       return res.status(400).json({ success: false, message: 'Admin Telegram ID aniqlanmadi.' });
     }
 
-    const safeFilename = String(filename || 'efootball_poster.png')
+    const defaultExt = isJpeg ? '.jpg' : '.png';
+    let safeFilename = String(filename || `efootball_poster${defaultExt}`)
       .replace(/[^a-zA-Z0-9._-]/g, '_')
-      .slice(0, 64) || 'efootball_poster.png';
+      .slice(0, 64) || `efootball_poster${defaultExt}`;
+    if (isJpeg && /\.png$/i.test(safeFilename)) {
+      safeFilename = safeFilename.replace(/\.png$/i, '.jpg');
+    } else if (isPng && /\.jpe?g$/i.test(safeFilename)) {
+      safeFilename = safeFilename.replace(/\.jpe?g$/i, '.png');
+    }
     const safeCaption = String(caption || '').trim().slice(0, 950);
 
     const bot = getBotInstance();
     if (!bot) {
-      console.log(`[Poster DM Simulation] To Admin ${targetAdminChatId} (${pngBuffer.length} bytes, doc=${Boolean(asDocument)}): ${safeCaption}`);
+      console.log(`[Poster DM Simulation] To Admin ${targetAdminChatId} (${imgBuffer.length} bytes, doc=${Boolean(asDocument)}): ${safeCaption}`);
       return res.json({
         success: true,
         simulated: true,
         targetAdminChatId,
         asDocument: Boolean(asDocument),
-        bytes: pngBuffer.length,
+        bytes: imgBuffer.length,
         message: 'Poster botingizga yuborildi'
       });
     }
@@ -3519,7 +3529,7 @@ async function handleSendPosterToAdmin(req, res) {
     if (asDocument) {
       await bot.telegram.sendDocument(
         targetAdminChatId,
-        { source: pngBuffer, filename: safeFilename },
+        { source: imgBuffer, filename: safeFilename },
         {
           caption: safeCaption || 'EFOOTBALL SUPERLIGA • @efootballleagueuz',
           parse_mode: 'HTML'
@@ -3528,7 +3538,7 @@ async function handleSendPosterToAdmin(req, res) {
     } else {
       await bot.telegram.sendPhoto(
         targetAdminChatId,
-        { source: pngBuffer, filename: safeFilename },
+        { source: imgBuffer, filename: safeFilename },
         {
           caption: safeCaption || 'EFOOTBALL SUPERLIGA • @efootballleagueuz',
           parse_mode: 'HTML'
@@ -3540,7 +3550,7 @@ async function handleSendPosterToAdmin(req, res) {
       success: true,
       targetAdminChatId,
       asDocument: Boolean(asDocument),
-      bytes: pngBuffer.length,
+      bytes: imgBuffer.length,
       message: 'Poster botingizga yuborildi'
     });
   } catch (err) {

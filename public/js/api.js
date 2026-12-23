@@ -3,8 +3,9 @@
  */
 const API = {
   baseUrl: '',
-  REQUEST_TIMEOUT_MS: 12000,
-  COLD_START_NOTICE_MS: 4000,
+  REQUEST_TIMEOUT_MS: 15000,
+  UPLOAD_TIMEOUT_MS: 45000,
+  COLD_START_NOTICE_MS: 6000,
   CACHE_TTL_MS: 45000,
   STALE_MAX_AGE_MS: 300000,
   REVALIDATE_MIN_AGE_MS: 2000,
@@ -142,10 +143,19 @@ const API = {
     }
 
     const controller = new AbortController();
-    const timeoutMs = Number(options.timeoutMs) || this.REQUEST_TIMEOUT_MS;
+    const isMediaUpload = Boolean(
+      options.body instanceof FormData ||
+      endpoint.includes('/upload-screenshot') ||
+      endpoint.includes('/poster/') ||
+      endpoint.includes('/send-poster') ||
+      endpoint.includes('/payments/submit') ||
+      endpoint.includes('/puskas/submit') ||
+      endpoint.includes('/vip/request')
+    );
+    const timeoutMs = Number(options.timeoutMs) || (isMediaUpload ? this.UPLOAD_TIMEOUT_MS : this.REQUEST_TIMEOUT_MS);
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    // Show waking message if visible request takes longer than 4 seconds
+    // Show waking banner ONLY if a visible request stalls for > 6 seconds (never on brief 1-2s hiccups)
     let markedSlow = false;
     const coldStartTimer = !silent ? setTimeout(() => {
       markedSlow = true;
@@ -227,10 +237,12 @@ const API = {
       clearTimeout(timeoutId);
       clearSlowState();
 
-      // Auto-retry once on network or abort timeout errors
-      if (!silent && retries > 0 && (err.name === 'AbortError' || String(err.message || '').includes('fetch') || String(err.message || '').includes('Failed to fetch'))) {
-        console.warn(`[API Retry] ${endpoint} qayta urinilmoqda...`);
-        await new Promise(r => setTimeout(r, 1200));
+      // Silent auto-retry once (after 700ms) for GET on network drop, timeout, or transient 502/503/504
+      const status = Number(err.status) || 0;
+      const isTransientHttp = status === 502 || status === 503 || status === 504;
+      const isNetworkOrTimeout = err.name === 'AbortError' || String(err.message || '').includes('fetch') || String(err.message || '').includes('Failed to fetch');
+      if (!silent && retries > 0 && ((method === 'GET' && (isNetworkOrTimeout || isTransientHttp)) || (method !== 'GET' && isNetworkOrTimeout))) {
+        await new Promise(r => setTimeout(r, 700));
         return this._fetchNetwork(endpoint, options, retries - 1, meta);
       }
 

@@ -2959,8 +2959,69 @@ select.form-control option {
   line-height: 1.48;
 }
 
+/* Compact Gold Prize Pool Box inside PaymentGate Step 1 */
+.pg-prize-box {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 183, 3, 0.08);
+  border: 1px solid rgba(255, 183, 3, 0.28);
+  text-align: left;
+}
+
+.pg-prize-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: rgba(255, 183, 3, 0.16);
+  border: 1px solid rgba(255, 183, 3, 0.34);
+  color: #ffd166;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  margin-bottom: 8px;
+}
+
+.pg-prize-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pg-prize-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: #e2e8f0;
+  font-weight: 500;
+}
+
+.pg-prize-ic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.pg-prize-ic.is-gold {
+  color: #ffd166;
+}
+
+.pg-prize-ic.is-cyan {
+  color: #19c9ff;
+}
+
+.pg-prize-ic.is-fire {
+  color: #fb923c;
+}
+
 .pg-role-cta {
-  margin-top: 14px;
+  margin-top: 12px;
   padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
   display: flex;

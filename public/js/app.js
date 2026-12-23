@@ -241,7 +241,7 @@ const App = {
       }, 400);
     }
 
-    // 6. Schedule silent background prefetch 500ms after initial view mounts (0ms future tab switches)
+    // 6. Schedule gentle sequential background prefetch 2000ms after initial load (Save-Data aware)
     this.scheduleCorePrefetch();
   },
 
@@ -249,35 +249,40 @@ const App = {
     if (this._prefetchScheduled) return;
     this._prefetchScheduled = true;
 
-    const trigger = () => {
+    setTimeout(() => {
+      if (navigator.connection && navigator.connection.saveData === true) {
+        return;
+      }
       if (typeof window.requestIdleCallback === 'function') {
-        window.requestIdleCallback(() => this.prefetchCoreViews(), { timeout: 1500 });
+        window.requestIdleCallback(() => this.prefetchCoreViews(), { timeout: 2000 });
       } else {
         this.prefetchCoreViews();
       }
-    };
-    setTimeout(trigger, 500);
+    }, 2000);
   },
 
-  prefetchCoreViews() {
+  async prefetchCoreViews() {
     if (!window.API) return;
+    if (navigator.connection && navigator.connection.saveData === true) return;
+
     const code = this.activeLeagueCode || this.getOwnLeagueCode() || 'A';
     const silentOpts = { silent: true };
 
-    const jobs = [
-      API.getLeagueStandings(code, silentOpts),
-      API.getLeagueMatches(code, {}, silentOpts),
-      API.getMyProfile(null, silentOpts),
-      API.getHallOfChampions(silentOpts),
-      API.getLeagues(silentOpts)
-    ];
+    // Sequential lightweight prefetch ONLY for the 2 most-used tabs (Matches -> 800ms -> Profile)
+    try {
+      if (!API.getCachedMatches(code)) {
+        await API.getLeagueMatches(code, {}, silentOpts).catch(() => {});
+      }
+    } catch (e) {}
 
-    if (this.isEffectiveAdmin()) {
-      jobs.push(API.checkAdminAuth(silentOpts));
-      jobs.push(API.adminGetOverview(code, silentOpts));
-    }
+    await new Promise((r) => setTimeout(r, 800));
+    if (document.visibilityState === 'hidden') return;
 
-    Promise.allSettled(jobs).catch(() => {});
+    try {
+      if (!API.getCachedProfile()) {
+        await API.getMyProfile(null, silentOpts).catch(() => {});
+      }
+    } catch (e) {}
   },
 
   isRealAdmin() {

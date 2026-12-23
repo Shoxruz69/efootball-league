@@ -600,7 +600,9 @@ const PosterGenerator = {
 
     return {
       dataUrl: canvas.toDataURL('image/png'),
+      jpegDataUrl: canvas.toDataURL('image/jpeg', 0.88),
       filename: `efootball_${code.toLowerCase()}_liga_jadval_${curRound}tur.png`,
+      jpegFilename: `efootball_${code.toLowerCase()}_liga_jadval_${curRound}tur.jpg`,
       caption: `<b>${code} LIGA • TURNIR JADVALI (${curRound}-tur)</b>\n\n@efootballleagueuz`
     };
   },
@@ -961,11 +963,14 @@ const PosterGenerator = {
       });
     });
 
+    const baseRoundFilename = isAnnounceMode
+      ? `efootball_${code.toLowerCase()}_liga_${round}tur_anons`
+      : `efootball_${code.toLowerCase()}_liga_${round}tur_natijalar`;
     return {
       dataUrl: canvas.toDataURL('image/png'),
-      filename: isAnnounceMode
-        ? `efootball_${code.toLowerCase()}_liga_${round}tur_anons.png`
-        : `efootball_${code.toLowerCase()}_liga_${round}tur_natijalar.png`,
+      jpegDataUrl: canvas.toDataURL('image/jpeg', 0.88),
+      filename: `${baseRoundFilename}.png`,
+      jpegFilename: `${baseRoundFilename}.jpg`,
       caption: isAnnounceMode
         ? `<b>${leagueTitleUpper} — ${round}-TUR ANONSI</b>\nMuddat: ${deadlineTime} gacha\n\n@efootballleagueuz`
         : `<b>${leagueTitleUpper} — ${round}-TUR NATIJALARI</b>\n\n@efootballleagueuz`
@@ -1164,10 +1169,14 @@ const PosterGenerator = {
     }
 
     try {
+      const uploadDataUrl = this._lastResult.jpegDataUrl || this._lastResult.dataUrl;
+      const uploadFilename = this._lastResult.jpegDataUrl
+        ? (this._lastResult.jpegFilename || String(this._lastResult.filename || 'efootball_poster.jpg').replace(/\.png$/i, '.jpg'))
+        : this._lastResult.filename;
       const res = await API.adminSendPoster({
-        imageBase64: this._lastResult.dataUrl,
+        imageBase64: uploadDataUrl,
         caption: this._lastResult.caption,
-        filename: this._lastResult.filename,
+        filename: uploadFilename,
         asDocument: Boolean(asDocument)
       });
       try { window.TelegramService?.haptic('success'); } catch (e) {}

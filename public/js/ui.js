@@ -469,6 +469,82 @@ const UI = {
   },
 
   /**
+   * Client-side Canvas image compression (reduces 3-7 MB mobile screenshots to ~150-250 KB JPEG).
+   * Preserves crisp text/scores for OCR & Telegram uploads; silently falls back to original file on any error.
+   * @param {File} file
+   * @param {{ maxWidth?: number, maxHeight?: number, quality?: number, minSizeBytes?: number }} [opts]
+   * @returns {Promise<File>}
+   */
+  async compressImage(file, opts = {}) {
+    try {
+      if (!file || typeof file !== 'object') return file;
+      const mime = String(file.type || '').toLowerCase();
+      if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(mime)) {
+        return file;
+      }
+      const minSizeBytes = Number(opts.minSizeBytes) > 0 ? Number(opts.minSizeBytes) : 250 * 1024;
+      if (Number(file.size) > 0 && file.size <= minSizeBytes) {
+        return file;
+      }
+
+      const maxWidth = Number(opts.maxWidth) > 0 ? Number(opts.maxWidth) : 1280;
+      const maxHeight = Number(opts.maxHeight) > 0 ? Number(opts.maxHeight) : 1280;
+      const quality = (Number(opts.quality) > 0 && Number(opts.quality) <= 1) ? Number(opts.quality) : 0.78;
+
+      const objectUrl = URL.createObjectURL(file);
+      let img;
+      try {
+        img = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Image load failed'));
+          el.src = objectUrl;
+        });
+      } finally {
+        try { URL.revokeObjectURL(objectUrl); } catch (e) {}
+      }
+
+      const srcW = img.naturalWidth || img.width || 0;
+      const srcH = img.naturalHeight || img.height || 0;
+      if (!srcW || !srcH) return file;
+
+      const ratio = Math.min(1, maxWidth / srcW, maxHeight / srcH);
+      const dstW = Math.max(1, Math.round(srcW * ratio));
+      const dstH = Math.max(1, Math.round(srcH * ratio));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = dstW;
+      canvas.height = dstH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return file;
+
+      ctx.fillStyle = '#050508';
+      ctx.fillRect(0, 0, dstW, dstH);
+      ctx.drawImage(img, 0, 0, dstW, dstH);
+
+      const blob = await new Promise((resolve) => {
+        try {
+          canvas.toBlob((b) => resolve(b), 'image/jpeg', quality);
+        } catch (e) {
+          resolve(null);
+        }
+      });
+
+      if (!blob || !blob.size || blob.size >= file.size) {
+        return file;
+      }
+
+      const baseName = String(file.name || 'image').replace(/\.[^.]+$/, '');
+      const jpegName = `${baseName}.jpg`;
+      return typeof File === 'function'
+        ? new File([blob], jpegName, { type: 'image/jpeg', lastModified: Date.now() })
+        : blob;
+    } catch (e) {
+      return file;
+    }
+  },
+
+  /**
    * Convert a data:image/png;base64,... URL into a PNG File object without fetch().
    */
   dataUrlToPngFile(dataUrl, filename = 'efootball_image.png') {
