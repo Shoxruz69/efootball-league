@@ -2029,7 +2029,7 @@ async function runTests() {
     const bracketJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'playoffBracket.js'), 'utf8');
     assert(standingsJs.includes("App.openPlayoffs('UCL')") && standingsJs.includes("App.openPlayoffs('CHALLENGE')"), 'ChL/Chellenj bannerlari to‘g‘ridan-to‘g‘ri Pley-off setkasini ochishi shart');
     assert(bracketJs.includes('btnBracketCompactRules') && bracketJs.includes('openCompactRulesModal'), 'Setka ichida ixcham ⓘ Qoidalar tugmasi va 4 blokli modal bo‘lishi shart');
-    assert(indexHtml.includes('css/motion.css?v=20261221_38') && indexHtml.includes('js/sound.js?v=20261221_38') && indexHtml.includes('js/motion.js?v=20261221_38'), 'index.html sound.js va motion.css/js ni v38 cache-buster bilan ulashi shart');
+    assert(indexHtml.includes('css/motion.css?v=20261221_39') && indexHtml.includes('js/sound.js?v=20261221_39') && indexHtml.includes('js/motion.js?v=20261221_39'), 'index.html sound.js va motion.css/js ni v39 cache-buster bilan ulashi shart');
     assert(uiJs.includes('decoding="async"') && uiJs.includes('loading="lazy"') && uiJs.includes('withButtonLock') && uiJs.includes('scoreBoardPillHtml') && uiJs.includes('compressImage'), 'ui.js lazy+async rasmlar, withButtonLock, scoreBoardPillHtml va compressImage ga ega bo‘lishi shart');
     assert(serverIndexJs.includes("maxAge: '7d'") && serverIndexJs.includes("max-age=604800"), 'server/index.js statik klub rasmlari uchun 7 kunlik kesh o‘rnatishi shart');
     console.log('✅ Test 38: 0 HapticFeedback, 0 blur, directional slide, direct Playoffs + compact Qoidalar, TV-Broadcast scoreboard va 7d kesh tasdiqlandi');
@@ -2287,6 +2287,193 @@ async function runTests() {
     assert.strictEqual(dBlocking[0].home_club, 'Neftchi');
     assert.strictEqual(dBlocking[0].away_club, 'Paxtakor');
     console.log('✅ Test 40: Premyera (countdown/vip_early/open + 1-martalik bot xabari), VIP 24h + chempion bepul kirish, Kutuv zali (0 klub input + 25 000 eslatma) va D Liga complete-season tasdiqlandi');
+
+    // ====================================================================
+    // TEST 41: B LIGA RESTORE, PLAYOFF RESULTS/SMS/FINAL, SEASON PASSES (@Asadbee3333), PRE-REG & CLEAN RESET
+    // ====================================================================
+    console.log('\n▶ Test 41: B Liga tiklash, ChL/Chellenj natija/SMS/Final, 2-Mavsum chiptalari (@Asadbee3333), oldindan yozilish va to‘liq reset tekshirilmoqda...');
+    const realDbModule = require('../server/db');
+    const seasonPassSvc = require('../server/services/seasonPassService');
+    const playoffSvc = require('../server/services/playoffService');
+
+    // Ensure tables in isolated memory DB
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS season_passes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        telegram_id TEXT DEFAULT NULL,
+        username TEXT DEFAULT NULL,
+        season_key TEXT NOT NULL DEFAULT '2-mavsum',
+        source TEXT NOT NULL DEFAULT 'paid',
+        amount INTEGER NOT NULL DEFAULT 25000,
+        used_league_id INTEGER DEFAULT NULL,
+        used_participant_id INTEGER DEFAULT NULL,
+        granted_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS payment_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        league_id INTEGER NOT NULL,
+        telegram_id TEXT NOT NULL,
+        username TEXT,
+        nickname TEXT NOT NULL,
+        club_id TEXT,
+        request_type TEXT NOT NULL DEFAULT 'entry',
+        currency TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        receipt_url TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        reject_reason TEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        reviewed_at DATETIME DEFAULT NULL
+      );
+      CREATE TABLE IF NOT EXISTS playoff_brackets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        type TEXT NOT NULL UNIQUE,
+        season TEXT DEFAULT '1-Mavsum (2026)',
+        status TEXT DEFAULT 'active',
+        bracket_json TEXT NOT NULL,
+        champion_json TEXT DEFAULT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS playoff_sent_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playoff_type TEXT NOT NULL,
+        match_key TEXT DEFAULT '',
+        chat_id TEXT NOT NULL,
+        message_id INTEGER NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    try { db.exec("ALTER TABLE playoff_sent_messages ADD COLUMN match_key TEXT DEFAULT ''"); } catch (e) {}
+
+    // 41.1 — B Liga auto-restore (10 archived players + empty duplicate B Liga removed)
+    const bCompletedId = db.prepare(`
+      INSERT INTO leagues (name, season, participant_limit, unique_clubs, status, current_round, total_rounds, code)
+      VALUES ('eFootball B Liga', '1-Mavsum (2026)', 10, 1, 'completed', 9, 9, 'B')
+    `).run().lastInsertRowid;
+    for (let i = 1; i <= 10; i++) {
+      const uname = i === 1 ? 'woxruz16' : `b_player_${i}`;
+      db.prepare(`
+        INSERT INTO participants (league_id, telegram_id, username, player_name, club_name, status)
+        VALUES (?, ?, ?, ?, ?, 'archived')
+      `).run(bCompletedId, String(92000 + i), uname, `@${uname}`, `ClubB_${i}`);
+    }
+    // Simulate accidental empty duplicate B Liga created by old ensureFourLeagues()
+    db.prepare(`
+      INSERT INTO leagues (name, season, participant_limit, unique_clubs, status, current_round, total_rounds, code)
+      VALUES ('eFootball B Liga', '1-Mavsum (2026)', 10, 1, 'registration', 1, 1, 'B')
+    `).run();
+
+    const restoreOut = realDbModule.restoreCompletedLeagueParticipants(db);
+    assert.strictEqual(restoreOut.removedEmptyDuplicates, 1, 'Bo‘sh dublikat B Liga o‘chirilishi shart');
+    assert.strictEqual(restoreOut.restoredParticipants, 10, 'B Liga ning barcha 10 ta arxivlangan o‘yinchisi tiklanishi shart');
+    const bActiveCnt = db.prepare("SELECT COUNT(*) as c FROM participants WHERE league_id = ? AND status = 'active'").get(bCompletedId).c;
+    const woxruzRow = db.prepare("SELECT status FROM participants WHERE league_id = ? AND username = 'woxruz16'").get(bCompletedId);
+    assert.strictEqual(bActiveCnt, 10);
+    assert.strictEqual(woxruzRow?.status, 'active', '@woxruz16 active holatga qaytishi shart');
+
+    // Verify complete-season does NOT archive participants anymore
+    assert(!adminRouteJs.includes("UPDATE participants SET status = 'archived' WHERE league_id = ? AND status = 'active'"), 'complete-season ichidan participants ni archived qilish olib tashlangan bo‘lishi shart');
+
+    // 41.2 — Playoff result upload (draw + penalty winner), opponent confirm, dispute, deduplicated SMS & Final auto-awards
+    const pfP1 = db.prepare("INSERT INTO participants (league_id, telegram_id, username, player_name, club_name, status) VALUES (?, '93001', 'pf_home', '@pf_home', 'Real Madrid', 'active')").run(lgA.id).lastInsertRowid;
+    const pfP2 = db.prepare("INSERT INTO participants (league_id, telegram_id, username, player_name, club_name, status) VALUES (?, '93002', 'pf_away', '@pf_away', 'Barcelona', 'active')").run(lgA.id).lastInsertRowid;
+    const pfBracketJson = {
+      matches: {
+        L_R16_1: {
+          id: 'L_R16_1', stage: 'R16', path: 'left', label: '1/8 Final • Chap 1',
+          home: { is_tbd: false, participant_id: pfP1, club_name: 'Real Madrid', player_name: '@pf_home', username: 'pf_home', league_code: 'A', seed_rank: 1 },
+          away: { is_tbd: false, participant_id: pfP2, club_name: 'Barcelona', player_name: '@pf_away', username: 'pf_away', league_code: 'B', seed_rank: 4 },
+          home_score: null, away_score: null, winner_side: null, winner: null, submission_status: 'none', status: 'ready'
+        },
+        L_QF_1: { id: 'L_QF_1', stage: 'QF', path: 'left', label: '1/4 Final', home: null, away: null, status: 'pending', submission_status: 'none' },
+        FINAL_1: {
+          id: 'FINAL_1', stage: 'FINAL', path: 'center', label: 'FINAL',
+          home: { is_tbd: false, participant_id: pfP1, club_name: 'Real Madrid', player_name: '@pf_home', username: 'pf_home', league_code: 'A', seed_rank: 1 },
+          away: { is_tbd: false, participant_id: pfP2, club_name: 'Barcelona', player_name: '@pf_away', username: 'pf_away', league_code: 'B', seed_rank: 4 },
+          home_score: null, away_score: null, winner_side: null, winner: null, submission_status: 'none', status: 'ready'
+        }
+      }
+    };
+    db.prepare("INSERT OR REPLACE INTO playoff_brackets (type, season, status, bracket_json) VALUES ('UCL', '1-Mavsum (2026)', 'active', ?)").run(JSON.stringify(pfBracketJson));
+
+    // Deduplicated SMS test
+    const pfSentLog = [];
+    const mockPfTelegram = {
+      sendMessage: async (chatId, text) => {
+        pfSentLog.push({ chatId: String(chatId), text });
+        return { message_id: pfSentLog.length };
+      }
+    };
+    const smsRun1 = await playoffSvc.notifyResolvedPlayoffMatches('UCL', { dbRef: db, telegramRef: mockPfTelegram, delayMs: 0, skipSync: true });
+    assert(smsRun1.sent >= 2, 'Tayyor pley-off juftligiga SMS yuborilishi shart');
+    assert(pfSentLog.every(m => m.text.includes('15 minut') && m.text.includes('Extra/Penalti') && !/10\s*000|20\s*000/.test(m.text)), 'Pley-off SMS da 15 minut + Extra/Penalti bo‘lishi va VIP narxi bo‘lmasligi shart');
+    const smsRun2 = await playoffSvc.notifyResolvedPlayoffMatches('UCL', { dbRef: db, telegramRef: mockPfTelegram, delayMs: 0, skipSync: true });
+    assert.strictEqual(smsRun2.sent, 0, 'Pley-off SMS dublikatsiz (2-marta 0 ta) ishlashi shart');
+
+    // Player submit draw 2:2 + penalty winner 'away'
+    const subRes = playoffSvc.submitPlayoffMatchResult('UCL', {
+      match_id: 'L_R16_1',
+      home_score: 2,
+      away_score: 2,
+      penalty_winner: 'away',
+      screenshot_url: '/uploads/test_pf.jpg',
+      callerTelegramId: '93001',
+      isAdmin: false
+    }, { dbRef: db, skipSideEffects: true });
+    assert.strictEqual(subRes.match.submission_status, 'awaiting_confirmation');
+    assert.strictEqual(subRes.match.submitted_penalty_winner, 'away');
+
+    // Self-confirm must fail
+    let selfConfirmBlocked = false;
+    try {
+      playoffSvc.confirmPlayoffMatchResult('UCL', { match_id: 'L_R16_1', callerTelegramId: '93001', isAdmin: false }, { dbRef: db, skipSideEffects: true });
+    } catch (e) {
+      selfConfirmBlocked = e.statusCode === 403;
+    }
+    assert.strictEqual(selfConfirmBlocked, true, 'O‘zi yuklagan pley-off natijasini o‘zi tasdiqlay olmasligi shart');
+
+    // Opponent confirms -> away advances to L_QF_1
+    const confRes = playoffSvc.confirmPlayoffMatchResult('UCL', { match_id: 'L_R16_1', callerTelegramId: '93002', isAdmin: false }, { dbRef: db, skipSideEffects: true });
+    assert.strictEqual(confRes.winner.club_name, 'Barcelona');
+    assert.strictEqual(confRes.bracket.matchesById.L_QF_1.home.club_name, 'Barcelona');
+
+    // Dispute test on FINAL_1, then Admin confirms FINAL_1 -> auto Chempionlar zali + VIP + champion_free 2-mavsum pass!
+    const dispRes = playoffSvc.disputePlayoffMatchResult('UCL', { match_id: 'FINAL_1', reason: 'Noto‘g‘ri hisob', callerTelegramId: '93002' }, { dbRef: db, skipSideEffects: true });
+    assert.strictEqual(dispRes.match.submission_status, 'disputed');
+
+    const finalRes = playoffSvc.advancePlayoffMatch('UCL', {
+      match_id: 'FINAL_1',
+      winner_side: 'home',
+      home_score: 3,
+      away_score: 1
+    }, { dbRef: db, skipSideEffects: true, telegramRef: mockPfTelegram });
+    assert.strictEqual(finalRes.finalCompleted, true, 'FINAL tugaganda finalCompleted=true bo‘lishi shart');
+    const uclTitle = db.prepare("SELECT * FROM reigning_titles WHERE title_key = 'ucl'").get();
+    assert(uclTitle && String(uclTitle.telegram_id) === '93001', 'ChL Final g‘olibi avtomatik reigning_titles (Chempionlar zali) ga tushishi shart');
+    const champVip = db.prepare('SELECT vip_type FROM participants WHERE id = ?').get(pfP1);
+    assert.strictEqual(champVip.vip_type, 'permanent', 'ChL g‘olibi avtomatik 1 mavsum (permanent) VIP olishi shart');
+    const champPass = seasonPassSvc.findActiveSeasonPass('93001', 'pf_home', '2-mavsum', { dbRef: db, skipSync: true });
+    assert(champPass && champPass.source === 'champion_free' && Number(champPass.amount) === 0, 'ChL Final g‘olibiga avtomatik champion_free 2-mavsum chiptasi berilishi shart');
+
+    // 41.3 — Season Passes backfill (@Asadbee3333 + approved payment_requests)
+    db.prepare("INSERT INTO payment_requests (league_id, telegram_id, username, nickname, request_type, currency, amount, receipt_url, status) VALUES (?, '94001', 'paid_user', '@paid_user', 'entry', 'UZS', 25000, '/uploads/r.jpg', 'approved')").run(lgA.id);
+    seasonPassSvc.backfillSeasonPasses({ dbRef: db, skipSync: true });
+    const asadPass = seasonPassSvc.findActiveSeasonPass('9993333', 'asadbee3333', '2-mavsum', { dbRef: db, skipSync: true });
+    assert(asadPass && asadPass.source === 'paid' && Number(asadPass.amount) === 25000 && asadPass.telegram_id === '9993333', '@Asadbee3333 uchun 2-mavsum chiptasi (25 000) avtomatik topilib telegram_id bog‘lanishi shart');
+    const paidPass = seasonPassSvc.findActiveSeasonPass('94001', null, '2-mavsum', { dbRef: db, skipSync: true });
+    assert(paidPass && paidPass.source === 'paid', 'Tasdiqlangan to‘lovlar season_passes ga tushishi shart');
+
+    // 41.4 — NeonSync, Frontend UI & Clean start-new-season verification
+    const neonSyncSrc = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'services', 'neonSync.js'), 'utf8');
+    assert(neonSyncSrc.includes("name: 'season_passes'") && neonSyncSrc.includes('match_key'), 'neonSync.js season_passes va playoff_sent_messages.match_key ni sinxronlashi shart');
+    assert(standingsJs.includes('leagueCompletedBanner') && regJs.includes('is-completed'), 'Standings yakunlangan banner va Register disabled holatga ega bo‘lishi shart');
+    assert(matchesJs.includes('matchesTabUcl') && matchesJs.includes('matchesTabChallenge') && matchesJs.includes('openPlayoffSubmitModal') && matchesJs.includes('confirmPlayoffMatch'), 'MatchesView ChL & Chellenj tablari va natija/skrinshot yuklashga ega bo‘lishi shart');
+    assert(bracketJs.includes('btnPlayoffAdminNotify') && bracketJs.includes('adminNotifyPlayoffs'), 'PlayoffBracketView Admin SMS yuborish tugmasiga ega bo‘lishi shart');
+    assert(payGateJs.includes('pgPreRegNotice') && payGateJs.includes('pgSeasonPassBanner') && payGateJs.includes('pgPassPreRegConfirmedCard') && payGateJs.includes('is_pre_registration'), 'PaymentGate oldindan yozilish (klub/ligasiz) va 2-mavsum chiptasi bilan to‘lovsiz kirishga ega bo‘lishi shart');
+    assert(adminJs.includes('adminSeasonPassesCard') && adminJs.includes('grantSeasonPassFromForm'), 'AdminView 2-Mavsum chiptalari boshqaruv kartasiga ega bo‘lishi shart');
+    assert(adminRouteJs.includes('DELETE FROM playoff_brackets') && adminRouteJs.includes('DELETE FROM playoff_sent_messages') && adminRouteJs.includes('DELETE FROM cup_matches') && adminRouteJs.includes("scheduleNeonSync('start_new_season')"), 'start-new-season Liga + ChL + Chellenjni to‘liq tozalab arxiv/chempionlar/VIP/chiptalarni saqlashi shart');
+    console.log('✅ Test 41: B Liga (10/10) tiklash, ChL/Chellenj natija/SMS/Final avto-yakunlash, @Asadbee3333 season_passes, oldindan yozilish va to‘liq reset tasdiqlandi');
   }
 
   console.log('\n==========================================');

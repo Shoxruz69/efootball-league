@@ -15,6 +15,11 @@
 const MatchesView = {
   currentRound: null,
   allRounds: [],
+  activeTab: null, // 'A' | 'B' | 'C' | 'D' | 'UCL' | 'CHALLENGE'
+  playoffStage: 'R16',
+  playoffData: null,
+  playoffSelectedFile: null,
+  playoffSelectedFileUrl: null,
   selectedFile: null,
   selectedFileUrl: null,
   adminSelectedFile: null,
@@ -42,6 +47,10 @@ const MatchesView = {
     if ((which === 'all' || which === 'admin') && this.adminSelectedFileUrl) {
       try { URL.revokeObjectURL(this.adminSelectedFileUrl); } catch (e) {}
       this.adminSelectedFileUrl = null;
+    }
+    if ((which === 'all' || which === 'playoff') && this.playoffSelectedFileUrl) {
+      try { URL.revokeObjectURL(this.playoffSelectedFileUrl); } catch (e) {}
+      this.playoffSelectedFileUrl = null;
     }
   },
 
@@ -226,10 +235,15 @@ const MatchesView = {
   async render(container) {
     const myLeagueCode = window.App?.currentUser?.league_code;
     const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
-    const code = isAdmin
+    const defaultCode = isAdmin
       ? (window.App?.activeLeagueCode || 'A')
       : (myLeagueCode || window.App?.activeLeagueCode || 'A');
-    const hasCached = Boolean(window.API?.getCachedMatches && API.getCachedMatches(code));
+    if (!this.activeTab || (!['A', 'B', 'C', 'D', 'UCL', 'CHALLENGE'].includes(this.activeTab))) {
+      this.activeTab = defaultCode;
+    }
+    const isPlayoffTab = this.activeTab === 'UCL' || this.activeTab === 'CHALLENGE';
+    const code = isPlayoffTab ? defaultCode : this.activeTab;
+    const hasCached = !isPlayoffTab && Boolean(window.API?.getCachedMatches && API.getCachedMatches(code));
 
     container.innerHTML = `
       <section class="view-section">
@@ -238,18 +252,26 @@ const MatchesView = {
             ${UI.icon('swords', 20)}
             <h1>${this.escape(this.tr('ui.matches.title', "O'yinlar"))}</h1>
           </div>
-          <p class="view-subtitle" id="matchesSubtitle">${this.escape(this.fmtLeague(code))} • ${this.escape(this.tr('ui.matches.subtitle', 'Joriy tur uchrashuvi va natija kiritish'))}</p>
+          <p class="view-subtitle" id="matchesSubtitle">${this.escape(isPlayoffTab
+            ? (this.activeTab === 'CHALLENGE' ? this.tr('ui.cups.challengeTab', 'Chellenj Liga') : this.tr('ui.cups.uclTab', 'Chempionlar Ligasi'))
+            : `${this.fmtLeague(code)} • ${this.tr('ui.matches.subtitle', 'Joriy tur uchrashuvi va natija kiritish')}`)}</p>
         </div>
 
-        ${isAdmin ? `
-          <div class="league-switcher-bar" id="matchesLeagueSwitcher">
-            ${['A', 'B', 'C', 'D'].map(c => `
-              <button type="button" class="league-tab-btn ${c === code ? 'active' : ''}" data-league-code="${c}" onclick="MatchesView.switchLeague('${c}')">${this.escape(this.fmtLeague(c))}</button>
-            `).join('')}
-          </div>
-        ` : ''}
+        <div class="league-switcher-bar matches-comp-tabs" id="matchesLeagueSwitcher">
+          ${['A', 'B', 'C', 'D'].map(c => `
+            <button type="button" class="league-tab-btn ${this.activeTab === c ? 'active' : ''}" data-league-code="${c}" onclick="MatchesView.switchLeague('${c}')">${this.escape(this.fmtLeague(c))}</button>
+          `).join('')}
+          <button type="button" class="league-tab-btn is-playoff-ucl ${this.activeTab === 'UCL' ? 'active' : ''}" data-league-code="UCL" id="matchesTabUcl" onclick="MatchesView.switchLeague('UCL')">
+            ${UI.icon('trophy', 13)}
+            <span>${this.escape(this.tr('ui.playoff.chlShort', 'ChL'))}</span>
+          </button>
+          <button type="button" class="league-tab-btn is-playoff-ch ${this.activeTab === 'CHALLENGE' ? 'active' : ''}" data-league-code="CHALLENGE" id="matchesTabChallenge" onclick="MatchesView.switchLeague('CHALLENGE')">
+            ${UI.icon('shield', 13)}
+            <span>${this.escape(this.tr('ui.playoff.challengeShort', 'Chellenj'))}</span>
+          </button>
+        </div>
 
-        <!-- Round Selector Chips (shown for Admins or multi-round view) -->
+        <!-- Round / Stage Selector Chips -->
         <div class="chips-scroll-bar" id="roundChipsBar">
           ${hasCached ? '' : `<div style="color: var(--muted); font-size: 13px; padding: 6px;">${this.escape(this.tr('ui.matches.loadingRounds', 'Turlar yuklanmoqda...'))}</div>`}
         </div>
@@ -268,30 +290,456 @@ const MatchesView = {
       </section>
     `;
 
-    await this.loadMatches();
+    if (isPlayoffTab) {
+      await this.loadPlayoffMatches(this.activeTab);
+    } else {
+      await this.loadMatches();
+    }
   },
 
   switchLeague(code) {
-    if (!['A', 'B', 'C', 'D'].includes(code)) return;
-    if (window.App) App.setActiveLeague(code);
+    if (!['A', 'B', 'C', 'D', 'UCL', 'CHALLENGE'].includes(code)) return;
+    this.activeTab = code;
     try { window.UISound?.tab(); } catch (e) {}
-    this.currentRound = null;
     document.querySelectorAll('#matchesLeagueSwitcher .league-tab-btn').forEach(b => {
       b.classList.toggle('active', b.getAttribute('data-league-code') === code);
     });
+    if (code === 'UCL' || code === 'CHALLENGE') {
+      this.playoffStage = null;
+      this.loadPlayoffMatches(code);
+      return;
+    }
+    if (window.App) App.setActiveLeague(code);
+    this.currentRound = null;
     this.loadMatches();
   },
 
+  async loadPlayoffMatches(type = 'UCL', forceRefresh = false) {
+    const listContainer = document.getElementById('matchesList');
+    const chipsBar = document.getElementById('roundChipsBar');
+    const subEl = document.getElementById('matchesSubtitle');
+    const norm = type === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
+    const title = norm === 'CHALLENGE'
+      ? this.tr('ui.cups.challengeTab', 'Chellenj Liga')
+      : this.tr('ui.cups.uclTab', 'Chempionlar Ligasi');
+
+    if (subEl) {
+      subEl.textContent = `${title} • ${this.tr('ui.matches.playoffRulesMini', '15 minut • Extra/Pen: Yoqilgan')}`;
+    }
+
+    if (listContainer && !this.playoffData) {
+      listContainer.innerHTML = `<div style="padding:32px 16px;text-align:center;"><div class="spinner"></div></div>`;
+    }
+
+    try {
+      const data = await API.getPlayoffBracket(norm, forceRefresh ? { forceRefresh: true } : {});
+      if (window.App?.currentView !== 'matches' || this.activeTab !== norm) return;
+      this.playoffData = data;
+      this.renderPlayoffMatchesView(data, { listContainer, chipsBar });
+    } catch (err) {
+      if (listContainer) {
+        listContainer.innerHTML = `
+          <div class="state-box">
+            <h3 style="color:var(--loss);">${this.escape(this.tr('ui.playoff.loadError', "Setkani yuklab bo'lmadi"))}</h3>
+            <p>${this.escape(err.message || this.tr('ui.common.serverError', 'Server xatoligi'))}</p>
+            <button type="button" class="pill on" onclick="MatchesView.loadPlayoffMatches('${norm}', true)">${this.escape(this.tr('ui.common.retry', 'Qayta urinish'))}</button>
+          </div>
+        `;
+      }
+    }
+  },
+
+  selectPlayoffStage(stageKey) {
+    if (!['R16', 'QF', 'SF', 'FINAL'].includes(stageKey)) return;
+    this.playoffStage = stageKey;
+    try { window.UISound?.tab(); } catch (e) {}
+    if (this.playoffData) {
+      this.renderPlayoffMatchesView(this.playoffData, {
+        listContainer: document.getElementById('matchesList'),
+        chipsBar: document.getElementById('roundChipsBar')
+      });
+    }
+  },
+
+  renderPlayoffMatchesView(data, { listContainer, chipsBar } = {}) {
+    const type = data?.type === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
+    const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
+    const myIds = new Set((data?.myParticipantIds || []).map(Number));
+    if (window.App?.currentUser?.id) myIds.add(Number(window.App.currentUser.id));
+
+    const stageDefs = [
+      { key: 'R16', label: this.tr('ui.matches.stageR16', '1/8 Final'), list: Array.isArray(data?.R16) ? data.R16 : [] },
+      { key: 'QF', label: this.tr('ui.matches.stageQF', '1/4 Final'), list: Array.isArray(data?.QF) ? data.QF : [] },
+      { key: 'SF', label: this.tr('ui.matches.stageSF', '1/2 Final'), list: Array.isArray(data?.SF) ? data.SF : [] },
+      { key: 'FINAL', label: this.tr('ui.matches.stageFinal', 'Final'), list: data?.FINAL ? [data.FINAL] : [] }
+    ];
+
+    // Pick first stage with active playable matches by default
+    if (!this.playoffStage || !stageDefs.some(s => s.key === this.playoffStage)) {
+      const preferred = stageDefs.find(s => s.list.some(m => m && m.home && m.away && !m.home.is_tbd && !m.away.is_tbd && m.status !== 'finished'))
+        || stageDefs.find(s => s.list.some(m => m && (m.home || m.away)))
+        || stageDefs[0];
+      this.playoffStage = preferred.key;
+    }
+
+    if (chipsBar) {
+      chipsBar.innerHTML = `
+        ${stageDefs.map(s => `
+          <button
+            type="button"
+            class="pill ${this.playoffStage === s.key ? 'on' : ''}"
+            onclick="MatchesView.selectPlayoffStage('${s.key}')"
+          >${this.escape(s.label)}</button>
+        `).join('')}
+        <button
+          type="button"
+          class="pill"
+          style="border-color:rgba(25,201,255,0.35);color:var(--cyan);"
+          onclick="if(window.PlayoffBracketView) PlayoffBracketView.openFullScreenOverlay('${type}')"
+        >
+          ${UI.icon('git-branch', 13)}
+          <span>${this.escape(this.tr('ui.playoff.tabBracket', 'Setka'))}</span>
+        </button>
+      `;
+    }
+
+    if (!listContainer) return;
+
+    if (!data?.exists) {
+      listContainer.innerHTML = `
+        <div class="state-box">
+          ${UI.icon(type === 'CHALLENGE' ? 'shield' : 'trophy', 28)}
+          <h3>${this.escape(this.tr('ui.playoff.notStartedTitle', "Pley-off qur'asi hali tashlanmagan"))}</h3>
+          <p>${this.escape(this.tr('ui.playoff.notStartedDesc', "Ligalar yakunlangach, eng kuchli jamoalar avtomatik setkaga joylanadi."))}</p>
+        </div>
+      `;
+      return;
+    }
+
+    const activeStageObj = stageDefs.find(s => s.key === this.playoffStage) || stageDefs[0];
+    const items = activeStageObj.list.filter(m => m && m.status !== 'empty');
+
+    const rulesBarHtml = `
+      <div class="playoff-rules-inline-bar">
+        <span>${UI.icon('clock', 13)} ${this.escape(this.tr('ui.matches.playoffRulesBar', '15 minut • Extra/Penalti: Yoqilgan'))}</span>
+        ${data.champion ? `<span class="playoff-champ-mini">${UI.icon('trophy', 13)} ${this.escape(data.champion.club_name)}</span>` : ''}
+      </div>
+    `;
+
+    if (items.length === 0) {
+      listContainer.innerHTML = rulesBarHtml + `
+        <div class="state-box">
+          <p>${this.escape(this.tr('ui.playoff.stageEmpty', "Ushbu bosqich juftliklari hali shakllanmagan."))}</p>
+        </div>
+      `;
+      return;
+    }
+
+    listContainer.innerHTML = rulesBarHtml + items.map(m => {
+      const h = m.home;
+      const a = m.away;
+      const hReal = Boolean(h && !h.is_tbd && h.participant_id);
+      const aReal = Boolean(a && !a.is_tbd && a.participant_id);
+      const bothReal = hReal && aReal;
+
+      const isMyHome = hReal && myIds.has(Number(h.participant_id));
+      const isMyAway = aReal && myIds.has(Number(a.participant_id));
+      const isParticipant = isMyHome || isMyAway;
+      const mySide = isMyHome ? 'home' : (isMyAway ? 'away' : null);
+
+      const subStatus = m.submission_status || (m.status === 'finished' ? 'confirmed' : 'none');
+      const isFinished = m.status === 'finished';
+      const isAwaiting = !isFinished && subStatus === 'awaiting_confirmation';
+      const isDisputed = !isFinished && subStatus === 'disputed';
+      const submittedByMe = Boolean(m.submitted_by && mySide && m.submitted_by.side === mySide);
+      const canConfirm = isAwaiting && ((isParticipant && !submittedByMe) || isAdmin);
+      const canDispute = isAwaiting && isParticipant && !submittedByMe;
+      const canSubmit = bothReal && !isFinished && (
+        (isParticipant && (subStatus === 'none' || isDisputed)) ||
+        isAdmin
+      );
+
+      const displayMatchForPill = isFinished
+        ? { status: 'finished', home_score: m.home_score, away_score: m.away_score }
+        : (isAwaiting || isDisputed)
+          ? { status: 'submitted', home_score: m.submitted_home_score, away_score: m.submitted_away_score }
+          : { status: 'scheduled' };
+
+      const penSide = isFinished ? m.penalty_winner : m.submitted_penalty_winner;
+      const penClubName = penSide && m[penSide] ? m[penSide].club_name : '';
+
+      let statusPill = `<span class="status-pill status-scheduled">${this.escape(this.tr('ui.matches.statusPending', 'Kutilmoqda'))}</span>`;
+      if (isFinished) {
+        statusPill = `<span class="status-pill status-finished">${this.escape(this.tr('ui.matches.statusConfirmed', 'Tasdiqlangan'))}</span>`;
+      } else if (isAwaiting) {
+        statusPill = `<span class="status-pill status-submitted">${this.escape(this.tr('ui.matches.statusAwaiting', 'Tasdiqlash kutilmoqda'))}</span>`;
+      } else if (isDisputed) {
+        statusPill = `<span class="status-pill status-disputed">${this.escape(this.tr('ui.matches.statusDisputed', 'Bahsli'))}</span>`;
+      } else if (!bothReal) {
+        statusPill = `<span class="status-pill status-cancelled">${this.escape(this.tr('ui.playoff.waiting', 'Kutilmoqda'))}</span>`;
+      }
+
+      const safeShot = this.safeUrl(m.screenshot_url);
+      const renderSide = (team, isWinner) => {
+        if (!team) {
+          return `<div class="pf-team-col"><span class="pf-empty-crest">${UI.icon('shield', 18)}</span><strong>${this.escape(this.tr('ui.playoff.waiting', 'Kutilmoqda'))}</strong><small>—</small></div>`;
+        }
+        if (team.is_tbd) {
+          return `<div class="pf-team-col"><span class="pf-empty-crest">${UI.icon('clock', 18)}</span><strong>${this.escape(team.club_name)}</strong><small>${this.escape(this.tr('ui.playoff.waiting', 'Kutilmoqda'))}</small></div>`;
+        }
+        return `
+          <div class="pf-team-col ${isWinner ? 'is-win' : ''}">
+            ${UI.clubLogoHtml(team.club_logo, team.club_name, team.club_badge_color, 34, team.club_short)}
+            <strong>${this.escape(team.club_name)}</strong>
+            <small>${this.escape(team.username ? `@${team.username}` : (team.player_name || ''))}</small>
+          </div>
+        `;
+      };
+
+      return `
+        <div class="match-card playoff-match-card ${isParticipant ? 'is-my-match' : ''} ${isDisputed ? 'is-disputed' : ''}" id="pfMatchCard_${this.escape(m.id)}">
+          <div class="pf-card-head">
+            <span class="pf-card-label">${this.escape(m.label || activeStageObj.label)}</span>
+            ${statusPill}
+          </div>
+
+          <div class="pf-card-body">
+            ${renderSide(h, isFinished && m.winner_side === 'home')}
+            <div class="pf-score-col">
+              ${UI.scoreBoardPillHtml(displayMatchForPill)}
+              ${penClubName ? `<span class="pf-pen-tag">${this.escape(this.tr('ui.playoff.penWinnerShort', `Pen: ${penClubName}`, { club: penClubName }))}</span>` : ''}
+            </div>
+            ${renderSide(a, isFinished && m.winner_side === 'away')}
+          </div>
+
+          ${isDisputed && m.dispute_reason ? `
+            <div class="pf-dispute-box">${UI.icon('alert-triangle', 13)} <span>${this.escape(m.dispute_reason)}</span></div>
+          ` : ''}
+
+          <div class="pf-card-actions">
+            ${safeShot ? `
+              <button type="button" class="pill pf-action-btn" onclick="ProfileView.openScreenshotModal('${this.escape(safeShot)}', '${this.escape((h?.club_name || '') + ' vs ' + (a?.club_name || ''))}')">
+                ${UI.icon('image', 13)}
+                <span>${this.escape(this.tr('ui.matches.viewScreenshot', 'Skrinshot'))}</span>
+              </button>
+            ` : ''}
+            ${canConfirm ? `
+              <button type="button" class="pill on pf-action-btn is-win" onclick="MatchesView.confirmPlayoffMatch('${type}', '${this.escape(m.id)}', this)">
+                ${UI.icon('check', 13)}
+                <span>${this.escape(this.tr('ui.common.confirm', 'Tasdiqlash'))}</span>
+              </button>
+            ` : ''}
+            ${canDispute ? `
+              <button type="button" class="pill pf-action-btn is-danger" onclick="MatchesView.disputePlayoffMatch('${type}', '${this.escape(m.id)}')">
+                ${UI.icon('alert-triangle', 13)}
+                <span>${this.escape(this.tr('ui.matches.disputeBtn', "E'tiroz"))}</span>
+              </button>
+            ` : ''}
+            ${isAwaiting && submittedByMe ? `
+              <span class="pf-waiting-note">${UI.icon('clock', 13)} ${this.escape(this.tr('ui.matches.waitingOppConfirm', "Raqib tasdig'i kutilmoqda"))}</span>
+            ` : ''}
+            ${canSubmit && !canConfirm ? `
+              <button type="button" class="pill on pf-action-btn" onclick="MatchesView.openPlayoffSubmitModal('${type}', '${this.escape(m.id)}')">
+                ${UI.icon('camera', 13)}
+                <span>${this.escape(this.tr('ui.matches.uploadResultBtn', 'Natija yuklash'))}</span>
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+  },
+
+  openPlayoffSubmitModal(type, matchId) {
+    const m = this.playoffData?.matchesById?.[matchId];
+    if (!m || !m.home || !m.away) return;
+    this.revokeObjectUrls('playoff');
+    this.playoffSelectedFile = null;
+    const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
+
+    UI.modal('playoffResultModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge ${type === 'CHALLENGE' ? 'badge-win' : 'badge-cyan'}">${UI.icon(type === 'CHALLENGE' ? 'shield' : 'trophy', 13)} <span>${this.escape(m.label || m.stage)}</span></span>
+        <button type="button" class="pp-close-btn" onclick="MatchesView.closePlayoffResultModal()" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">${UI.icon('x', 15)}</button>
+      </div>
+      <h3 style="text-align:left;margin:6px 0 4px;">${this.escape(this.tr('ui.matches.uploadResultBtn', 'Natija yuklash'))}</h3>
+      <p style="text-align:left;margin:0 0 12px;font-size:12px;color:var(--text-secondary);">
+        ${this.escape(m.home.club_name)} vs ${this.escape(m.away.club_name)} • ${this.escape(this.tr('ui.matches.playoffRulesMini', '15 minut • Extra/Pen: Yoqilgan'))}
+      </p>
+
+      <form id="pfSubmitResultForm" onsubmit="MatchesView.submitPlayoffResultForm(event, '${this.escape(type)}', '${this.escape(matchId)}')">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" style="font-size:11.5px;">${this.escape(m.home.club_name)}</label>
+            <input type="number" id="pfSubHomeScore" class="form-control" min="0" max="99" required placeholder="0" style="text-align:center;font-size:20px;font-weight:700;" oninput="MatchesView.togglePlayoffPenBox()" />
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label class="form-label" style="font-size:11.5px;">${this.escape(m.away.club_name)}</label>
+            <input type="number" id="pfSubAwayScore" class="form-control" min="0" max="99" required placeholder="0" style="text-align:center;font-size:20px;font-weight:700;" oninput="MatchesView.togglePlayoffPenBox()" />
+          </div>
+        </div>
+
+        <div id="pfPenWinnerBox" class="playoff-pen-picker" style="display:none;">
+          <span class="form-label" style="margin-bottom:6px;display:block;color:var(--warning);">${this.escape(this.tr('ui.playoff.pickPenWinner', "Durang! Penaltilar seriyasi g'olibini tanlang:"))}</span>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <label class="pf-pen-opt">
+              <input type="radio" name="pfPenWinner" value="home" />
+              <span>${this.escape(m.home.club_name)}</span>
+            </label>
+            <label class="pf-pen-opt">
+              <input type="radio" name="pfPenWinner" value="away" />
+              <span>${this.escape(m.away.club_name)}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-top:10px;">
+          <label class="form-label">${this.escape(isAdmin ? this.tr('ui.matches.screenshotOptional', 'Skrinshot (ixtiyoriy)') : this.tr('ui.matches.screenshotRequired', "O'yin skrinshoti (Majburiy)"))}</label>
+          <div class="pg-upload-zone" id="pfShotDropzone" onclick="document.getElementById('pfShotFileInput').click()">
+            <input type="file" id="pfShotFileInput" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="MatchesView.onPlayoffShotSelect(event)" />
+            <div id="pfShotPlaceholder">
+              ${UI.icon('camera', 22)}
+              <div class="pg-upload-title" style="margin-top:6px;">${this.escape(this.tr('ui.matches.pickScreenshot', 'Skrinshot tanlang'))}</div>
+            </div>
+            <img id="pfShotPreview" class="pg-receipt-preview" style="display:none;" alt="Screenshot" />
+          </div>
+        </div>
+
+        <div class="ui-dialog-actions" style="margin-top:14px;">
+          <button type="button" class="pill ui-dialog-btn" onclick="MatchesView.closePlayoffResultModal()">${this.escape(this.tr('ui.common.cancel', 'Bekor qilish'))}</button>
+          <button type="submit" id="btnPfSubmitResult" class="pill on ui-dialog-btn">${this.escape(this.tr('ui.common.submit', 'Yuborish'))}</button>
+        </div>
+      </form>
+    `, { maxWidth: '430px' });
+  },
+
+  togglePlayoffPenBox() {
+    const hRaw = document.getElementById('pfSubHomeScore')?.value;
+    const aRaw = document.getElementById('pfSubAwayScore')?.value;
+    const box = document.getElementById('pfPenWinnerBox');
+    if (!box) return;
+    const isDraw = hRaw !== '' && aRaw !== '' && Number(hRaw) === Number(aRaw);
+    box.style.display = isDraw ? 'block' : 'none';
+  },
+
+  onPlayoffShotSelect(e) {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    this.revokeObjectUrls('playoff');
+    this.playoffSelectedFile = file;
+    this.playoffSelectedFileUrl = URL.createObjectURL(file);
+    const img = document.getElementById('pfShotPreview');
+    const ph = document.getElementById('pfShotPlaceholder');
+    const z = document.getElementById('pfShotDropzone');
+    if (img) { img.src = this.playoffSelectedFileUrl; img.style.display = 'block'; }
+    if (ph) ph.style.display = 'none';
+    if (z) z.classList.add('has-file');
+  },
+
+  closePlayoffResultModal() {
+    this.revokeObjectUrls('playoff');
+    this.playoffSelectedFile = null;
+    UI.closeModal('playoffResultModal');
+  },
+
+  async submitPlayoffResultForm(e, type, matchId) {
+    e.preventDefault();
+    const h = document.getElementById('pfSubHomeScore')?.value;
+    const a = document.getElementById('pfSubAwayScore')?.value;
+    const isDraw = Number(h) === Number(a);
+    const penRadio = document.querySelector('input[name="pfPenWinner"]:checked');
+    const penWinner = isDraw ? (penRadio ? penRadio.value : '') : '';
+    const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
+
+    if (isDraw && !penWinner) {
+      UI.toast(this.tr('ui.playoff.pickPenWinner', "Durang bo'lsa penaltilar g'olibini tanlang!"), 'warning');
+      return;
+    }
+    if (!isAdmin && !this.playoffSelectedFile) {
+      UI.toast(this.tr('ui.matches.screenshotRequired', "Iltimos, o'yin skrinshotini yuklang."), 'warning');
+      return;
+    }
+
+    const btn = document.getElementById('btnPfSubmitResult');
+    if (btn) { btn.disabled = true; btn.textContent = this.tr('ui.common.sending', 'Yuborilmoqda...'); }
+
+    try {
+      const fd = new FormData();
+      fd.append('match_id', matchId);
+      fd.append('home_score', h);
+      fd.append('away_score', a);
+      if (penWinner) fd.append('penalty_winner', penWinner);
+      if (this.playoffSelectedFile) {
+        const compressed = window.UI?.compressImage
+          ? await UI.compressImage(this.playoffSelectedFile, { maxWidth: 1280, maxHeight: 1280, quality: 0.78 })
+          : this.playoffSelectedFile;
+        fd.append('screenshot', compressed);
+      }
+
+      const res = await API.submitPlayoffResult(type, fd);
+      try { window.UISound?.success(); } catch (err) {}
+      this.closePlayoffResultModal();
+      UI.toast(res.message || 'Natija yuborildi!', 'success', 4200);
+      await this.loadPlayoffMatches(type, true);
+    } catch (err) {
+      if (btn) { btn.disabled = false; btn.textContent = this.tr('ui.common.submit', 'Yuborish'); }
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error', 4200);
+    }
+  },
+
+  async confirmPlayoffMatch(type, matchId, btnEl = null) {
+    const ok = await UI.confirm(
+      this.tr('ui.matches.confirmPlayoffMsg', "Raqib kiritgan pley-off hisobini tasdiqlaysizmi? G'olib avtomatik keyingi bosqichga o'tadi."),
+      { title: this.tr('ui.common.confirm', 'Tasdiqlash'), confirmText: this.tr('ui.common.confirm', 'Tasdiqlash') }
+    );
+    if (!ok) return;
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const res = await API.confirmPlayoffResult(type, matchId);
+      try { window.UISound?.success(); } catch (e) {}
+      UI.toast(res.message || 'Natija tasdiqlandi!', 'success', 4500);
+      await this.loadPlayoffMatches(type, true);
+    } catch (err) {
+      if (btnEl) btnEl.disabled = false;
+      UI.toast(err.message || 'Tasdiqlashda xatolik', 'error');
+    }
+  },
+
+  async disputePlayoffMatch(type, matchId) {
+    const reason = await UI.prompt(
+      this.tr('ui.matches.modalDisputePromptMsg', "E'tiroz sababini kiriting (masalan: hisob noto'g'ri):"),
+      '',
+      {
+        title: this.tr('ui.matches.modalDisputePromptTitle', "E'tiroz bildirish"),
+        placeholder: this.tr('ui.matches.modalDisputePromptPlaceholder', 'Sababni yozing...'),
+        confirmText: this.tr('ui.common.submit', 'Yuborish')
+      }
+    );
+    if (reason === null) return;
+    try {
+      const res = await API.disputePlayoffResult(type, matchId, reason.trim());
+      UI.toast(res.message || "E'tiroz adminga yuborildi.", 'warning', 4200);
+      await this.loadPlayoffMatches(type, true);
+    } catch (err) {
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
+    }
+  },
+
   async loadMatches() {
+    if (this.activeTab === 'UCL' || this.activeTab === 'CHALLENGE') {
+      return this.loadPlayoffMatches(this.activeTab, true);
+    }
     const listContainer = document.getElementById('matchesList');
     const chipsBar = document.getElementById('roundChipsBar');
     const subEl = document.getElementById('matchesSubtitle');
 
     const myLeagueCode = window.App?.currentUser?.league_code;
     const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
-    const activeCode = isAdmin
-      ? (window.App?.activeLeagueCode || 'A')
-      : (myLeagueCode || window.App?.activeLeagueCode || 'A');
+    const activeCode = (this.activeTab && ['A', 'B', 'C', 'D'].includes(this.activeTab))
+      ? this.activeTab
+      : (isAdmin
+        ? (window.App?.activeLeagueCode || 'A')
+        : (myLeagueCode || window.App?.activeLeagueCode || 'A'));
 
     // 0ms Synchronous Cache-First Render (no spinner flash on tab switch)
     const cachedData = window.API?.getCachedMatches ? API.getCachedMatches(activeCode) : null;

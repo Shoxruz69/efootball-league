@@ -1,8 +1,12 @@
 const db = require('../db');
+const config = require('../config');
 const { resolveClub } = require('../../data/clubs');
 const { calculateStandings } = require('./fixtureGenerator');
 const { scheduleNeonSync } = require('./neonSync');
 const { broadcast } = require('./websocket');
+const { awardReigningTitle } = require('./titlesService');
+const { grantSeasonPass, CURRENT_PASS_SEASON } = require('./seasonPassService');
+const { sendTelegramNotification, getBotInstance, createAppButton, escapeHtml } = require('./botNotifier');
 
 const R16_IDS = [
   'L_R16_1', 'L_R16_2', 'L_R16_3', 'L_R16_4',
@@ -171,9 +175,35 @@ function makeEmptyMatch(id, stage, pathSide, label) {
     away: null,
     home_score: null,
     away_score: null,
+    penalty_winner: null, // 'home' | 'away' | null
     winner_side: null, // 'home' | 'away'
     winner: null,
+    submitted_by: null,
+    submitted_home_score: null,
+    submitted_away_score: null,
+    submitted_penalty_winner: null,
+    screenshot_url: null,
+    submission_status: 'none', // 'none' | 'awaiting_confirmation' | 'disputed' | 'confirmed'
+    dispute_reason: null,
+    submitted_at: null,
+    notified_pair_key: null,
     status: 'pending' // 'pending' | 'waiting_qualifier' | 'ready' | 'finished' | 'bye' | 'empty'
+  };
+}
+
+function normalizeMatchSubmissionFields(m) {
+  if (!m || typeof m !== 'object') return m;
+  return {
+    ...m,
+    penalty_winner: m.penalty_winner || null,
+    submitted_by: m.submitted_by || null,
+    submitted_home_score: m.submitted_home_score !== undefined ? m.submitted_home_score : null,
+    submitted_away_score: m.submitted_away_score !== undefined ? m.submitted_away_score : null,
+    submitted_penalty_winner: m.submitted_penalty_winner || null,
+    screenshot_url: m.screenshot_url || null,
+    submission_status: m.submission_status || (m.status === 'finished' ? 'confirmed' : 'none'),
+    dispute_reason: m.dispute_reason || null,
+    submitted_at: m.submitted_at || null
   };
 }
 
@@ -484,7 +514,11 @@ function formatBracketResponse(row, type) {
   try { parsed = JSON.parse(row.bracket_json || '{}'); } catch (e) {}
   try { champ = row.champion_json ? JSON.parse(row.champion_json) : null; } catch (e) {}
 
-  const m = parsed.matches || createSkeletonMatches();
+  const rawMap = parsed.matches || createSkeletonMatches();
+  const m = {};
+  for (const [k, v] of Object.entries(rawMap)) {
+    m[k] = normalizeMatchSubmissionFields(v);
+  }
   return {
     success: true,
     type,
@@ -728,6 +762,9 @@ function syncCompletedLeaguesToBrackets(options = {}) {
 
   if (updatedTypes.length > 0 && !skipSideEffects) {
     scheduleNeonSync('playoff_brackets_sync');
+    for (const uType of updatedTypes) {
+      notifyResolvedPlayoffMatches(uType).catch(() => {});
+    }
   }
 
   return {
@@ -775,8 +812,18 @@ function clearDownstreamIfChanged(matches, startMatchId, expectedSlotSide, newTe
   if (!sameTeam) {
     targetMatch.home_score = null;
     targetMatch.away_score = null;
+    targetMatch.penalty_winner = null;
     targetMatch.winner_side = null;
     targetMatch.winner = null;
+    targetMatch.submitted_by = null;
+    targetMatch.submitted_home_score = null;
+    targetMatch.submitted_away_score = null;
+    targetMatch.submitted_penalty_winner = null;
+    targetMatch.screenshot_url = null;
+    targetMatch.submission_status = 'none';
+    targetMatch.dispute_reason = null;
+    targetMatch.submitted_at = null;
+    targetMatch.notified_pair_key = null;
     targetMatch.status = (isRealTeam(targetMatch.home) && isRealTeam(targetMatch.away)) ? 'ready' : 'pending';
     const nextOfNext = NEXT_SLOT_MAP[targetMatch.id];
     if (nextOfNext && nextOfNext.nextId !== 'CHAMPION') {
@@ -787,7 +834,262 @@ function clearDownstreamIfChanged(matches, startMatchId, expectedSlotSide, newTe
   }
 }
 
-function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participant_id, home_score, away_score }, options = {}) {
+const STAGE_LABELS_UZ = {
+  R16: '1/8 Final',
+  QF: '1/4 Final',
+  SF: '1/2 Final',
+  FINAL: 'FINAL'
+};
+
+/**
+ * Send deduplicated Telegram DM notifications for every resolved (!is_tbd) playable playoff pairing
+ * that has not yet been notified (tracked via `playoff_sent_messages.match_key` + `notified_pair_key`).
+ */
+async function notifyResolvedPlayoffMatches(rawType, options = {}) {
+  const database = options.dbRef || db;
+  const skipSync = Boolean(options.skipSync || options.dbRef);
+  const telegram = options.telegramRef !== undefined
+    ? options.telegramRef
+    : (getBotInstance()?.telegram || null);
+  const delayMs = options.delayMs !== undefined ? options.delayMs : 45;
+
+  const type = normalizePlayoffType(rawType);
+  if (!type) return { sent: 0, skipped: 0, pairsNotified: 0 };
+
+  const row = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  if (!row || !row.bracket_json) return { sent: 0, skipped: 0, pairsNotified: 0 };
+
+  let parsed = {};
+  try { parsed = JSON.parse(row.bracket_json || '{}'); } catch (e) { return { sent: 0, skipped: 0, pairsNotified: 0 }; }
+  const matches = parsed.matches || {};
+
+  const pLookup = database.prepare('SELECT id, telegram_id, username, first_name, player_name, club_name FROM participants WHERE id = ?');
+  const checkSentStmt = database.prepare(`
+    SELECT id FROM playoff_sent_messages
+    WHERE UPPER(playoff_type) = ? AND COALESCE(match_key, '') = ? AND chat_id = ?
+    LIMIT 1
+  `);
+  const insertSentStmt = database.prepare(`
+    INSERT INTO playoff_sent_messages (playoff_type, match_key, chat_id, message_id, created_at)
+    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+  `);
+
+  const cupIcon = type === 'CHALLENGE' ? '🛡️' : '🏆';
+  const cupTitle = type === 'CHALLENGE' ? 'Chellenj Liga' : 'Chempionlar Ligasi';
+  let sent = 0;
+  let skipped = 0;
+  let pairsNotified = 0;
+  let bracketMutated = false;
+
+  const allMatches = Object.values(matches);
+  for (const m of allMatches) {
+    if (!m || m.status === 'finished' || m.status === 'bye' || m.status === 'empty') continue;
+    if (!isRealTeam(m.home) || !isRealTeam(m.away)) continue;
+
+    const pairKey = `${m.home.participant_id}_${m.away.participant_id}`;
+    const matchKey = `${m.id}:${pairKey}`;
+    if (m.notified_pair_key === pairKey && !options.ignoreMemoryFlag) {
+      skipped += 2;
+      continue;
+    }
+
+    const hRow = pLookup.get(m.home.participant_id);
+    const aRow = pLookup.get(m.away.participant_id);
+    const hTg = String(hRow?.telegram_id || '').trim();
+    const aTg = String(aRow?.telegram_id || '').trim();
+    const stageLbl = STAGE_LABELS_UZ[m.stage] || m.label || m.stage;
+
+    const recipients = [
+      { tg: hTg, myClub: m.home.club_name || hRow?.club_name, opp: m.away, oppRow: aRow },
+      { tg: aTg, myClub: m.away.club_name || aRow?.club_name, opp: m.home, oppRow: hRow }
+    ];
+
+    let sentForThisMatch = 0;
+    for (const rec of recipients) {
+      if (!/^\d+$/.test(rec.tg)) continue;
+      try {
+        const already = checkSentStmt.get(type, matchKey, rec.tg);
+        if (already) {
+          skipped += 1;
+          continue;
+        }
+      } catch (e) {}
+
+      const oppClub = rec.opp.club_name || rec.oppRow?.club_name || 'Raqib';
+      const oppUserRaw = rec.opp.username || rec.oppRow?.username || '';
+      const oppCleanU = String(oppUserRaw).trim().replace(/^@+/, '');
+      const oppTag = oppCleanU ? `@${oppCleanU}` : (rec.opp.player_name || rec.oppRow?.player_name || '');
+      const text =
+        `${cupIcon} <b>${escapeHtml(cupTitle)} • ${escapeHtml(stageLbl)}</b>\n\n` +
+        `⚔️ Sizning juftligingiz aniqlandi!\n` +
+        `🏟️ <b>${escapeHtml(rec.myClub || 'Siz')}</b> vs <b>${escapeHtml(oppClub)}</b>\n` +
+        `👤 Raqib: <b>${escapeHtml(oppClub)}</b>${oppTag ? ` (${escapeHtml(oppTag)})` : ''}\n` +
+        `⏱ <b>15 minut • Extra/Penalti: Yoqilgan • 23:30 gacha</b>\n\n` +
+        `📸 O'yindan so'ng hisob va skrinshotni <b>O'yinlar</b> bo'limiga yuklang!`;
+
+      const inlineKeyboard = [];
+      if (oppCleanU) {
+        inlineKeyboard.push([{ text: `💬 Raqibga yozish (@${oppCleanU})`, url: `https://t.me/${oppCleanU}` }]);
+      }
+      inlineKeyboard.push([createAppButton('⚔️ Setkani ochish', `${config.miniAppUrl}?view=matches`)]);
+
+      if (telegram && typeof telegram.sendMessage === 'function') {
+        try {
+          const sentMsg = await telegram.sendMessage(rec.tg, text, {
+            parse_mode: 'HTML',
+            reply_markup: { inline_keyboard: inlineKeyboard }
+          });
+          sent += 1;
+          sentForThisMatch += 1;
+          try {
+            insertSentStmt.run(type, matchKey, rec.tg, Number(sentMsg?.message_id || 0));
+          } catch (e) {}
+        } catch (err) {
+          console.warn(`[PlayoffNotify] ${rec.tg} ga SMS xatosi:`, err?.message || err);
+        }
+        if (delayMs > 0) {
+          await new Promise(r => setTimeout(r, delayMs));
+        }
+      }
+    }
+
+    if (sentForThisMatch > 0) {
+      m.notified_pair_key = pairKey;
+      pairsNotified += 1;
+      bracketMutated = true;
+    }
+  }
+
+  if (bracketMutated) {
+    database.prepare('UPDATE playoff_brackets SET bracket_json = ?, updated_at = CURRENT_TIMESTAMP WHERE type = ?')
+      .run(JSON.stringify({ ...parsed, matches }), type);
+  }
+
+  if ((sent > 0 || bracketMutated) && !skipSync) {
+    scheduleNeonSync('playoff_sent_messages');
+  }
+
+  return { sent, skipped, pairsNotified };
+}
+
+/**
+ * Automatic Final Completion handler:
+ * 1) Awards rotating reigning title ('ucl' / 'challenge') -> Chempionlar zali + automatic free VIP
+ * 2) Grants automatic free '2-mavsum' Season Pass (`source = 'champion_free'`)
+ * 3) Sends celebratory DM to champion (zero VIP prices!)
+ * 4) Syncs Neon (`playoff_completed`)
+ */
+function handlePlayoffFinalCompleted(type, champion, seasonLabel = '', options = {}) {
+  const database = options.dbRef || db;
+  const skipSideEffects = Boolean(options.skipSideEffects || options.dbRef);
+  if (!champion || !champion.participant_id) return { awarded: false };
+
+  const titleKey = type === 'CHALLENGE' ? 'challenge' : 'ucl';
+  let titleRes = null;
+  let passRes = null;
+
+  // 1. Award rotating reigning title + automatic free VIP (ChL: 1 season, Challenge: half-season + direct ChL ticket)
+  if (!options.dbRef) {
+    try {
+      titleRes = awardReigningTitle({
+        titleKey,
+        participantId: champion.participant_id,
+        seasonLabel: seasonLabel || '1-Mavsum (2026)'
+      });
+    } catch (err) {
+      console.warn(`[PlayoffFinal] awardReigningTitle (${titleKey}) warning:`, err.message);
+    }
+  } else {
+    // Support isolated memory DB testing
+    try {
+      const pRow = database.prepare('SELECT * FROM participants WHERE id = ?').get(champion.participant_id);
+      if (pRow) {
+        const tgId = String(pRow.telegram_id || `p_${pRow.id}`).trim();
+        database.prepare(`
+          INSERT INTO reigning_titles (title_key, telegram_id, participant_id, club_name, player_name, season_label, awarded_at)
+          VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          ON CONFLICT(title_key) DO UPDATE SET
+            telegram_id = excluded.telegram_id,
+            participant_id = excluded.participant_id,
+            club_name = excluded.club_name,
+            player_name = excluded.player_name,
+            season_label = excluded.season_label,
+            awarded_at = CURRENT_TIMESTAMP
+        `).run(titleKey, tgId, pRow.id, pRow.club_name || champion.club_name || '', pRow.player_name || champion.player_name || '', seasonLabel || '1-Mavsum (2026)');
+        const vipType = titleKey === 'ucl' ? 'permanent' : 'tournament';
+        const vipDays = titleKey === 'ucl' ? 120 : 45;
+        const vipExp = new Date(Date.now() + vipDays * 86400 * 1000).toISOString();
+        database.prepare('UPDATE participants SET vip_type = ?, vip_expires_at = ? WHERE id = ?').run(vipType, vipExp, pRow.id);
+        if (titleKey === 'challenge') {
+          try { database.prepare('UPDATE participants SET ucl_direct_qualified = 1 WHERE id = ?').run(pRow.id); } catch (e) {}
+        }
+        titleRes = { titleKey, vipType };
+      }
+    } catch (err) {
+      console.warn('[PlayoffFinal] isolated title award warning:', err.message);
+    }
+  }
+
+  // 2. Grant free 2-mavsum Season Pass (source = 'champion_free', amount = 0)
+  const pRow = database.prepare('SELECT telegram_id, username, club_name, player_name FROM participants WHERE id = ?').get(champion.participant_id);
+  const champTg = String(pRow?.telegram_id || '').trim();
+  const champUser = pRow?.username || champion.username || null;
+  try {
+    passRes = grantSeasonPass(
+      {
+        telegramId: /^\d+$/.test(champTg) ? champTg : null,
+        username: champUser,
+        seasonKey: CURRENT_PASS_SEASON,
+        source: 'champion_free',
+        amount: 0
+      },
+      { dbRef: database, skipSync: true }
+    );
+  } catch (err) {
+    console.warn('[PlayoffFinal] grantSeasonPass warning:', err.message);
+  }
+
+  // 3. Congratulatory DM to champion (ZERO VIP prices!)
+  const telegram = options.telegramRef !== undefined ? options.telegramRef : null;
+  if (/^\d+$/.test(champTg) && (!skipSideEffects || telegram)) {
+    const isCh = type === 'CHALLENGE';
+    const cupName = isCh ? 'Chellenj Liga' : 'Chempionlar Ligasi';
+    const icon = isCh ? '🥈' : '🏆';
+    const vipText = isCh
+      ? "Yarim mavsum bepul VIP + keyingi mavsum ChL ga to'g'ridan-to'g'ri yo'llanma"
+      : '1 mavsum bepul VIP';
+    const msg =
+      `${icon} <b>TABRIKLAYMIZ, CHEMPION!</b>\n\n` +
+      `Siz <b>${escapeHtml(cupName)}</b> g'olibiga aylandingiz (${escapeHtml(champion.club_name || pRow?.club_name || '')})!\n\n` +
+      `🏅 <b>Mukofotlaringiz avtomatik faollashtirildi:</b>\n` +
+      `• Chempionlar zaliga (Hall of Champions) kiritildingiz\n` +
+      `• ${escapeHtml(vipText)}\n` +
+      `• 🎟️ <b>2-Mavsumga BEPUL kirish chiptasi</b> berildi!`;
+    const markup = {
+      inline_keyboard: [[createAppButton('🏆 Chempionlar zali', `${config.miniAppUrl}?view=standings`)]]
+    };
+    if (telegram && typeof telegram.sendMessage === 'function') {
+      telegram.sendMessage(champTg, msg, { parse_mode: 'HTML', reply_markup: markup }).catch(() => {});
+    } else if (!skipSideEffects) {
+      sendTelegramNotification(champTg, msg, markup).catch(() => {});
+    }
+  }
+
+  // 4. Sync Neon
+  if (!skipSideEffects) {
+    scheduleNeonSync('playoff_completed');
+    try { broadcast({ type: 'standings_updated' }); } catch (e) {}
+  }
+
+  return {
+    awarded: true,
+    titleKey,
+    titleAwarded: titleRes,
+    seasonPass: passRes?.pass || null
+  };
+}
+
+function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participant_id, home_score, away_score, penalty_winner, screenshot_url }, options = {}) {
   const database = options.dbRef || db;
   const skipSideEffects = Boolean(options.skipSideEffects || options.dbRef);
   const type = normalizePlayoffType(rawType);
@@ -812,6 +1114,9 @@ function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participan
   }
 
   let resolvedSide = winner_side === 'home' || winner_side === 'away' ? winner_side : null;
+  if (!resolvedSide && (penalty_winner === 'home' || penalty_winner === 'away')) {
+    resolvedSide = penalty_winner;
+  }
   if (!resolvedSide && winner_participant_id) {
     if (match.home && String(match.home.participant_id) === String(winner_participant_id)) resolvedSide = 'home';
     else if (match.away && String(match.away.participant_id) === String(winner_participant_id)) resolvedSide = 'away';
@@ -835,17 +1140,27 @@ function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participan
 
   match.home_score = Number.isFinite(hScore) && hScore >= 0 ? hScore : null;
   match.away_score = Number.isFinite(aScore) && aScore >= 0 ? aScore : null;
+  match.penalty_winner = (Number.isFinite(hScore) && Number.isFinite(aScore) && hScore === aScore)
+    ? (penalty_winner || resolvedSide)
+    : null;
+  if (screenshot_url) {
+    match.screenshot_url = screenshot_url;
+  }
+  match.submission_status = 'confirmed';
+  match.dispute_reason = null;
   match.winner_side = resolvedSide;
   match.winner = winnerTeam;
   match.status = 'finished';
 
   let champion = row.champion_json ? JSON.parse(row.champion_json) : null;
   let status = 'active';
+  let finalCompleted = false;
 
   const next = NEXT_SLOT_MAP[match_id];
   if (next && next.nextId === 'CHAMPION') {
     champion = winnerTeam;
     status = 'completed';
+    finalCompleted = true;
   } else if (next) {
     clearDownstreamIfChanged(matches, match_id, next.side, winnerTeam);
     if (!matches.FINAL_1.winner) {
@@ -860,21 +1175,225 @@ function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participan
     WHERE type = ?
   `).run(status, JSON.stringify({ ...parsed, matches }), champion ? JSON.stringify(champion) : null, type);
 
-  if (!skipSideEffects) {
+  let finalAwardResult = null;
+  if (finalCompleted && champion) {
+    finalAwardResult = handlePlayoffFinalCompleted(type, champion, row.season || '1-Mavsum (2026)', options);
+  } else if (!skipSideEffects) {
     scheduleNeonSync('playoff_brackets_advance');
+    // Auto-notify newly formed QF / SF / FINAL pairings (deduplicated)
+    notifyResolvedPlayoffMatches(type).catch(() => {});
   }
 
   const updatedRow = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
   return {
     bracket: formatBracketResponse(updatedRow, type),
     winner: winnerTeam,
-    nextStage: next?.nextId || null
+    nextStage: next?.nextId || null,
+    finalCompleted,
+    finalAwardResult
+  };
+}
+
+function resolveParticipantSideInMatch(match, callerTelegramId, database = db) {
+  const tg = String(callerTelegramId || '').trim();
+  if (!tg || !match) return null;
+  const checkPid = (pid) => {
+    if (!pid) return false;
+    const p = database.prepare('SELECT telegram_id FROM participants WHERE id = ? LIMIT 1').get(pid);
+    return Boolean(p && String(p.telegram_id || '').trim() === tg);
+  };
+  if (match.home?.participant_id && checkPid(match.home.participant_id)) return 'home';
+  if (match.away?.participant_id && checkPid(match.away.participant_id)) return 'away';
+  return null;
+}
+
+function submitPlayoffMatchResult(
+  rawType,
+  { match_id, home_score, away_score, penalty_winner = null, screenshot_url = null, callerTelegramId = null, isAdmin = false },
+  options = {}
+) {
+  const database = options.dbRef || db;
+  const skipSideEffects = Boolean(options.skipSideEffects || options.dbRef);
+  const type = normalizePlayoffType(rawType);
+  if (!type) throw Object.assign(new Error("Noto'g'ri pley-off turi."), { statusCode: 400 });
+
+  const row = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  if (!row) throw Object.assign(new Error('Pley-off setkasi topilmadi.'), { statusCode: 404 });
+
+  const parsed = JSON.parse(row.bracket_json || '{}');
+  const matches = parsed.matches || {};
+  const match = matches[match_id];
+  if (!match) throw Object.assign(new Error('Pley-off uchrashuvi topilmadi.'), { statusCode: 404 });
+
+  if (!isRealTeam(match.home) || !isRealTeam(match.away)) {
+    throw Object.assign(new Error("Ushbu juftlikdagi ikkala jamoa hali aniqlanmagan."), { statusCode: 400 });
+  }
+  if (match.status === 'finished' && !isAdmin) {
+    throw Object.assign(new Error('Ushbu pley-off uchrashuvi allaqachon yakunlangan.'), { statusCode: 400 });
+  }
+
+  const h = parseInt(home_score, 10);
+  const a = parseInt(away_score, 10);
+  if (!Number.isFinite(h) || !Number.isFinite(a) || h < 0 || a < 0 || h > 99 || a > 99) {
+    throw Object.assign(new Error("Hisob 0 dan 99 gacha butun son bo'lishi kerak."), { statusCode: 400 });
+  }
+
+  const penWinner = (penalty_winner === 'home' || penalty_winner === 'away') ? penalty_winner : null;
+  if (h === a && !penWinner) {
+    throw Object.assign(new Error("Pley-offda durang bo'lsa, penaltilar seriyasi g'olibini tanlash shart!"), { statusCode: 400 });
+  }
+
+  const side = resolveParticipantSideInMatch(match, callerTelegramId, database);
+  if (!isAdmin && !side) {
+    throw Object.assign(new Error("Faqat ushbu pley-off o'yinida qatnashuvchi ikki o'yinchi natija yuklay oladi."), { statusCode: 403 });
+  }
+
+  // Admin submission confirms immediately & advances bracket
+  if (isAdmin && !side) {
+    const winnerSide = h > a ? 'home' : (a > h ? 'away' : penWinner);
+    const adv = advancePlayoffMatch(type, {
+      match_id,
+      winner_side: winnerSide,
+      home_score: h,
+      away_score: a,
+      penalty_winner: h === a ? penWinner : null,
+      screenshot_url
+    }, options);
+    return { immediate: true, ...adv };
+  }
+
+  const submitterTeam = match[side];
+  const oppSide = side === 'home' ? 'away' : 'home';
+  const oppTeam = match[oppSide];
+
+  match.submitted_by = {
+    side,
+    participant_id: submitterTeam.participant_id,
+    player_name: submitterTeam.player_name,
+    club_name: submitterTeam.club_name
+  };
+  match.submitted_home_score = h;
+  match.submitted_away_score = a;
+  match.submitted_penalty_winner = h === a ? penWinner : null;
+  match.screenshot_url = screenshot_url || match.screenshot_url || null;
+  match.submission_status = 'awaiting_confirmation';
+  match.dispute_reason = null;
+  match.submitted_at = new Date().toISOString();
+
+  database.prepare(`
+    UPDATE playoff_brackets SET bracket_json = ?, updated_at = CURRENT_TIMESTAMP WHERE type = ?
+  `).run(JSON.stringify({ ...parsed, matches }), type);
+
+  if (!skipSideEffects) {
+    scheduleNeonSync('playoff_submit_result');
+    try { broadcast({ type: 'playoffs_updated', playoffType: type }); } catch (e) {}
+  }
+
+  const oppRow = oppTeam?.participant_id
+    ? database.prepare('SELECT telegram_id, username, club_name FROM participants WHERE id = ?').get(oppTeam.participant_id)
+    : null;
+
+  const updatedRow = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  return {
+    immediate: false,
+    bracket: formatBracketResponse(updatedRow, type),
+    match: normalizeMatchSubmissionFields(match),
+    submitterSide: side,
+    opponentTelegramId: oppRow?.telegram_id ? String(oppRow.telegram_id).trim() : null
+  };
+}
+
+function confirmPlayoffMatchResult(rawType, { match_id, callerTelegramId = null, isAdmin = false }, options = {}) {
+  const database = options.dbRef || db;
+  const type = normalizePlayoffType(rawType);
+  if (!type) throw Object.assign(new Error("Noto'g'ri pley-off turi."), { statusCode: 400 });
+
+  const row = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  if (!row) throw Object.assign(new Error('Pley-off setkasi topilmadi.'), { statusCode: 404 });
+
+  const parsed = JSON.parse(row.bracket_json || '{}');
+  const match = parsed.matches?.[match_id];
+  if (!match) throw Object.assign(new Error('Pley-off uchrashuvi topilmadi.'), { statusCode: 404 });
+
+  if (!['awaiting_confirmation', 'disputed'].includes(match.submission_status)) {
+    throw Object.assign(new Error('Tasdiqlash uchun kutilayotgan natija topilmadi.'), { statusCode: 400 });
+  }
+  if (match.submission_status === 'disputed' && !isAdmin) {
+    throw Object.assign(new Error('Bahsli natijani faqat admin tasdiqlay oladi.'), { statusCode: 403 });
+  }
+
+  const side = resolveParticipantSideInMatch(match, callerTelegramId, database);
+  if (!isAdmin) {
+    if (!side) {
+      throw Object.assign(new Error("Siz ushbu uchrashuv ishtirokchisi emassiz."), { statusCode: 403 });
+    }
+    if (match.submitted_by && match.submitted_by.side === side) {
+      throw Object.assign(new Error("O'zingiz yuklagan natijani o'zingiz tasdiqlay olmaysiz — raqibingiz tasdiqlashi kerak."), { statusCode: 403 });
+    }
+  }
+
+  const h = Number(match.submitted_home_score);
+  const a = Number(match.submitted_away_score);
+  const penWinner = match.submitted_penalty_winner || null;
+  const winnerSide = h > a ? 'home' : (a > h ? 'away' : penWinner);
+  if (!winnerSide) {
+    throw Object.assign(new Error("G'olib tomon aniqlanmadi."), { statusCode: 400 });
+  }
+
+  return advancePlayoffMatch(type, {
+    match_id,
+    winner_side: winnerSide,
+    home_score: h,
+    away_score: a,
+    penalty_winner: h === a ? penWinner : null,
+    screenshot_url: match.screenshot_url || null
+  }, options);
+}
+
+function disputePlayoffMatchResult(rawType, { match_id, reason = '', callerTelegramId = null, isAdmin = false }, options = {}) {
+  const database = options.dbRef || db;
+  const skipSideEffects = Boolean(options.skipSideEffects || options.dbRef);
+  const type = normalizePlayoffType(rawType);
+  if (!type) throw Object.assign(new Error("Noto'g'ri pley-off turi."), { statusCode: 400 });
+
+  const row = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  if (!row) throw Object.assign(new Error('Pley-off setkasi topilmadi.'), { statusCode: 404 });
+
+  const parsed = JSON.parse(row.bracket_json || '{}');
+  const matches = parsed.matches || {};
+  const match = matches[match_id];
+  if (!match) throw Object.assign(new Error('Pley-off uchrashuvi topilmadi.'), { statusCode: 404 });
+
+  const side = resolveParticipantSideInMatch(match, callerTelegramId, database);
+  if (!isAdmin && !side) {
+    throw Object.assign(new Error("Faqat uchrashuv ishtirokchilari e'tiroz bildira oladi."), { statusCode: 403 });
+  }
+
+  const cleanReason = String(reason || '').trim().slice(0, 300) || "Hisob bo'yicha e'tiroz";
+  match.submission_status = 'disputed';
+  match.dispute_reason = cleanReason;
+
+  database.prepare('UPDATE playoff_brackets SET bracket_json = ?, updated_at = CURRENT_TIMESTAMP WHERE type = ?')
+    .run(JSON.stringify({ ...parsed, matches }), type);
+
+  if (!skipSideEffects) {
+    scheduleNeonSync('playoff_dispute_result');
+    try { broadcast({ type: 'playoffs_updated', playoffType: type }); } catch (e) {}
+  }
+
+  const updatedRow = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  return {
+    bracket: formatBracketResponse(updatedRow, type),
+    match: normalizeMatchSubmissionFields(match),
+    reason: cleanReason,
+    disputerSide: side || 'admin'
   };
 }
 
 module.exports = {
   R16_IDS,
   UEFA_4_LEAGUE_TEMPLATE,
+  STAGE_LABELS_UZ,
   normalizePlayoffType,
   isTbdSlot,
   isRealTeam,
@@ -883,5 +1402,10 @@ module.exports = {
   generatePlayoffBracket,
   syncCompletedLeaguesToBrackets,
   resetPlayoffBracket,
-  advancePlayoffMatch
+  advancePlayoffMatch,
+  notifyResolvedPlayoffMatches,
+  handlePlayoffFinalCompleted,
+  submitPlayoffMatchResult,
+  confirmPlayoffMatchResult,
+  disputePlayoffMatchResult
 };

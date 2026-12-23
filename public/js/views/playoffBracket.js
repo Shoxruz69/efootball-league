@@ -134,6 +134,10 @@ const PlayoffBracketView = {
                 ${UI.icon('refresh-cw', 14)}
                 <span>${this.escape(this.tr('ui.playoff.drawBtn', "Qur'a"))}</span>
               </button>
+              <button type="button" class="ucl-fs-btn is-win" id="btnPlayoffAdminNotify" onclick="PlayoffBracketView.adminNotifyPlayoffs()" title="Tayyor juftliklarga SMS yuborish">
+                ${UI.icon('send', 14)}
+                <span>SMS yuborish</span>
+              </button>
               <button type="button" class="ucl-fs-btn is-danger" id="btnPlayoffAdminReset" onclick="PlayoffBracketView.openAdminResetModal()" title="Qur'ani tozalash" aria-label="Qur'ani tozalash">
                 ${UI.icon('trash-2', 14)}
                 <span>Tozalash</span>
@@ -747,6 +751,20 @@ const PlayoffBracketView = {
     } catch (err) {
       if (btn) { btn.disabled = false; btn.textContent = this.tr('ui.playoff.adminAdvanceBtn', "G'olibni keyingi bosqichga o'tkazish"); }
       UI.toast(err.message || this.tr('ui.common.errorOccurred', 'Saqlashda xatolik'), 'error');
+    }
+  },
+
+  async adminNotifyPlayoffs() {
+    const btn = document.getElementById('btnPlayoffAdminNotify');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.adminNotifyPlayoffs(this.state.type);
+      try { window.UISound?.success(); } catch (e) {}
+      UI.toast(res.message || 'Tayyor juftliklarga SMS yuborildi!', 'success', 4200);
+    } catch (err) {
+      UI.toast(err.message || 'SMS yuborishda xatolik yuz berdi.', 'error', 4000);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   },
 

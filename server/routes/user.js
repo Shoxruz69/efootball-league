@@ -5,6 +5,15 @@ const { requireAuth } = require('../middleware/auth');
 const { normalizeLang } = require('../services/i18n');
 
 /**
+ * GET /api/user/me
+ * Alias to /api/participants/me so both endpoints recognize active AND completed-league current-season players.
+ */
+router.get('/me', (req, res, next) => {
+  req.url = '/me' + (req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '');
+  return require('./participants')(req, res, next);
+});
+
+/**
  * GET /api/user/language
  */
 router.get('/language', requireAuth, (req, res) => {

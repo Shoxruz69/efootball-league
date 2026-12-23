@@ -593,7 +593,7 @@ const API = {
     });
   },
 
-  // Payments (Paid Tournament Entry)
+  // Payments (Paid Tournament Entry + 2-Mavsum Season Pass)
   getPaymentInfo(leagueCode = null, opts = {}) {
     const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
     return this.request(`/api/payments/info${q}`, opts);
@@ -603,6 +603,51 @@ const API = {
       method: 'POST',
       body: formData
     }, 0);
+  },
+  joinWithSeasonPass(data = {}) {
+    return this.request('/api/payments/join-with-pass', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+  adminGetSeasonPasses() {
+    return this.request('/api/admin/season-passes');
+  },
+  adminGrantSeasonPass(data = {}) {
+    return this.request('/api/admin/season-passes/grant', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+  adminDeleteSeasonPass(id) {
+    return this.request(`/api/admin/season-passes/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  // Playoff Result Submissions (ChL & Challenge)
+  submitPlayoffResult(type, formData) {
+    return this.request(`/api/playoffs/${encodeURIComponent(type)}/submit-result`, {
+      method: 'POST',
+      body: formData
+    }, 0);
+  },
+  confirmPlayoffResult(type, matchId) {
+    return this.request(`/api/playoffs/${encodeURIComponent(type)}/confirm-result`, {
+      method: 'POST',
+      body: JSON.stringify({ match_id: matchId })
+    });
+  },
+  disputePlayoffResult(type, matchId, reason = '') {
+    return this.request(`/api/playoffs/${encodeURIComponent(type)}/dispute-result`, {
+      method: 'POST',
+      body: JSON.stringify({ match_id: matchId, reason })
+    });
+  },
+  adminNotifyPlayoffs(type) {
+    return this.request(`/api/admin/playoffs/${encodeURIComponent(type)}/notify`, {
+      method: 'POST'
+    });
   },
 
   // Admin Authentication & Actions

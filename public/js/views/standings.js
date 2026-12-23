@@ -302,6 +302,7 @@ const StandingsView = {
 
   renderTablePanelShell(showSpinner = true) {
     return `
+      <div id="leagueCompletedBannerSlot"></div>
       <div class="table-box" id="tableBoxContainer">
         <div class="table-header-row ${this.showSetB ? 'cols-b' : 'cols-a'}" id="tableHeaderRow">
           ${this.renderHeaderHtml()}
@@ -413,6 +414,7 @@ const StandingsView = {
       const d = divisions.find(x => x.code === code) || { code, active_count: 0, participant_limit: code === 'A' ? 14 : 10 };
       const isMine = ownCode === code;
       const isCurrent = activeCode === code;
+      const isDone = d.status === 'completed' || d.is_completed === true;
       const act = d.active_count || 0;
       const lim = d.participant_limit || (code === 'A' ? 14 : 10);
       return `
@@ -426,12 +428,14 @@ const StandingsView = {
             <span class="bs-league-code ${isMine ? 'is-mine' : ''}">${code}</span>
             <div class="bs-league-text">
               <strong>${this.escape(this.fmtLeague(code))}</strong>
-              <small>${this.escape(this.tr('ui.standings.teamsCount', `${act} / ${lim} jamoa`, { active: act, limit: lim }))}</small>
+              <small>${this.escape(this.tr('ui.standings.teamsCount', `${act} / ${lim} jamoa`, { active: act, limit: lim }))}${isDone ? ` • ${this.escape(this.tr('ui.standings.completedShort', 'Yakunlangan'))}` : ''}</small>
             </div>
           </div>
           ${isMine
           ? `<span class="bs-badge bs-badge-mine">${this.escape(this.tr('ui.standings.myLeagueBadge', 'MENING LIGAM'))}</span>`
-          : `<span class="bs-badge bs-badge-watch">${this.escape(this.tr('ui.standings.watchBadge', 'Kuzatish'))}</span>`
+          : (isDone
+            ? `<span class="bs-badge bs-badge-done">${this.escape(this.tr('ui.standings.completedShort', 'Yakunlangan'))}</span>`
+            : `<span class="bs-badge bs-badge-watch">${this.escape(this.tr('ui.standings.watchBadge', 'Kuzatish'))}</span>`)
         }
         </button>
       `;
@@ -568,12 +572,26 @@ const StandingsView = {
     const sub = document.getElementById('leagueSubtitle');
     if (sub && league.name) {
       const lgLbl = this.fmtLeague(league.code || code);
-      sub.textContent = this.tr('ui.standings.subtitle', `${lgLbl} (${rawStandings.length}/${league.participant_limit || 14}) • ${league.current_round || 1}-tur`, {
-        league: lgLbl,
-        count: rawStandings.length,
-        limit: league.participant_limit || 14,
-        round: league.current_round || 1
-      });
+      sub.textContent = league.status === 'completed'
+        ? `${lgLbl} (${rawStandings.length}/${league.participant_limit || 10}) • ${this.tr('ui.standings.finalTableShort', 'Final jadval')}`
+        : this.tr('ui.standings.subtitle', `${lgLbl} (${rawStandings.length}/${league.participant_limit || 14}) • ${league.current_round || 1}-tur`, {
+          league: lgLbl,
+          count: rawStandings.length,
+          limit: league.participant_limit || 14,
+          round: league.current_round || 1
+        });
+    }
+
+    const doneSlot = document.getElementById('leagueCompletedBannerSlot');
+    if (doneSlot) {
+      doneSlot.innerHTML = league.status === 'completed'
+        ? `
+          <div class="league-completed-banner" id="leagueCompletedBanner">
+            <span class="league-completed-ic">${UI.icon('flag', 15)}</span>
+            <span>${this.escape(this.tr('ui.standings.seasonCompletedBanner', 'Mavsum yakunlangan (Final jadval)'))}</span>
+          </div>
+        `
+        : '';
     }
 
     const topText = document.getElementById('headerLeagueText');

@@ -33,8 +33,15 @@ const {
   generatePlayoffBracket,
   advancePlayoffMatch,
   resetPlayoffBracket,
-  syncCompletedLeaguesToBrackets
+  syncCompletedLeaguesToBrackets,
+  notifyResolvedPlayoffMatches
 } = require('../services/playoffService');
+const {
+  CURRENT_PASS_SEASON,
+  listSeasonPasses,
+  grantSeasonPass,
+  deleteSeasonPass
+} = require('../services/seasonPassService');
 const { listReigningTitles, awardReigningTitle } = require('../services/titlesService');
 const { runAiHealthCheck, collectHealthSnapshot } = require('../services/healthMonitorService');
 const {
@@ -367,7 +374,8 @@ router.get('/overview', (req, res) => {
       clubCategories: CLUB_CATEGORIES,
       slotDiagnostics: getLeagueSlotDiagnostics(league.id),
       reigningTitles,
-      allActiveParticipants
+      allActiveParticipants,
+      seasonPasses: listSeasonPasses(CURRENT_PASS_SEASON)
     });
   } catch (err) {
     console.error('Admin overview xatoligi:', err);
@@ -2835,9 +2843,10 @@ router.post('/complete-season', (req, res) => {
       }
     }
 
-    // 3. Mark league as completed and archive active participants so global clubs unlock for new seasons
-    db.prepare("UPDATE leagues SET status = 'completed', round_completed = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(league.id);
-    db.prepare("UPDATE participants SET status = 'archived' WHERE league_id = ? AND status = 'active'").run(league.id);
+    // 3. Mark league as completed — DO NOT archive participants yet!
+    // Players remain `status = 'active'` so final standings (e.g. B Liga 10/10) stay visible
+    // and players remain recognized until Admin explicitly triggers "Yangi mavsum boshlash".
+    db.prepare("UPDATE leagues SET status = 'completed', round_completed = 1, registration_open = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(league.id);
 
     try {
       syncCompletedLeaguesToBrackets();
@@ -2865,106 +2874,182 @@ router.post('/complete-season', (req, res) => {
   }
 });
 
-// 9. Start New Season (transfers all players with fresh 0 stats, auto-generates fixtures)
+// 9. Start New Season — Clean full reset of ALL Leagues + ChL + Challenge while strictly preserving
+//    season_archives, reigning_titles (Chempionlar zali), active VIPs, and season_passes (2-mavsum)!
 router.post('/start-new-season', (req, res) => {
   try {
-    const activeLeague = db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-    if (activeLeague) {
-      return res.status(400).json({
-        success: false,
-        message: 'Avvalgi mavsum hali yakunlanmagan. Yangi mavsum boshlash uchun avval mavsumni yakunlang.'
-      });
-    }
-
     const prevLeague = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
 
-    // Auto-increment season name: e.g. "1-Mavsum (2026)" -> "2-Mavsum (2026)"
+    // Auto-increment season label: e.g. "1-Mavsum (2026)" -> "2-Mavsum (2027)"
     let nextNum = 2;
+    let nextYear = new Date().getFullYear();
     if (prevLeague && prevLeague.season) {
-      const match = prevLeague.season.match(/(\d+)-Mavsum/i);
-      if (match) nextNum = parseInt(match[1], 10) + 1;
+      const mNum = prevLeague.season.match(/(\d+)-Mavsum/i);
+      if (mNum) nextNum = parseInt(mNum[1], 10) + 1;
+      const mYr = prevLeague.season.match(/\((20\d{2})\)/);
+      if (mYr) nextYear = Math.max(nextYear, parseInt(mYr[1], 10));
     }
-    const nextSeason = req.body.season || `${nextNum}-Mavsum (2026)`;
-    const leagueName = req.body.name || prevLeague?.name || 'eFootball Uzbekistan Masters';
-    const limit = parseInt(req.body.participant_limit, 10) || prevLeague?.participant_limit || 12;
-    const rules = req.body.rules || prevLeague?.rules || '';
+    const nextSeason = String(req.body?.season || `${nextNum}-Mavsum (${nextYear})`).trim().slice(0, 60);
 
-    // Create new league (preserving payment fees & card settings from previous season)
-    const prevPayCfg = getPaymentConfig(prevLeague);
-    const stmt = db.prepare(`
-      INSERT INTO leagues (
-        name, season, participant_limit, unique_clubs, rules, status, current_round, total_rounds,
-        entry_fee_uzs, entry_fee_kgs, uzs_card_number, uzs_card_owner, kgs_card_number, kgs_card_owner
-      )
-      VALUES (?, ?, ?, ?, ?, 'active', 1, 1, ?, ?, ?, ?, ?, ?)
-    `);
-    const info = stmt.run(
-      leagueName, nextSeason, limit, prevLeague?.unique_clubs || 0, rules,
-      prevPayCfg.entry_fee_uzs, prevPayCfg.entry_fee_kgs,
-      prevPayCfg.uzs_card_number, prevPayCfg.uzs_card_owner,
-      prevPayCfg.kgs_card_number, prevPayCfg.kgs_card_owner
-    );
-    const newLeagueId = info.lastInsertRowid;
+    const resetSummary = db.transaction(() => {
+      // 1. Archive ALL old participants across divisions WITHOUT deleting rows or clearing vip_type / vip_expires_at!
+      const archInfo = db.prepare(`
+        UPDATE participants
+        SET status = 'archived',
+            club_locked = 0,
+            waitlist_order = 0
+        WHERE status IN ('active', 'withdrawn', 'vacant', 'waitlist')
+      `).run();
 
-    // Carry over all active participants from previous league (they NEVER have to re-register!)
-    let transferredCount = 0;
-    if (prevLeague) {
-      const prevParticipants = db.prepare(`
-        SELECT telegram_id, username, first_name, player_name, club_name, club_badge_color, avatar_url
-        FROM participants 
-        WHERE league_id = ? AND status = 'active'
-        ORDER BY id ASC
-      `).all(prevLeague.id);
+      // 2. Wipe old matches, predictions, MOTW votes, postpone requests, reminder logs, screenshot hashes
+      const delMatches = db.prepare('DELETE FROM matches').run();
+      try { db.prepare('DELETE FROM predictions').run(); } catch (e) {}
+      try { db.prepare('DELETE FROM motw_votes').run(); } catch (e) {}
+      try { db.prepare('DELETE FROM postpone_requests').run(); } catch (e) {}
+      try { db.prepare('DELETE FROM reminder_logs').run(); } catch (e) {}
+      try { db.prepare('DELETE FROM screenshot_hashes').run(); } catch (e) {}
 
-      const insertP = db.prepare(`
-        INSERT INTO participants (
-          league_id, telegram_id, username, first_name, player_name, 
-          club_name, club_badge_color, avatar_url, status, waitlist_order
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
-      `);
+      // 3. Wipe ALL Playoff (ChL + Challenge) brackets, sent messages, and legacy cup matches/tournaments
+      const delBrackets = db.prepare('DELETE FROM playoff_brackets').run();
+      try { db.prepare('DELETE FROM playoff_sent_messages').run(); } catch (e) {}
+      try { db.prepare('DELETE FROM cup_matches').run(); } catch (e) {}
+      try { db.prepare('DELETE FROM cup_tournaments').run(); } catch (e) {}
 
-      for (const p of prevParticipants) {
-        insertP.run(newLeagueId, p.telegram_id, p.username, p.first_name, p.player_name, p.club_name, p.club_badge_color, p.avatar_url);
-        transferredCount++;
+      // 4. Reset all 4 divisions (A, B, C, D) to fresh registration state for the new season
+      const divCodes = ['A', 'B', 'C', 'D'];
+      const defaultLimits = { A: 14, B: 10, C: 10, D: 10 };
+      const resetDivisions = [];
+      for (const code of divCodes) {
+        const latest = db.prepare(
+          "SELECT * FROM leagues WHERE UPPER(COALESCE(code, 'A')) = ? ORDER BY id DESC LIMIT 1"
+        ).get(code);
+        if (latest) {
+          db.prepare(`
+            UPDATE leagues
+            SET season = ?,
+                status = 'registration',
+                current_round = 1,
+                total_rounds = 1,
+                round_completed = 0,
+                round_deadline_at = NULL,
+                round_locks_json = '{}',
+                registration_open = 1,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+          `).run(nextSeason, latest.id);
+          resetDivisions.push({ id: latest.id, code });
+        } else {
+          const prevPayCfg = getPaymentConfig(prevLeague);
+          const info = db.prepare(`
+            INSERT INTO leagues (
+              code, name, season, participant_limit, unique_clubs, rules,
+              status, current_round, total_rounds, registration_open, paid_entry_enabled,
+              match_duration, entry_fee_uzs, entry_fee_kgs,
+              uzs_card_number, uzs_card_owner, kgs_card_number, kgs_card_owner
+            ) VALUES (?, ?, ?, ?, 1, ?, 'registration', 1, 1, 1, ?, 10, ?, ?, ?, ?, ?, ?)
+          `).run(
+            code,
+            `eFootball ${code} Liga`,
+            nextSeason,
+            defaultLimits[code],
+            db.getRulesText(),
+            prevLeague?.paid_entry_enabled === 1 ? 1 : 0,
+            prevPayCfg.entry_fee_uzs,
+            prevPayCfg.entry_fee_kgs,
+            prevPayCfg.uzs_card_number,
+            prevPayCfg.uzs_card_owner,
+            prevPayCfg.kgs_card_number,
+            prevPayCfg.kgs_card_owner
+          );
+          resetDivisions.push({ id: info.lastInsertRowid, code });
+        }
       }
-    }
 
-    // Auto-generate fresh round-robin schedule for new season
-    const newParticipants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(newLeagueId);
-    let totalMatches = 0;
-    let maxRound = 1;
+      // Count preserved records for admin confirmation
+      const preservedArchives = db.prepare('SELECT COUNT(*) as c FROM season_archives').get().c;
+      const preservedTitles = db.prepare('SELECT COUNT(*) as c FROM reigning_titles').get().c;
+      const preservedPasses = db.prepare('SELECT COUNT(*) as c FROM season_passes WHERE used_participant_id IS NULL').get().c;
 
-    if (newParticipants.length >= 2) {
-      const fixtures = generateRoundRobinFixtures(newParticipants);
-      maxRound = Math.max(...fixtures.map(f => f.round), 1);
-      totalMatches = fixtures.length;
+      return {
+        archivedParticipants: archInfo.changes,
+        deletedMatches: delMatches.changes,
+        deletedBrackets: delBrackets.changes,
+        resetDivisions,
+        preservedArchives,
+        preservedTitles,
+        preservedPasses
+      };
+    })();
 
-      const insertMatch = db.prepare(`
-        INSERT INTO matches (league_id, round, home_participant_id, away_participant_id, status)
-        VALUES (?, ?, ?, ?, 'scheduled')
-      `);
-
-      for (const f of fixtures) {
-        insertMatch.run(newLeagueId, f.round, f.homeId, f.awayId);
-      }
-
-      db.prepare("UPDATE leagues SET total_rounds = ?, current_round = 1 WHERE id = ?").run(maxRound, newLeagueId);
-    }
-
-    broadcast({ type: 'new_season_started', leagueId: newLeagueId, season: nextSeason });
-    broadcast({ type: 'standings_updated', leagueId: newLeagueId });
+    scheduleNeonSync('start_new_season');
+    broadcast({ type: 'new_season_started', season: nextSeason });
+    broadcast({ type: 'standings_updated' });
+    broadcast({ type: 'participants_updated' });
+    broadcast({ type: 'playoffs_updated', playoffType: 'UCL' });
+    broadcast({ type: 'playoffs_updated', playoffType: 'CHALLENGE' });
+    broadcast({ type: 'cups_updated' });
 
     res.json({
       success: true,
-      message: `Yangi ${nextSeason} muvaffaqiyatli boshlandi! ${transferredCount} ta o‘yinchi qayta ro‘yxatdan o‘tmasdan yangi mavsumga o‘tkazildi.`,
-      leagueId: newLeagueId,
-      transferredPlayers: transferredCount,
-      totalMatches,
-      totalRounds: maxRound
+      season: nextSeason,
+      ...resetSummary,
+      message: `Yangi ${nextSeason} tozalandi va tayyor! A–D ligalar, ChL va Chellenj yangilandi (Arxivlar: ${resetSummary.preservedArchives}, Chempionlar zali: ${resetSummary.preservedTitles}, 2-Mavsum chiptalari: ${resetSummary.preservedPasses} ta saqlandi).`
     });
   } catch (err) {
     console.error('Yangi mavsum boshlashda xatolik:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(500).json({ success: false, error: err.message, message: err.message });
+  }
+});
+
+// 9b. Admin Season Passes ("2-Mavsum chiptalari") management
+router.get('/season-passes', (req, res) => {
+  try {
+    const seasonKey = String(req.query?.season_key || CURRENT_PASS_SEASON).trim();
+    const passes = listSeasonPasses(seasonKey);
+    res.json({ success: true, seasonKey, passes });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+router.post('/season-passes/grant', (req, res) => {
+  try {
+    const username = req.body?.username || '';
+    const telegramId = req.body?.telegram_id || req.body?.telegramId || null;
+    const source = req.body?.source || 'admin_grant';
+    const amount = req.body?.amount !== undefined ? Number(req.body.amount) : 25000;
+    const seasonKey = String(req.body?.season_key || CURRENT_PASS_SEASON).trim();
+
+    const result = grantSeasonPass({ telegramId, username, seasonKey, source, amount });
+    broadcast({ type: 'payment_updated' });
+
+    res.json({
+      success: true,
+      pass: result.pass,
+      created: result.created,
+      passes: listSeasonPasses(seasonKey),
+      message: result.created
+        ? `${result.pass.username ? '@' + result.pass.username : result.pass.telegram_id} ga 2-Mavsum chiptasi berildi!`
+        : `${result.pass.username ? '@' + result.pass.username : result.pass.telegram_id} allaqachon 2-Mavsum chiptasiga ega.`
+    });
+  } catch (err) {
+    res.status(err.statusCode || 500).json({ success: false, message: err.message });
+  }
+});
+
+router.delete('/season-passes/:id', (req, res) => {
+  try {
+    const ok = deleteSeasonPass(req.params.id);
+    if (!ok) {
+      return res.status(404).json({ success: false, message: 'Chipta topilmadi.' });
+    }
+    res.json({
+      success: true,
+      passes: listSeasonPasses(CURRENT_PASS_SEASON),
+      message: "Chipta o'chirildi."
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, message: err.message });
   }
 });
 
@@ -3230,6 +3315,29 @@ router.post('/playoffs/sync-completed', (req, res) => {
   } catch (err) {
     console.error('Pley-off sinxronizatsiya xatoligi:', err);
     res.status(500).json({ success: false, message: err.message || 'Sinxronizatsiya xatoligi.' });
+  }
+});
+
+// 10b-4. Admin backup button: send deduplicated SMS notifications to resolved ChL / Challenge pairings
+router.post('/playoffs/:type/notify', async (req, res) => {
+  try {
+    const type = normalizePlayoffType(req.params.type);
+    if (!type) {
+      return res.status(400).json({ success: false, message: "Pley-off turi faqat 'UCL' yoki 'CHALLENGE' bo‘lishi kerak." });
+    }
+    const result = await notifyResolvedPlayoffMatches(type);
+    const title = type === 'CHALLENGE' ? 'Chellenj Liga' : 'Chempionlar Ligasi';
+    res.json({
+      success: true,
+      type,
+      ...result,
+      message: result.sent > 0
+        ? `${title}: ${result.sent} ta yangi SMS yuborildi (${result.pairsNotified} ta juftlik).`
+        : `${title}: barcha tayyor juftliklarga SMS allaqachon yuborilgan (yangi juftlik yo'q).`
+    });
+  } catch (err) {
+    console.error('Pley-off SMS yuborish xatoligi:', err);
+    res.status(500).json({ success: false, message: err.message || 'SMS yuborishda xatolik.' });
   }
 });
 

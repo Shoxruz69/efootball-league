@@ -88,6 +88,11 @@ const RegisterModal = {
       ]);
       if (res && Array.isArray(res.leagues) && res.leagues.length > 0) {
         this.state.divisions = res.leagues;
+        const curDiv = res.leagues.find(d => d.code === this.state.leagueCode);
+        if (curDiv && (curDiv.status === 'completed' || curDiv.is_completed)) {
+          const firstOpen = res.leagues.find(d => d.status !== 'completed' && !d.is_completed);
+          if (firstOpen) this.state.leagueCode = firstOpen.code;
+        }
       }
       this.state.waitlistState = wl || null;
       this.state.vacantSlots = (vs && Array.isArray(vs.slots)) ? vs.slots : [];
@@ -156,13 +161,13 @@ const RegisterModal = {
         </div>
         <div class="vacant-slots-list">
           ${slots.map(v => {
-            const statsParts = [
-              this.tr('ui.register.vacantStatsPoints', `${Number(v.points) || 0} ochko`, { n: Number(v.points) || 0 }),
-              this.tr('ui.register.vacantStatsLosses', `${Number(v.lost) || 0} mag'lubiyat`, { n: Number(v.lost) || 0 })
-            ];
-            if (Number(v.tech_losses) > 0) statsParts.push(this.tr('ui.register.vacantStatsTech', `${v.tech_losses} texnik`, { n: v.tech_losses }));
-            statsParts.push(this.tr('ui.register.vacantStatsRemaining', `${Number(v.remainingMatches) || 0} ta o'yin qolgan`, { n: Number(v.remainingMatches) || 0 }));
-            return `
+      const statsParts = [
+        this.tr('ui.register.vacantStatsPoints', `${Number(v.points) || 0} ochko`, { n: Number(v.points) || 0 }),
+        this.tr('ui.register.vacantStatsLosses', `${Number(v.lost) || 0} mag'lubiyat`, { n: Number(v.lost) || 0 })
+      ];
+      if (Number(v.tech_losses) > 0) statsParts.push(this.tr('ui.register.vacantStatsTech', `${v.tech_losses} texnik`, { n: v.tech_losses }));
+      statsParts.push(this.tr('ui.register.vacantStatsRemaining', `${Number(v.remainingMatches) || 0} ta o'yin qolgan`, { n: Number(v.remainingMatches) || 0 }));
+      return `
               <div class="vacant-slot-card">
                 <div class="vacant-slot-left">
                   ${UI.clubLogoHtml(v.club_logo, v.club_name || emptySlotLbl, v.club_badge_color, 34, v.club_short)}
@@ -183,7 +188,7 @@ const RegisterModal = {
                 </button>
               </div>
             `;
-          }).join('')}
+    }).join('')}
         </div>
       </div>
     `;
@@ -199,7 +204,7 @@ const RegisterModal = {
         const vs = await API.getVacantSlots();
         this.state.vacantSlots = (vs && Array.isArray(vs.slots)) ? vs.slots : [];
         slot = this.state.vacantSlots.find(s => Number(s.slotId) === Number(slotId));
-      } catch (e) {}
+      } catch (e) { }
     }
     if (!slot) {
       UI.toast(this.tr('ui.register.vacantNotFound', "Bu bo'sh o'rin topilmadi yoki allaqachon band qilingan."), 'warning');
@@ -272,10 +277,10 @@ const RegisterModal = {
             ` : filtered.length === 0 ? `
               <div style="grid-column:1/-1;text-align:center;padding:16px;color:var(--text-secondary);font-size:12px;">${this.escape(this.tr('ui.register.noClubFound', 'Mos klub topilmadi.'))}</div>
             ` : filtered.map(c => {
-              const isOwnOld = c.id === v.club_id;
-              const takenByOther = c.is_taken && !isOwnOld && c.taken_by_participant_id !== v.slotId;
-              const isSelected = st.selectedClubId === c.id && !takenByOther;
-              return `
+        const isOwnOld = c.id === v.club_id;
+        const takenByOther = c.is_taken && !isOwnOld && c.taken_by_participant_id !== v.slotId;
+        const isSelected = st.selectedClubId === c.id && !takenByOther;
+        return `
                 <button
                   type="button"
                   class="admin-club-item ${takenByOther ? 'is-taken' : (isSelected ? 'is-selected' : '')}"
@@ -286,12 +291,12 @@ const RegisterModal = {
                   <span class="admin-club-item-meta">
                     <strong class="admin-club-item-name">${this.escape(c.name)}</strong>
                     ${takenByOther
-                      ? `<small class="admin-club-item-band">${this.escape(this.tr('ui.register.takenBadge', 'BAND'))}${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
-                      : `<small class="admin-club-item-sub">${this.escape(isOwnOld ? this.tr('ui.register.vacantOldClubTag', 'Eski klub') : this.locCat(c.category || c.league))}</small>`}
+            ? `<small class="admin-club-item-band">${this.escape(this.tr('ui.register.takenBadge', 'BAND'))}${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
+            : `<small class="admin-club-item-sub">${this.escape(isOwnOld ? this.tr('ui.register.vacantOldClubTag', 'Eski klub') : this.locCat(c.category || c.league))}</small>`}
                   </span>
                 </button>
               `;
-            }).join('')}
+      }).join('')}
           </div>
         </div>
       `;
@@ -411,8 +416,8 @@ const RegisterModal = {
           <span class="admin-club-item-meta">
             <strong class="admin-club-item-name">${this.escape(c.name)}</strong>
             ${takenByOther
-              ? `<small class="admin-club-item-band">${this.escape(this.tr('ui.register.takenBadge', 'BAND'))}${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
-              : `<small class="admin-club-item-sub">${this.escape(isOwnOld ? this.tr('ui.register.vacantOldClubTag', 'Eski klub') : this.locCat(c.category || c.league))}</small>`}
+          ? `<small class="admin-club-item-band">${this.escape(this.tr('ui.register.takenBadge', 'BAND'))}${c.taken_in_league ? ` (${c.taken_in_league})` : ''}</small>`
+          : `<small class="admin-club-item-sub">${this.escape(isOwnOld ? this.tr('ui.register.vacantOldClubTag', 'Eski klub') : this.locCat(c.category || c.league))}</small>`}
           </span>
         </button>
       `;
@@ -441,7 +446,7 @@ const RegisterModal = {
     st.selectedClubId = club.id;
     st.selectedClub = club;
     st.changingClub = false;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     this.renderClaimVacantDialog();
   },
 
@@ -456,7 +461,7 @@ const RegisterModal = {
         ? st.selectedClubId
         : null;
       const res = await API.claimVacantSlot(st.slot.slotId, newClubId);
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
 
       this.closeClaimModal();
       this.closeImmediate();
@@ -465,7 +470,7 @@ const RegisterModal = {
         if (res.league?.code) App.setActiveLeague(res.league.code, false);
         if (res.participant) {
           App.currentUser = res.participant;
-          try { localStorage.setItem('efootball_current_user', JSON.stringify(res.participant)); } catch (e) {}
+          try { localStorage.setItem('efootball_current_user', JSON.stringify(res.participant)); } catch (e) { }
           App.renderHeaderUser();
         }
         await App.checkUserRegistration();
@@ -474,7 +479,7 @@ const RegisterModal = {
 
       UI.toast(this.tr('ui.register.vacantSuccess', res.message || "Bo'sh o'rin muvaffaqiyatli egallandi!"), 'success', 4500);
     } catch (err) {
-      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      try { window.TelegramService?.haptic('error'); } catch (e) { }
       st.submitting = false;
       UI.toast(err.message || this.tr('ui.register.vacantError', "Slotni egallashda xatolik yuz berdi."), 'error', 4200);
       this.renderClaimVacantDialog();
@@ -551,18 +556,20 @@ const RegisterModal = {
         active_count: 0,
         participant_limit: code === 'A' ? 14 : 10
       };
+      const isCompleted = d.status === 'completed' || d.is_completed === true;
       const active = Number(d.active_count) || 0;
       const limit = Number(d.participant_limit) || (code === 'A' ? 14 : 10);
-      const freeSlots = Math.max(0, limit - active);
-      const isSelected = selectedCode === code;
-      const isFull = freeSlots === 0;
+      const freeSlots = isCompleted ? 0 : Math.max(0, limit - active);
+      const isSelected = selectedCode === code && !isCompleted;
+      const isFull = isCompleted || freeSlots === 0;
 
       return `
         <button
           type="button"
-          class="reg-div-card ${isSelected ? 'selected' : ''}"
+          class="reg-div-card ${isSelected ? 'selected' : ''} ${isCompleted ? 'is-completed' : ''}"
           id="regDivCard_${code}"
           data-div-code="${code}"
+          ${isCompleted ? 'disabled' : ''}
           onclick="RegisterModal.selectDivision('${code}')"
         >
           <div class="reg-div-card-top">
@@ -571,7 +578,9 @@ const RegisterModal = {
           </div>
           <strong class="reg-div-title">${this.escape(this.fmtLeague(code))}</strong>
           <span class="reg-div-slots ${isFull ? 'is-full' : ''}">
-            ${this.escape(isFull ? this.tr('ui.register.leagueFull', "Joy to'lgan") : this.tr('ui.register.freeSlots', `${freeSlots} ta bo‘sh o‘rin`, { count: freeSlots }))}
+            ${isCompleted
+              ? `${UI.icon('flag', 11)} ${this.escape(this.tr('ui.standings.completedShort', 'Yakunlangan'))}`
+              : this.escape(isFull ? this.tr('ui.register.leagueFull', "Joy to'lgan") : this.tr('ui.register.freeSlots', `${freeSlots} ta bo‘sh o‘rin`, { count: freeSlots }))}
           </span>
         </button>
       `;
@@ -580,7 +589,7 @@ const RegisterModal = {
     const allDivsFull = (this.state.divisions || []).length > 0 && (this.state.divisions || []).every(d => {
       const lim = Number(d.participant_limit) || (d.code === 'A' ? 14 : 10);
       const act = Number(d.active_count) || 0;
-      return act >= lim || d.registration_open === false;
+      return d.status === 'completed' || d.is_completed === true || act >= lim || d.registration_open === false;
     });
     const wl = this.state.waitlistState;
     const wlCount = Number(wl?.count) || 0;
@@ -782,9 +791,14 @@ const RegisterModal = {
 
   selectDivision(code) {
     if (!['A', 'B', 'C', 'D'].includes(code)) return;
+    const div = (this.state.divisions || []).find(d => d.code === code);
+    if (div && (div.status === 'completed' || div.is_completed)) {
+      UI.toast(this.tr('ui.standings.seasonCompletedBanner', 'Mavsum yakunlangan (Final jadval)'), 'warning');
+      return;
+    }
     this.state.leagueCode = code;
     this.state.selectedClubId = null;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.UISound?.tap(); } catch (e) { }
 
     document.querySelectorAll('#regDivGrid .reg-div-card').forEach(btn => {
       btn.classList.toggle('selected', btn.getAttribute('data-div-code') === code);
@@ -796,7 +810,12 @@ const RegisterModal = {
   },
 
   async goToStep2() {
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    const div = (this.state.divisions || []).find(d => d.code === this.state.leagueCode);
+    if (div && (div.status === 'completed' || div.is_completed)) {
+      UI.toast(this.tr('ui.standings.seasonCompletedBanner', 'Mavsum yakunlangan (Final jadval)'), 'warning');
+      return;
+    }
+    try { window.UISound?.tap(); } catch (e) { }
     this.state.step = 2;
     this.state.clubFilter = 'ALL';
     this.state.clubSearch = '';
@@ -806,7 +825,7 @@ const RegisterModal = {
   },
 
   goToStep1() {
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     this.state.step = 1;
     this.state.selectedClubId = null;
     this.renderCurrentStep();
@@ -934,8 +953,8 @@ const RegisterModal = {
           </div>
           <span class="reg-club-tile-name">${this.escape(c.name)}</span>
           ${c.is_taken && c.taken_by_name
-            ? `<small class="reg-club-tile-owner">${this.escape(c.taken_by_name)}</small>`
-            : (c.city ? `<small class="reg-club-tile-city">${this.escape(c.city)}</small>` : '')}
+          ? `<small class="reg-club-tile-owner">${this.escape(c.taken_by_name)}</small>`
+          : (c.city ? `<small class="reg-club-tile-city">${this.escape(c.city)}</small>` : '')}
         </button>
       `;
     }).join('');
@@ -946,7 +965,7 @@ const RegisterModal = {
     if (!club) return;
 
     if (club.is_taken) {
-      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      try { window.TelegramService?.haptic('error'); } catch (e) { }
       const cardEl = document.getElementById(`clubCard_${clubId}`);
       if (cardEl) {
         cardEl.classList.remove('club-shake');
@@ -961,7 +980,7 @@ const RegisterModal = {
       return;
     }
 
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.TelegramService?.haptic('selection'); } catch (e) { }
     this.state.selectedClubId = club.id;
     this.renderClubGrid();
     this.updateStep2Footer();
@@ -994,13 +1013,13 @@ const RegisterModal = {
         club_id: this.state.selectedClubId
       });
 
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      try { window.TelegramService?.haptic('success'); } catch (e) { }
 
       if (window.App) {
         App.setActiveLeague(this.state.leagueCode);
         if (res.participant) {
           App.currentUser = res.participant;
-          try { localStorage.setItem('efootball_current_user', JSON.stringify(res.participant)); } catch (err) {}
+          try { localStorage.setItem('efootball_current_user', JSON.stringify(res.participant)); } catch (err) { }
           App.renderHeaderUser();
         }
       }
@@ -1014,7 +1033,7 @@ const RegisterModal = {
 
       UI.toast(this.tr('ui.register.joinSuccessToast', res.message || "Muvaffaqiyatli ro'yxatdan o'tdingiz!"), 'success', 4200);
     } catch (err) {
-      try { window.TelegramService?.haptic('error'); } catch (e) {}
+      try { window.TelegramService?.haptic('error'); } catch (e) { }
       this.state.submitting = false;
 
       if (err.status === 409) {

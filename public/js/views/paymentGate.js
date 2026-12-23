@@ -27,7 +27,12 @@ const PaymentGateView = {
     rejectReason: null,
     payment: null,
     league: null,
+    divisions: [],
     premiere: null,
+    seasonPass: null,
+    hasActiveSeasonPass: false,
+    isPreRegistrationMode: false,
+    preRegFlow: false,
     serverOffsetMs: 0,
     fees: {
       UZS: {
@@ -121,9 +126,26 @@ const PaymentGateView = {
         this.state.fees = data.fees;
       }
       this.state.league = data.league || null;
+      this.state.divisions = Array.isArray(data.divisions) ? data.divisions : [];
       this.state.paymentStatus = data.status || 'none';
       this.state.rejectReason = data.reject_reason || null;
       this.state.payment = data.payment || null;
+      this.state.seasonPass = data.seasonPass || null;
+      this.state.hasActiveSeasonPass = Boolean(data.hasActiveSeasonPass);
+      this.state.isPreRegistrationMode = Boolean(data.isPreRegistrationMode);
+
+      // Default to first non-completed division
+      const curDiv = this.state.divisions.find(d => d.code === this.state.leagueCode);
+      if (curDiv && (curDiv.status === 'completed' || curDiv.is_completed)) {
+        const firstOpen = this.state.divisions.find(d => d.status !== 'completed' && !d.is_completed);
+        if (firstOpen) this.state.leagueCode = firstOpen.code;
+      }
+
+      if (!this.state.nickname) {
+        const tgUser = window.TelegramService?.getUser?.();
+        if (tgUser?.username) this.state.nickname = `@${String(tgUser.username).replace(/^@+/, '')}`;
+        else if (tgUser?.first_name) this.state.nickname = String(tgUser.first_name).trim().slice(0, 24);
+      }
 
       let premiere = data.premiere || null;
       if (!premiere && window.API?.getPremiereStatus) {
@@ -145,8 +167,9 @@ const PaymentGateView = {
         this.state.currency = data.payment.currency;
       }
 
-      // If already approved/registered, immediately open standings!
-      if (data.isRegistered || data.status === 'approved') {
+      // If already registered in an active/current league, immediately open standings!
+      // Note: Do NOT redirect if status === 'pass_ready' (user has a 2-mavsum ticket and needs to pick a new club or wait for Premiere)
+      if (data.isRegistered || (data.status === 'approved' && !this.state.hasActiveSeasonPass)) {
         if (window.App) {
           await App.checkUserRegistration();
           App.spectatorMode = false;
@@ -158,6 +181,10 @@ const PaymentGateView = {
 
       // If explicitly forced to a step (e.g. from "Turnirga qo'shilish" button), respect it unless pending
       if (this.state.premiere && this.state.premiere.enabled && !this.state.premiere.canRegister) {
+        if (!this.state.preRegFlow) this.state.step = 1;
+      } else if (this.state.hasActiveSeasonPass && (!this.state.premiere?.enabled || this.state.premiere?.canRegister)) {
+        // Direct 2-Mavsum Season Pass club selection (skips card & receipt steps!)
+        this.state.preRegFlow = false;
         this.state.step = 1;
       } else if (data.status === 'rejected' && !options.forceStep) {
         this.state.step = 3;
@@ -174,7 +201,11 @@ const PaymentGateView = {
     }
 
     this.renderCurrentScreen();
-    if (this.state.step === 3 && this.state.paymentStatus !== 'pending' && !(this.state.premiere?.enabled && !this.state.premiere?.canRegister)) {
+    const shouldLoadClubs = (
+      (this.state.hasActiveSeasonPass && !(this.state.premiere?.enabled && !this.state.premiere?.canRegister)) ||
+      (this.state.step === 3 && this.state.paymentStatus !== 'pending' && !this.state.preRegFlow && !(this.state.premiere?.enabled && !this.state.premiere?.canRegister))
+    );
+    if (shouldLoadClubs) {
       this.loadStep3Clubs();
     }
   },
@@ -303,8 +334,27 @@ const PaymentGateView = {
     }
 
     const premiereLocked = Boolean(this.state.premiere?.enabled && !this.state.premiere?.canRegister);
+    const hasPassReadyOpen = Boolean(this.state.hasActiveSeasonPass && !premiereLocked);
+    const inPreRegSteps = Boolean(premiereLocked && this.state.preRegFlow && !this.state.hasActiveSeasonPass && (this.state.step === 2 || this.state.step === 3));
 
-    // 3-Step Stepper screen (hide stepper bar while locked in Premiere countdown)
+    // Direct Pass Club Selection (Premiere open + player already holds a 2-Mavsum Season Pass -> SKIP Step 2 Karta & Step 3 Chek!)
+    if (hasPassReadyOpen) {
+      root.innerHTML = `
+        <div class="pg-brand-head">
+          <div class="pg-brand-pill">
+            <svg class="i" viewBox="0 0 24 24"><path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v4M8 20h8"/></svg>
+            <span>${this.escape(leagueName)} • ${this.escape(seasonName)}</span>
+          </div>
+        </div>
+        ${this.renderPremiereAccessBanner()}
+        <div class="pg-step-body" id="pgStepBody">
+          ${this.renderPassDirectPicker()}
+        </div>
+      `;
+      return;
+    }
+
+    // 3-Step Stepper screen
     root.innerHTML = `
       <div class="pg-brand-head">
         <div class="pg-brand-pill">
@@ -313,18 +363,128 @@ const PaymentGateView = {
         </div>
       </div>
 
-      ${premiereLocked ? '' : this.renderStepperBar()}
+      ${premiereLocked && !inPreRegSteps ? '' : this.renderStepperBar()}
       ${this.renderPremiereAccessBanner()}
 
       <div class="pg-step-body" id="pgStepBody">
-        ${this.state.step === 1 || premiereLocked ? this.renderStep1() : ''}
-        ${!premiereLocked && this.state.step === 2 ? this.renderStep2() : ''}
-        ${!premiereLocked && this.state.step === 3 ? this.renderStep3() : ''}
+        ${(this.state.step === 1 || (premiereLocked && !inPreRegSteps)) ? this.renderStep1() : ''}
+        ${(!premiereLocked || inPreRegSteps) && this.state.step === 2 ? this.renderStep2() : ''}
+        ${(!premiereLocked || inPreRegSteps) && this.state.step === 3 ? this.renderStep3() : ''}
       </div>
     `;
 
-    if (premiereLocked) {
+    if (premiereLocked && !inPreRegSteps) {
       this.startPremiereCountdown();
+    }
+  },
+
+  renderPassDirectPicker() {
+    return `
+      <div class="pg-pass-ready-banner" id="pgSeasonPassBanner">
+        ${UI.icon('check-circle', 18)}
+        <div class="pg-access-banner-text">
+          <strong>${this.escape(this.tr('ui.premiere.passApprovedBanner', "2-mavsum to'lovingiz tasdiqlangan — qaytadan to'lov shart emas!"))}</strong>
+          <small>${this.escape(this.tr('ui.premiere.passPickClubTitle', 'Yangi liga va klubingizni tanlang'))}</small>
+        </div>
+      </div>
+
+      <form id="pgPassJoinForm" class="pg-form-card" onsubmit="PaymentGateView.submitJoinWithPass(event)">
+        <div class="form-group">
+          <label class="form-label">${this.escape(this.tr('ui.paymentGate.chooseLeague', 'Ligani tanlang:'))}</label>
+          <div class="reg-league-pills" id="pgLeaguePills">
+            ${this.renderLeaguePillsHtml()}
+          </div>
+        </div>
+
+        <div class="form-group">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <label class="form-label" style="margin:0;">${this.escape(this.tr('ui.paymentGate.chooseClub', '', { count: (this.state.clubs || []).length || 98 }))}</label>
+            <span id="pgSelectedClubBadge" style="font-size:11.5px;color:var(--cyan);font-weight:700;">${this.escape(this.getSelectedClubName())}</span>
+          </div>
+          <input
+            type="search"
+            id="pgClubSearch"
+            class="form-control"
+            placeholder="${this.escape(this.tr('ui.register.searchClubPlaceholder', 'Klub nomini yozing...'))}"
+            value="${this.escape(this.state.clubSearch)}"
+            style="margin-bottom:8px;padding:8px 11px;font-size:13px;"
+            oninput="PaymentGateView.onStep3ClubSearch(this.value)"
+          />
+          <div class="club-filter-chips" id="pgClubFilterChips">
+            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="PaymentGateView.setStep3ClubFilter('ALL')">${this.escape(this.tr('ui.register.allClubs', '', { count: (this.state.clubs || []).length || 98 }))}</button>
+            ${this.state.categoriesList.map(cat => `
+              <button type="button" class="club-filter-chip ${this.state.clubFilter === cat ? 'active' : ''}" data-filter="${this.escape(cat)}" onclick="PaymentGateView.setStep3ClubFilter(this.getAttribute('data-filter'))">${this.escape(this.locCat(cat))}</button>
+            `).join('')}
+          </div>
+          <div class="club-picker-grid" id="pgClubGrid">
+            ${this.renderStep3ClubsHtml()}
+          </div>
+        </div>
+
+        <button type="submit" class="pill on" id="pgPassJoinBtn" style="width:100%;min-height:44px;margin-top:12px;" ${this.state.submitting ? 'disabled' : ''}>
+          ${UI.icon('check', 15)}
+          <span>${this.escape(this.state.submitting ? this.tr('ui.common.sending', 'Yuborilmoqda...') : this.tr('ui.premiere.passJoinBtn', "Klubni band qilish (0 so'm)"))}</span>
+        </button>
+      </form>
+
+      <div style="text-align: center; margin-top: 12px;">
+        <button type="button" class="pg-text-link" onclick="PaymentGateView.selectSpectatorRole()">
+          ${this.escape(this.tr('ui.paymentGate.watchMeanwhile', 'Hozircha jadvalni tomosha qilib turish'))}
+        </button>
+      </div>
+    `;
+  },
+
+  renderLeaguePillsHtml() {
+    return ['A', 'B', 'C', 'D'].map(code => {
+      const div = (this.state.divisions || []).find(d => d.code === code);
+      const isDone = Boolean(div && (div.status === 'completed' || div.is_completed));
+      const isActive = code === this.state.leagueCode && !isDone;
+      return `
+        <button
+          type="button"
+          class="reg-div-pill ${isActive ? 'active' : ''} ${isDone ? 'is-completed' : ''}"
+          data-div="${code}"
+          ${isDone ? 'disabled' : ''}
+          onclick="PaymentGateView.selectStep3League('${code}')"
+        >${this.escape(this.fmtLeague(code))}${isDone ? ` (${this.escape(this.tr('ui.premiere.completedShort', 'Yakunlangan'))})` : ''}</button>
+      `;
+    }).join('');
+  },
+
+  async submitJoinWithPass(e) {
+    e.preventDefault();
+    if (this.state.submitting) return;
+    if (!this.state.selectedClubId) {
+      UI.toast(this.tr('ui.paymentGate.pickClubFirst', "Iltimos, bo'sh klub tanlang."), 'warning');
+      return;
+    }
+    this.state.submitting = true;
+    const btn = document.getElementById('pgPassJoinBtn');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.joinWithSeasonPass({
+        league_code: this.state.leagueCode || 'A',
+        club_id: this.state.selectedClubId
+      });
+      try { window.UISound?.success(); } catch (err) {}
+      if (window.App) {
+        App.setActiveLeague(this.state.leagueCode || 'A');
+        await App.checkUserRegistration();
+        App.spectatorMode = false;
+        try { sessionStorage.removeItem('efootball_spectator'); } catch (err) {}
+        App.navigateTo('standings');
+      }
+      UI.toast(res.message || 'Muvaffaqiyatli qo‘shildingiz!', 'success', 4500);
+    } catch (err) {
+      UI.toast(err.message || 'Klub tanlashda xatolik', 'error', 4200);
+      if (err.status === 409) {
+        this.state.selectedClubId = null;
+        await this.loadStep3Clubs();
+      }
+    } finally {
+      this.state.submitting = false;
+      if (btn) btn.disabled = false;
     }
   },
 
@@ -445,6 +605,27 @@ const PaymentGateView = {
             <span>${this.escape(this.tr('ui.premiere.autoUnlockHint', "Sanoq tugashi bilan klub tanlash va ro'yxatdan o'tish avtomatik ochiladi."))}</span>
           </div>
 
+          ${this.state.hasActiveSeasonPass ? `
+            <div class="pg-pass-ready-banner" id="pgPassPreRegConfirmedCard" style="margin:0;">
+              ${UI.icon('check-circle', 18)}
+              <div class="pg-access-banner-text">
+                <strong>${this.escape(this.tr('ui.premiere.passWaitingTitle', "Siz 2-mavsum ro'yxatidasiz!"))}</strong>
+                <small>${this.escape(this.tr('ui.premiere.passWaitingSub', "To'lovingiz tasdiqlangan. Premyera ochilganda qaytadan to'lov qilmasdan liga va klub tanlaysiz."))}</small>
+              </div>
+            </div>
+          ` : `
+            <button
+              type="button"
+              class="pill on"
+              id="pgChoosePreRegBtn"
+              style="width:100%;min-height:44px;"
+              onclick="PaymentGateView.selectPreRegRole()"
+            >
+              ${UI.icon('ticket', 15)}
+              <span>${this.escape(this.tr('ui.premiere.preRegBtn', "Turnirda o'ynayman (2-mavsum)"))} • ${this.escape(uzsTxt)}</span>
+            </button>
+          `}
+
           ${prizePoolHtml}
         </div>
       `;
@@ -535,17 +716,25 @@ const PaymentGateView = {
 
   renderStep2() {
     const cur = this.state.currency;
-    const uzs = this.state.fees?.UZS || { amount: 20000, formatted: "20 000 so'm", card_number: '', card_owner: '', methods: 'Uzcard / Humo' };
+    const uzs = this.state.fees?.UZS || { amount: 25000, formatted: "25 000 so'm", card_number: '', card_owner: '', methods: 'Uzcard / Humo' };
     const kgs = this.state.fees?.KGS || { amount: 150, formatted: '150 KGS', card_number: '', card_owner: '', methods: 'Mbank / Elkart' };
     const activeFee = cur === 'KGS' ? kgs : uzs;
     const cardNum = (activeFee.card_number || '').trim();
     const cardOwner = (activeFee.card_owner || '').trim();
+    const isPreReg = Boolean(this.state.preRegFlow || (this.state.premiere?.enabled && !this.state.premiere?.canRegister));
 
     return `
       <div class="pg-heading-block">
         <h1>${this.escape(this.tr('ui.paymentGate.currencyTitle', 'Valyuta va karta raqami'))}</h1>
         <p>${this.escape(this.tr('ui.paymentGate.currencyDesc', "O'zingizga qulay davlat valyutasini tanlang va ko'rsatilgan kartaga aniq summani o'tkazing."))}</p>
       </div>
+
+      ${isPreReg ? `
+        <div class="pg-prereg-notice">
+          ${UI.icon('info', 16)}
+          <span>${this.escape(this.tr('ui.premiere.preRegNotice', "Hozir faqat 2-mavsum uchun joy band qilasiz. Premyera ro'yxati ochilishi bilan (VIP'lar 24 soat oldin) liga va klubingizni tanlaysiz!"))}</span>
+        </div>
+      ` : ''}
 
       <!-- Currency Toggle Buttons -->
       <div class="pg-currency-list">
@@ -630,14 +819,26 @@ const PaymentGateView = {
 
   renderStep3() {
     const cur = this.state.currency;
-    const fee = this.state.fees?.[cur] || { amount: cur === 'KGS' ? 150 : 20000, formatted: cur === 'KGS' ? '150 KGS' : "20 000 so'm" };
+    const fee = this.state.fees?.[cur] || { amount: cur === 'KGS' ? 150 : 25000, formatted: cur === 'KGS' ? '150 KGS' : "25 000 so'm" };
     const hasPreview = Boolean(this.state.receiptPreviewUrl);
+    const isPreReg = Boolean(this.state.preRegFlow || (this.state.premiere?.enabled && !this.state.premiere?.canRegister));
 
     return `
       <div class="pg-heading-block">
-        <h1>${this.escape(this.tr('ui.paymentGate.step3Title', 'Nickname, klub va chekni yuboring'))}</h1>
-        <p>${this.escape(this.tr('ui.paymentGate.step3Desc', "Turnir ligasini, bo'sh klubni tanlang, nickname kiriting va to'lov cheki rasmini yuklang."))}</p>
+        <h1>${this.escape(isPreReg
+          ? this.tr('ui.premiere.preRegStep3Title', '2-Mavsum chiptasi • Chekni yuklang')
+          : this.tr('ui.paymentGate.step3Title', 'Nickname, klub va chekni yuboring'))}</h1>
+        <p>${this.escape(isPreReg
+          ? this.tr('ui.premiere.preRegStep3Desc', "Hozir liga yoki klub tanlamaysiz — chek tasdiqlangach 2-mavsum ro'yxatiga qo'shilasiz.")
+          : this.tr('ui.paymentGate.step3Desc', "Turnir ligasini, bo'sh klubni tanlang, nickname kiriting va to'lov cheki rasmini yuklang."))}</p>
       </div>
+
+      ${isPreReg ? `
+        <div class="pg-prereg-notice" id="pgPreRegNotice">
+          ${UI.icon('info', 16)}
+          <span>${this.escape(this.tr('ui.premiere.preRegNotice', "Hozir faqat 2-mavsum uchun joy band qilasiz. Premyera ro'yxati ochilishi bilan (VIP'lar 24 soat oldin) liga va klubingizni tanlaysiz!"))}</span>
+        </div>
+      ` : ''}
 
       ${this.state.paymentStatus === 'rejected' && this.state.rejectReason ? `
         <div class="pg-alert-danger" id="pgRejectedAlert">
@@ -652,19 +853,14 @@ const PaymentGateView = {
       </div>
 
       <form id="pgSubmitForm" class="pg-form-card" onsubmit="PaymentGateView.submitPayment(event)">
-        <div class="form-group">
-          <label class="form-label">${this.escape(this.tr('ui.paymentGate.chooseLeague', 'Ligani tanlang:'))}</label>
-          <div class="reg-league-pills" id="pgLeaguePills">
-            ${['A', 'B', 'C', 'D'].map(code => `
-              <button
-                type="button"
-                class="reg-div-pill ${code === this.state.leagueCode ? 'active' : ''}"
-                data-div="${code}"
-                onclick="PaymentGateView.selectStep3League('${code}')"
-              >${this.escape(this.fmtLeague(code))}</button>
-            `).join('')}
+        ${!isPreReg ? `
+          <div class="form-group">
+            <label class="form-label">${this.escape(this.tr('ui.paymentGate.chooseLeague', 'Ligani tanlang:'))}</label>
+            <div class="reg-league-pills" id="pgLeaguePills">
+              ${this.renderLeaguePillsHtml()}
+            </div>
           </div>
-        </div>
+        ` : ''}
 
         <div class="form-group">
           <label class="form-label" for="pgNicknameInput">${this.escape(this.tr('ui.paymentGate.nickLabel', "O'yinchi Nickname (2–24 belgi)"))}</label>
@@ -682,30 +878,32 @@ const PaymentGateView = {
           />
         </div>
 
-        <div class="form-group">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <label class="form-label" style="margin:0;">${this.escape(this.tr('ui.paymentGate.chooseClub', '', { count: (this.state.clubs || []).length || 98 }))}</label>
-            <span id="pgSelectedClubBadge" style="font-size:11.5px;color:var(--cyan);font-weight:700;">${this.escape(this.getSelectedClubName())}</span>
+        ${!isPreReg ? `
+          <div class="form-group">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <label class="form-label" style="margin:0;">${this.escape(this.tr('ui.paymentGate.chooseClub', '', { count: (this.state.clubs || []).length || 98 }))}</label>
+              <span id="pgSelectedClubBadge" style="font-size:11.5px;color:var(--cyan);font-weight:700;">${this.escape(this.getSelectedClubName())}</span>
+            </div>
+            <input
+              type="search"
+              id="pgClubSearch"
+              class="form-control"
+              placeholder="${this.escape(this.tr('ui.register.searchClubPlaceholder', 'Klub nomini yozing...'))}"
+              value="${this.escape(this.state.clubSearch)}"
+              style="margin-bottom:8px;padding:8px 11px;font-size:13px;"
+              oninput="PaymentGateView.onStep3ClubSearch(this.value)"
+            />
+            <div class="club-filter-chips" id="pgClubFilterChips">
+              <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="PaymentGateView.setStep3ClubFilter('ALL')">${this.escape(this.tr('ui.register.allClubs', '', { count: (this.state.clubs || []).length || 98 }))}</button>
+              ${this.state.categoriesList.map(cat => `
+                <button type="button" class="club-filter-chip ${this.state.clubFilter === cat ? 'active' : ''}" data-filter="${this.escape(cat)}" onclick="PaymentGateView.setStep3ClubFilter(this.getAttribute('data-filter'))">${this.escape(this.locCat(cat))}</button>
+              `).join('')}
+            </div>
+            <div class="club-picker-grid" id="pgClubGrid">
+              ${this.renderStep3ClubsHtml()}
+            </div>
           </div>
-          <input
-            type="search"
-            id="pgClubSearch"
-            class="form-control"
-            placeholder="${this.escape(this.tr('ui.register.searchClubPlaceholder', 'Klub nomini yozing...'))}"
-            value="${this.escape(this.state.clubSearch)}"
-            style="margin-bottom:8px;padding:8px 11px;font-size:13px;"
-            oninput="PaymentGateView.onStep3ClubSearch(this.value)"
-          />
-          <div class="club-filter-chips" id="pgClubFilterChips">
-            <button type="button" class="club-filter-chip ${this.state.clubFilter === 'ALL' ? 'active' : ''}" data-filter="ALL" onclick="PaymentGateView.setStep3ClubFilter('ALL')">${this.escape(this.tr('ui.register.allClubs', '', { count: (this.state.clubs || []).length || 98 }))}</button>
-            ${this.state.categoriesList.map(cat => `
-              <button type="button" class="club-filter-chip ${this.state.clubFilter === cat ? 'active' : ''}" data-filter="${this.escape(cat)}" onclick="PaymentGateView.setStep3ClubFilter(this.getAttribute('data-filter'))">${this.escape(this.locCat(cat))}</button>
-            `).join('')}
-          </div>
-          <div class="club-picker-grid" id="pgClubGrid">
-            ${this.renderStep3ClubsHtml()}
-          </div>
-        </div>
+        ` : ''}
 
         <div class="form-group" style="margin-bottom: 4px;">
           <label class="form-label">${this.escape(this.tr('ui.paymentGate.receiptLabel', "To'lov cheki rasmi (Majburiy, max 5 MB)"))}</label>
@@ -821,9 +1019,15 @@ const PaymentGateView = {
     `;
   },
 
+  selectPreRegRole() {
+    this.state.preRegFlow = true;
+    try { window.UISound?.tap(); } catch (e) {}
+    this.goToStep(2);
+  },
+
   selectPlayRole() {
     if (this.state.premiere && this.state.premiere.enabled && !this.state.premiere.canRegister) {
-      UI.toast(this.tr('ui.premiere.lockedToast', 'Yangi mavsum hali ochilmadi. Ochilish vaqtini kuting!'), 'warning');
+      this.selectPreRegRole();
       return;
     }
     if (this.state.league && this.state.league.registration_open === false) {
@@ -850,10 +1054,11 @@ const PaymentGateView = {
 
   goToStep(stepNum) {
     if (![1, 2, 3].includes(stepNum)) return;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    if (stepNum === 1) this.state.preRegFlow = false;
+    try { window.UISound?.tap(); } catch (e) {}
     this.state.step = stepNum;
     this.renderCurrentScreen();
-    if (stepNum === 3) {
+    if (stepNum === 3 && !this.state.preRegFlow && !(this.state.premiere?.enabled && !this.state.premiere?.canRegister)) {
       this.loadStep3Clubs();
     }
     const content = document.getElementById('mainContent');
@@ -1066,7 +1271,9 @@ const PaymentGateView = {
       return;
     }
 
-    if (!this.state.selectedClubId) {
+    const isPreReg = Boolean(this.state.preRegFlow || (this.state.premiere?.enabled && !this.state.premiere?.canRegister));
+
+    if (!isPreReg && !this.state.selectedClubId) {
       UI.toast(this.tr('ui.paymentGate.pickClubFirst', "Iltimos, bo'sh klub tanlang."), 'warning');
       return;
     }
@@ -1091,8 +1298,12 @@ const PaymentGateView = {
       const formData = new FormData();
       formData.append('nickname', nickname);
       formData.append('currency', this.state.currency);
-      formData.append('league_code', this.state.leagueCode || 'A');
-      formData.append('club_id', this.state.selectedClubId);
+      if (isPreReg) {
+        formData.append('is_pre_registration', '1');
+      } else {
+        formData.append('league_code', this.state.leagueCode || 'A');
+        formData.append('club_id', this.state.selectedClubId);
+      }
       formData.append('receipt', compressedReceipt);
 
       const res = await API.submitPayment(formData);

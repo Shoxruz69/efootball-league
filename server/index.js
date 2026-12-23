@@ -15,6 +15,7 @@ const { startReminderScheduler } = require('./services/reminderService');
 const { startHealthMonitorScheduler } = require('./services/healthMonitorService');
 const { startAiLearningScheduler } = require('./services/aiLearningService');
 const { startPremiereWatcher } = require('./services/premiereService');
+const { backfillSeasonPasses } = require('./services/seasonPassService');
 const { initNeonSync, scheduleNeonSync, closeNeonPool, getNeonStatus } = require('./services/neonSync');
 const { getArchiveInfo } = require('./services/telegramMedia');
 
@@ -411,6 +412,27 @@ app.use((err, req, res, next) => {
 // Start server (hydrates from Neon Lakebase Postgres FIRST before accepting traffic!)
 async function startServer() {
   await initNeonSync(db);
+
+  // 1-time safe startup recovery: restore archived players on completed current-season leagues (e.g. B Liga 10/10)
+  try {
+    const restoreRes = db.restoreCompletedLeagueParticipants();
+    if (restoreRes.changed) {
+      console.log(`✅ [StartupRestore] Yakunlangan ligalar tiklandi: ${restoreRes.restoredLeagues.join(', ') || 'bo‘sh dublikat tozalandi'}`);
+      scheduleNeonSync('restore_completed_participants');
+    }
+  } catch (e) {
+    console.warn('⚠️ [StartupRestore] ogohlantirish:', e.message);
+  }
+
+  // 1-time safe startup backfill: 2-mavsum season_passes (approved payments + @Asadbee3333)
+  try {
+    const passRes = backfillSeasonPasses();
+    if (passRes.changed) {
+      console.log(`🎟️ [SeasonPass] Backfill bajarildi: +${passRes.insertedCount} yangi, ${passRes.updatedCount} yangilandi`);
+    }
+  } catch (e) {
+    console.warn('⚠️ [SeasonPass] backfill ogohlantirish:', e.message);
+  }
 
   server.listen(config.port, '0.0.0.0', () => {
     const neonInfo = getNeonStatus();

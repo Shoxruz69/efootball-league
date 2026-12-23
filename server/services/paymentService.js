@@ -5,6 +5,9 @@ const { sendTelegramNotification, createAppButton, escapeHtml } = require('./bot
 const { t, getUserLang } = require('./i18n');
 const { getClubById } = require('../../data/clubs');
 const { autoInheritOrphanedSlot } = require('./slotService');
+const { grantSeasonPass, CURRENT_PASS_SEASON } = require('./seasonPassService');
+const { getPremiereState } = require('./premiereService');
+const { scheduleNeonSync } = require('./neonSync');
 
 function formatCurrencyAmount(amount, currency) {
   const num = Number(amount) || 0;
@@ -130,6 +133,64 @@ async function approvePaymentRequest(requestId) {
       payment: updatedPayment,
       vipType,
       message: `${payment.nickname} uchun ${vipType === 'permanent' ? '1 mavsum VIP' : 'Yarim mavsum VIP'} faollashtirildi!`
+    };
+  }
+
+  // Branch A-2: Pre-Registration (2-Mavsum Ticket) — or approval while Premiere countdown is active / league completed
+  // NEVER adds player into old A/B/C/D league; grants a persistent '2-mavsum' pass in season_passes!
+  const premiereCheck = getPremiereState(telegramId);
+  const isPreRegPayment = requestType === 'pre_registration'
+    || (premiereCheck.enabled && !premiereCheck.canRegister)
+    || league.status === 'completed';
+
+  if (isPreRegPayment) {
+    let passResult = null;
+    try {
+      const preTx = db.transaction(() => {
+        db.prepare(`
+          UPDATE payment_requests
+          SET status = 'approved', reject_reason = NULL, reviewed_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(id);
+        passResult = grantSeasonPass(
+          {
+            telegramId,
+            username: payment.username || (String(payment.nickname || '').startsWith('@') ? payment.nickname : null),
+            seasonKey: CURRENT_PASS_SEASON,
+            source: 'paid',
+            amount: Number(payment.amount) > 0 ? Number(payment.amount) : 25000
+          },
+          { skipSync: true }
+        );
+      });
+      preTx();
+    } catch (err) {
+      return { success: false, statusCode: 500, message: "2-Mavsum chiptasini tasdiqlashda xatolik: " + err.message };
+    }
+
+    scheduleNeonSync('approve_pre_registration');
+    const updatedPayment = db.prepare('SELECT * FROM payment_requests WHERE id = ?').get(id);
+    broadcast({ type: 'payment_updated', leagueId: league.id, paymentId: id, status: 'approved', requestType: 'pre_registration' });
+
+    if (/^\d+$/.test(telegramId)) {
+      const msg =
+        `✅ <b>2-Mavsum chiptangiz tasdiqlandi!</b>\n\n` +
+        `🎟️ To‘lov (${escapeHtml(amountText)}) qabul qilindi va sizning nomingizga <b>2-Mavsum chiptasi</b> rasmiylashtirildi.\n\n` +
+        `Premyera ochilishi bilan (VIP’lar 24 soat oldin) Mini App’ga kirib <b>qaytadan to‘lov qilmasdan</b> yangi liga va klubingizni tanlaysiz! 🏆`;
+      await sendTelegramNotification(
+        telegramId,
+        msg,
+        { inline_keyboard: [[createAppButton('🏆 Turnirni ochish', config.miniAppUrl)]] }
+      ).catch(() => {});
+    }
+
+    return {
+      success: true,
+      statusCode: 200,
+      isPreRegistration: true,
+      seasonPass: passResult?.pass || null,
+      payment: updatedPayment,
+      message: `${payment.nickname} uchun 2-Mavsum chiptasi (season_passes) tasdiqlandi!`
     };
   }
 

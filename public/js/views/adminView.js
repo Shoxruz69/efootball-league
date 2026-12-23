@@ -85,7 +85,8 @@ const AdminView = {
       activePlayers: []
     },
     reigningTitles: [],
-    allActiveParticipants: []
+    allActiveParticipants: [],
+    seasonPasses: []
   },
   _editMatchTechLoss: false,
 
@@ -293,6 +294,7 @@ const AdminView = {
       };
       this.state.reigningTitles = Array.isArray(overview.reigningTitles) ? overview.reigningTitles : [];
       this.state.allActiveParticipants = Array.isArray(overview.allActiveParticipants) ? overview.allActiveParticipants : [];
+      this.state.seasonPasses = Array.isArray(overview.seasonPasses) ? overview.seasonPasses : [];
 
       if (window.App && this.state.league) {
         if (this.state.league.code === 'A') {
@@ -3070,6 +3072,63 @@ const AdminView = {
         </div>
       </div>
 
+      <!-- 0.5 2-Mavsum Chiptalari (season_passes: to'laganlar, chempionlar, admin berganlar) -->
+      <div class="admin-card" id="adminSeasonPassesCard">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">2-MAVSUM CHIPTALARI (QAYTA TO'LOVSIZ)</span>
+            <h3 style="display:inline-flex;align-items:center;gap:6px;">
+              ${UI.icon('ticket', 16)}
+              <span>2-Mavsum chiptalari (${(this.state.seasonPasses || []).length})</span>
+            </h3>
+          </div>
+          <span class="admin-badge badge-win">${(this.state.seasonPasses || []).filter(sp => !sp.used_participant_id).length} faol</span>
+        </div>
+
+        <form onsubmit="AdminView.grantSeasonPassFromForm(event)" style="display:flex;gap:8px;margin-bottom:12px;">
+          <input
+            type="text"
+            id="adminGrantPassUsername"
+            class="form-control"
+            placeholder="@username (masalan: @Asadbee3333)"
+            autocomplete="off"
+            style="flex:1;min-width:0;height:38px;font-size:13px;"
+          />
+          <button type="submit" id="btnAdminGrantPass" class="pill on" style="min-height:38px;padding:0 13px;font-size:12px;white-space:nowrap;">
+            ${UI.icon('plus', 13)}
+            <span>Chipta berish</span>
+          </button>
+        </form>
+
+        ${(this.state.seasonPasses || []).length === 0 ? `
+          <div class="admin-empty-text">Hozircha 2-mavsum chiptalari yo'q.</div>
+        ` : `
+          <div class="admin-list-stack" style="max-height:240px;overflow-y:auto;">
+            ${(this.state.seasonPasses || []).map(sp => {
+              const srcLabel = sp.source === 'champion_free'
+                ? 'Chempion'
+                : (sp.source === 'admin_grant' ? 'Admin' : "To'lagan");
+              const isUsed = Boolean(sp.used_participant_id);
+              const handle = sp.username ? `@${sp.username}` : (sp.telegram_id ? `ID:${sp.telegram_id}` : `#${sp.id}`);
+              return `
+                <div class="admin-pass-row">
+                  <div class="admin-pass-meta">
+                    <strong>${this.escape(handle)}</strong>
+                    <small>${this.escape(srcLabel)} • ${isUsed ? `Ishlatildi (${this.escape(sp.used_club_name || sp.used_league_code || '')})` : 'Faol (2-mavsum)'}</small>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="admin-badge ${isUsed ? 'badge-muted' : 'badge-win'}">${isUsed ? 'Ishlatildi' : 'Faol'}</span>
+                    <button type="button" class="admin-mini-btn btn-danger-outline" onclick="AdminView.removeSeasonPass(${sp.id})" title="O'chirish" aria-label="O'chirish">
+                      ${UI.icon('trash-2', 12)}
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        `}
+      </div>
+
       <!-- 1. Pending VIP & Entry Payment Receipts Queue -->
       <div class="admin-card ${pendingPayments.length > 0 ? 'admin-card-alert' : ''}" id="adminPaymentsQueueCard">
         <div class="admin-card-head">
@@ -4396,17 +4455,61 @@ const AdminView = {
     }
   },
 
+  async grantSeasonPassFromForm(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const inp = document.getElementById('adminGrantPassUsername');
+    const raw = (inp?.value || '').trim();
+    if (!raw) {
+      UI.toast("Iltimos, o'yinchining @username ini kiriting.", 'warning');
+      return;
+    }
+    const btn = document.getElementById('btnAdminGrantPass');
+    if (btn) btn.disabled = true;
+    try {
+      const payload = /^\d+$/.test(raw)
+        ? { telegram_id: raw, source: 'admin_grant', amount: 25000 }
+        : { username: raw.replace(/^@+/, ''), source: 'admin_grant', amount: 25000 };
+      const res = await API.adminGrantSeasonPass(payload);
+      if (Array.isArray(res.passes)) this.state.seasonPasses = res.passes;
+      if (inp) inp.value = '';
+      try { window.UISound?.success(); } catch (err) {}
+      UI.toast(res.message || '2-Mavsum chiptasi berildi!', 'success');
+      this.renderDashboardBody(false);
+    } catch (err) {
+      UI.toast(err.message || 'Chipta berishda xatolik', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async removeSeasonPass(id) {
+    const ok = await UI.confirm("Ushbu 2-mavsum chiptasini o'chirmoqchimisiz?", {
+      title: "Chiptani o'chirish",
+      confirmText: "O'chirish",
+      danger: true
+    });
+    if (!ok) return;
+    try {
+      const res = await API.adminDeleteSeasonPass(id);
+      if (Array.isArray(res.passes)) this.state.seasonPasses = res.passes;
+      UI.toast(res.message || "Chipta o'chirildi.", 'info');
+      this.renderDashboardBody(false);
+    } catch (err) {
+      UI.toast(err.message || "O'chirishda xatolik", 'error');
+    }
+  },
+
   async startNewSeason() {
     const ok = await UI.confirm(
-      "Yangi mavsum boshlashni tasdiqlaysizmi? Barcha faol o‘yinchilar yangi mavsumga o‘tkaziladi, ochkolar 0 dan boshlanadi.",
-      { title: 'Yangi mavsum', confirmText: 'Boshlash' }
+      "Yangi mavsum boshlashni tasdiqlaysizmi? Barcha A–D ligalar, o'yinlar, ChL va Chellenj setkalari tozalanadi. Arxivlar, Chempionlar zali, faol VIP'lar va 2-Mavsum chiptalari (to'laganlar) 100% saqlanib qoladi!",
+      { title: 'Yangi mavsum boshlash', confirmText: 'Tozalash va boshlash', danger: true }
     );
     if (!ok) return;
     try {
       const res = await API.adminStartNewSeason();
-      try { window.TelegramService?.haptic('success'); } catch (e) { }
-      UI.toast(res.message || 'Yangi mavsum boshlandi!', 'success', 4500);
-      await this.loadAdminData(true);
+      try { window.UISound?.success(); } catch (e) { }
+      UI.toast(res.message || 'Yangi mavsum boshlandi!', 'success', 5000);
+      await this.loadAdminData(true, { forceRefresh: true });
     } catch (err) {
       UI.toast(err.message || 'Xatolik yuz berdi', 'error');
     }

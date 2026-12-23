@@ -525,6 +525,18 @@ function initSchema() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       published_at DATETIME DEFAULT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS season_passes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      telegram_id TEXT DEFAULT NULL,
+      username TEXT DEFAULT NULL,
+      season_key TEXT NOT NULL DEFAULT '2-mavsum',
+      source TEXT NOT NULL DEFAULT 'paid', -- 'paid' | 'champion_free' | 'admin_grant'
+      amount INTEGER NOT NULL DEFAULT 25000,
+      used_league_id INTEGER DEFAULT NULL,
+      used_participant_id INTEGER DEFAULT NULL,
+      granted_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
   `);
 
   // Safe additive column migrations for existing databases
@@ -582,6 +594,7 @@ function initSchema() {
     addColumnIfMissing('puskas_goals', 'ai_comment', 'TEXT DEFAULT NULL');
     addColumnIfMissing('puskas_goals', 'ai_is_valid', 'INTEGER DEFAULT NULL');
     addColumnIfMissing('support_tickets', 'admin_msg_ids_json', "TEXT DEFAULT '[]'");
+    addColumnIfMissing('playoff_sent_messages', 'match_key', "TEXT DEFAULT ''");
   } catch (err) {
     console.warn('Database column migration warning:', err.message);
   }
@@ -640,8 +653,10 @@ function ensureFourLeagues() {
   const baseDeadline = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
   for (const div of DEFAULT_DIVISIONS) {
+    // Check ANY existing league for this division code (including 'completed') so a finished league
+    // like B Liga never accidentally spawns an empty 0/10 duplicate row on restart!
     const found = db.prepare(
-      "SELECT id FROM leagues WHERE UPPER(COALESCE(code, '')) = ? AND status != 'completed' ORDER BY id DESC LIMIT 1"
+      "SELECT id FROM leagues WHERE UPPER(COALESCE(code, '')) = ? ORDER BY id DESC LIMIT 1"
     ).get(div.code);
 
     if (!found) {
@@ -1080,6 +1095,90 @@ function saveChannelStyleProfile(profileText = '', dbRef = null) {
   return clean;
 }
 
+function restoreCompletedLeagueParticipants(dbRef = null) {
+  const database = dbRef || db;
+  let restoredParticipants = 0;
+  let removedEmptyDuplicates = 0;
+  const restoredLeagues = [];
+
+  try {
+    // 1. Clean any accidentally auto-spawned empty duplicate rows for divisions that already have a completed same-season league
+    const codes = ['A', 'B', 'C', 'D'];
+    const fallbackLeagueA = database.prepare("SELECT id FROM leagues WHERE UPPER(COALESCE(code, 'A')) = 'A' ORDER BY id DESC LIMIT 1").get();
+    for (const code of codes) {
+      const rows = database.prepare(
+        "SELECT * FROM leagues WHERE UPPER(COALESCE(code, 'A')) = ? ORDER BY id DESC"
+      ).all(code);
+      if (rows.length < 2) continue;
+
+      const latest = rows[0];
+      const completedWithData = rows.find(r => {
+        if (r.id === latest.id || r.status !== 'completed') return false;
+        const pCnt = database.prepare('SELECT COUNT(*) as c FROM participants WHERE league_id = ?').get(r.id).c;
+        return pCnt > 0;
+      });
+
+      if (latest.status !== 'completed' && completedWithData && String(latest.season || '') === String(completedWithData.season || '')) {
+        const pCnt = database.prepare('SELECT COUNT(*) as c FROM participants WHERE league_id = ?').get(latest.id).c;
+        const mCnt = database.prepare('SELECT COUNT(*) as c FROM matches WHERE league_id = ?').get(latest.id).c;
+        if (pCnt === 0 && mCnt === 0) {
+          if (fallbackLeagueA && fallbackLeagueA.id !== latest.id) {
+            try { database.prepare('UPDATE payment_requests SET league_id = ? WHERE league_id = ?').run(fallbackLeagueA.id, latest.id); } catch (e) {}
+          }
+          database.prepare('DELETE FROM leagues WHERE id = ?').run(latest.id);
+          removedEmptyDuplicates += 1;
+        }
+      }
+    }
+
+    // 2. Restore `status = 'archived'` participants -> `status = 'active'` ONLY on latest completed divisions (e.g. B Liga 10 players)
+    const latestCompleted = database.prepare(`
+      SELECT l.*
+      FROM leagues l
+      WHERE l.status = 'completed'
+        AND l.id IN (SELECT MAX(id) FROM leagues GROUP BY UPPER(COALESCE(code, 'A')))
+    `).all();
+
+    const updExact = database.prepare("UPDATE participants SET status = 'active' WHERE id = ?");
+
+    for (const lg of latestCompleted) {
+      const archivedRows = database.prepare(
+        "SELECT id, player_name FROM participants WHERE league_id = ? AND status = 'archived'"
+      ).all(lg.id);
+      if (archivedRows.length === 0) continue;
+
+      let leagueRestored = 0;
+      for (const p of archivedRows) {
+        try {
+          updExact.run(p.id);
+          leagueRestored += 1;
+        } catch (err) {
+          if (String(err.message || '').includes('UNIQUE constraint failed')) {
+            try {
+              database.prepare("UPDATE participants SET status = 'active', club_id = NULL WHERE id = ?").run(p.id);
+              leagueRestored += 1;
+            } catch (e2) {}
+          }
+        }
+      }
+
+      if (leagueRestored > 0) {
+        restoredParticipants += leagueRestored;
+        restoredLeagues.push(`${String(lg.code || 'A').toUpperCase()} Liga (${leagueRestored})`);
+      }
+    }
+  } catch (err) {
+    console.warn('[DB] restoreCompletedLeagueParticipants warning:', err.message);
+  }
+
+  return {
+    restoredParticipants,
+    removedEmptyDuplicates,
+    restoredLeagues,
+    changed: restoredParticipants > 0 || removedEmptyDuplicates > 0
+  };
+}
+
 initSchema();
 backfillBotUsersFromParticipants();
 pruneOldCommunityMessages(14);
@@ -1114,5 +1213,6 @@ db.toggleAiSkill = toggleAiSkill;
 db.deleteAiSkill = deleteAiSkill;
 db.getChannelStyleProfile = getChannelStyleProfile;
 db.saveChannelStyleProfile = saveChannelStyleProfile;
+db.restoreCompletedLeagueParticipants = restoreCompletedLeagueParticipants;
 
 module.exports = db;

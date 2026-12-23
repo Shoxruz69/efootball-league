@@ -115,7 +115,7 @@ const TABLES_CONFIG = [
   {
     name: 'playoff_sent_messages',
     pk: 'id',
-    cols: ['id', 'playoff_type', 'chat_id', 'message_id', 'created_at']
+    cols: ['id', 'playoff_type', 'match_key', 'chat_id', 'message_id', 'created_at']
   },
   {
     name: 'screenshot_hashes',
@@ -181,6 +181,11 @@ const TABLES_CONFIG = [
     name: 'ai_skills',
     pk: 'id',
     cols: ['id', 'name', 'trigger_hint', 'instructions', 'is_active', 'created_by', 'created_at']
+  },
+  {
+    name: 'season_passes',
+    pk: 'id',
+    cols: ['id', 'telegram_id', 'username', 'season_key', 'source', 'amount', 'used_league_id', 'used_participant_id', 'granted_at']
   }
 ];
 
@@ -427,6 +432,7 @@ const PG_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS playoff_sent_messages (
     id INTEGER PRIMARY KEY,
     playoff_type TEXT NOT NULL,
+    match_key TEXT DEFAULT '',
     chat_id TEXT NOT NULL,
     message_id INTEGER NOT NULL,
     created_at TEXT
@@ -568,6 +574,19 @@ const PG_SCHEMA_SQL = `
     created_at TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS season_passes (
+    id INTEGER PRIMARY KEY,
+    telegram_id TEXT,
+    username TEXT,
+    season_key TEXT NOT NULL DEFAULT '2-mavsum',
+    source TEXT NOT NULL DEFAULT 'paid',
+    amount INTEGER NOT NULL DEFAULT 25000,
+    used_league_id INTEGER,
+    used_participant_id INTEGER,
+    granted_at TEXT
+  );
+
+  ALTER TABLE playoff_sent_messages ADD COLUMN IF NOT EXISTS match_key TEXT DEFAULT '';
   ALTER TABLE ai_daily_reports ADD COLUMN IF NOT EXISTS admin_msg_ids_json TEXT DEFAULT '[]';
   ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS admin_msg_ids_json TEXT DEFAULT '[]';
 

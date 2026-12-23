@@ -542,7 +542,7 @@ router.post('/register', requireAuth, (req, res) => {
     // 1. Check if user already registered in this league
     const existingUser = db.prepare(`
       SELECT * FROM participants
-      WHERE league_id = ? AND telegram_id = ? AND status != 'removed'
+      WHERE league_id = ? AND telegram_id = ? AND status NOT IN ('removed', 'archived')
     `).get(league.id, telegramId);
 
     if (existingUser) {
@@ -557,7 +557,7 @@ router.post('/register', requireAuth, (req, res) => {
     // 2. If auto-generated name (e.g. same first_name without username) collides, disambiguate cleanly
     const nameCollision = db.prepare(`
       SELECT id FROM participants
-      WHERE league_id = ? AND status != 'removed' AND LOWER(TRIM(player_name)) = LOWER(?)
+      WHERE league_id = ? AND status NOT IN ('removed', 'archived') AND LOWER(TRIM(player_name)) = LOWER(?)
       LIMIT 1
     `).get(league.id, autoPlayerName);
 
@@ -599,7 +599,7 @@ router.post('/register', requireAuth, (req, res) => {
 
     const removedRow = db.prepare(`
       SELECT id FROM participants
-      WHERE league_id = ? AND telegram_id = ? AND status = 'removed'
+      WHERE league_id = ? AND telegram_id = ? AND status IN ('removed', 'archived')
       LIMIT 1
     `).get(league.id, telegramId);
 
@@ -617,6 +617,15 @@ router.post('/register', requireAuth, (req, res) => {
               club_locked = ?,
               status = ?,
               waitlist_order = ?,
+              tech_losses = 0,
+              penalty_points = 0,
+              base_played = 0,
+              base_won = 0,
+              base_drawn = 0,
+              base_lost = 0,
+              base_gf = 0,
+              base_ga = 0,
+              base_points = 0,
               registered_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `).run(
@@ -633,11 +642,21 @@ router.post('/register', requireAuth, (req, res) => {
         );
         participantId = removedRow.id;
       } else {
+        const prevVip = db.prepare(`
+          SELECT vip_type, vip_expires_at, ucl_direct_qualified
+          FROM participants
+          WHERE telegram_id = ? AND status != 'removed' AND vip_type != 'none'
+          ORDER BY CASE vip_type WHEN 'permanent' THEN 0 ELSE 1 END, id DESC
+          LIMIT 1
+        `).get(telegramId);
+
         const result = db.prepare(`
           INSERT INTO participants (
             league_id, telegram_id, username, first_name, player_name,
-            club_id, club_name, club_badge_color, avatar_url, club_locked, status, waitlist_order
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+            club_id, club_name, club_badge_color, avatar_url,
+            vip_type, vip_expires_at, ucl_direct_qualified,
+            club_locked, status, waitlist_order
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
         `).run(
           league.id,
           telegramId,
@@ -647,6 +666,9 @@ router.post('/register', requireAuth, (req, res) => {
           clubIdVal,
           clubNameVal,
           clubColorVal,
+          prevVip?.vip_type || 'none',
+          prevVip?.vip_expires_at || null,
+          prevVip?.ucl_direct_qualified || 0,
           status === 'active' ? 1 : 0,
           status,
           waitlistOrder

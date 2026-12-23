@@ -77,15 +77,17 @@ function listActiveDivisions() {
       name: league.name,
       season: league.season,
       status: league.status,
+      is_completed: league.status === 'completed',
       participant_limit: league.participant_limit,
       current_round: league.current_round || 1,
       total_rounds: league.total_rounds || 1,
-      registration_open: league.registration_open !== 0,
+      registration_open: league.status !== 'completed' && league.registration_open !== 0,
       paid_entry_enabled: league.paid_entry_enabled === 1,
       match_duration: league.match_duration || 10,
       round_deadline_at: league.round_deadline_at || null,
       active_count: activeCount,
-      vacant_count: vacantCount,
+      free_slots: league.status === 'completed' ? 0 : Math.max(0, (league.participant_limit || 10) - activeCount),
+      vacant_count: league.status === 'completed' ? 0 : vacantCount,
       waitlist_count: waitlistCount,
       total_matches: totalMatches,
       finished_matches: finishedMatches
@@ -254,15 +256,33 @@ function findUserParticipant(telegramId, preferredCode = null) {
   }
 
   const anyActive = db.prepare(`
-    SELECT p.*, l.code as league_code, l.name as league_name
+    SELECT p.*, l.code as league_code, l.name as league_name, l.status as league_status
     FROM participants p
     JOIN leagues l ON p.league_id = l.id
-    WHERE p.telegram_id = ? AND p.status NOT IN ('removed', 'vacant') AND l.status != 'completed'
+    WHERE p.telegram_id = ? AND p.status NOT IN ('removed', 'vacant', 'archived') AND l.status != 'completed'
     ORDER BY CASE p.status WHEN 'active' THEN 0 ELSE 1 END, p.id DESC
     LIMIT 1
   `).get(tg);
 
-  return anyActive ? enrichClubFields(anyActive) : null;
+  if (anyActive) return enrichClubFields(anyActive);
+
+  // Also recognize current-season players whose division finished (e.g. completed B Liga)
+  // so they stay logged in as current-season participants and do NOT see "Turnirga qo'shilish".
+  const inCompletedCurrent = db.prepare(`
+    SELECT p.*, l.code as league_code, l.name as league_name, l.status as league_status
+    FROM participants p
+    JOIN leagues l ON p.league_id = l.id
+    WHERE p.telegram_id = ?
+      AND p.status IN ('active', 'withdrawn')
+      AND l.status = 'completed'
+      AND l.id IN (
+        SELECT MAX(id) FROM leagues GROUP BY UPPER(COALESCE(code, 'A'))
+      )
+    ORDER BY CASE p.status WHEN 'active' THEN 0 ELSE 1 END, p.id DESC
+    LIMIT 1
+  `).get(tg);
+
+  return inCompletedCurrent ? enrichClubFields(inCompletedCurrent) : null;
 }
 
 module.exports = {
