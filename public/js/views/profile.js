@@ -686,9 +686,9 @@ const ProfileView = {
         statusBadge = `<span style="color: var(--loss); background: rgba(255, 77, 109, 0.1); padding: 2px 8px; border-radius: 4px; font-weight: 600;">${this.escape(this.tr('ui.matches.statusCancelled', 'Bekor qilingan'))}</span>`;
       }
 
-      const scoreText = (isConfirmed || isSubmitted) && m.home_score !== null && m.away_score !== null
-        ? `${m.home_score} : ${m.away_score}`
-        : '- : -';
+      const scorePillHtml = UI.scoreBoardPillHtml(m, {
+        postponedLabel: this.tr('ui.matches.postponedShort', 'QOLD.')
+      });
       const hasScreenshot = Boolean(m.screenshot_url);
       const homeLabel = m.home_club_name || m.home_player_name || this.tr('ui.common.home', 'Mezbon');
       const awayLabel = m.away_club_name || m.away_player_name || this.tr('ui.common.away', 'Mehmon');
@@ -702,13 +702,13 @@ const ProfileView = {
 
           <div class="round-match-content">
             <div class="round-match-team" style="text-align: right;">
-              <div style="color: var(--white); font-weight: 600;">${this.escape(homeLabel)}</div>
+              <div class="round-match-club-name">${this.escape(homeLabel)}</div>
             </div>
 
-            <div class="round-match-score">${scoreText}</div>
+            ${scorePillHtml}
 
             <div class="round-match-team" style="text-align: left;">
-              <div style="color: var(--white); font-weight: 600;">${this.escape(awayLabel)}</div>
+              <div class="round-match-club-name">${this.escape(awayLabel)}</div>
             </div>
           </div>
 

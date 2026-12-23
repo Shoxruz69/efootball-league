@@ -778,14 +778,16 @@ svg.i {
 
 /* Match Card Body */
 .match-body {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
   margin: 14px 0 12px;
 }
 
 .match-team {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
 }
 
@@ -817,6 +819,166 @@ svg.i {
 .match-score-badge.score-final {
   color: var(--white);
   letter-spacing: 2px;
+}
+
+/* UEFA / Sofascore TV-Broadcast Scoreboard Capsule ([ 6 ] : [ 4 ] / [ VS ]) */
+.score-board-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  flex-shrink: 0;
+}
+
+.score-board-pill .sb-num {
+  min-width: 24px;
+  height: 28px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  font-size: 17px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.score-board-pill .sb-num.is-win {
+  color: #ffffff;
+  background: rgba(45, 224, 138, 0.14);
+  border-bottom: 2px solid #2de08a;
+}
+
+.score-board-pill .sb-num.is-lose {
+  color: rgba(255, 255, 255, 0.48);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.score-board-pill .sb-num.is-draw {
+  color: #e2e8f0;
+  background: rgba(25, 201, 255, 0.12);
+  border-bottom: 2px solid rgba(25, 201, 255, 0.55);
+}
+
+.score-board-pill .sb-sep {
+  color: rgba(255, 255, 255, 0.35);
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.score-board-pill.is-vs {
+  min-width: 74px;
+  height: 38px;
+  padding: 0 12px;
+  background: rgba(21, 105, 255, 0.14);
+  border-color: rgba(25, 201, 255, 0.32);
+}
+
+.score-board-pill .sb-vs {
+  color: #19c9ff;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.score-board-pill.is-postponed {
+  min-width: 74px;
+  height: 36px;
+  padding: 0 10px;
+  background: rgba(255, 183, 3, 0.12);
+  border-color: rgba(255, 183, 3, 0.35);
+}
+
+.score-board-pill.is-postponed .sb-tag {
+  color: #ffb703;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.score-board-pill.is-cancelled {
+  min-width: 74px;
+  height: 36px;
+  padding: 0 10px;
+  background: rgba(255, 77, 109, 0.10);
+  border-color: rgba(255, 77, 109, 0.30);
+}
+
+.score-board-pill.is-cancelled .sb-tag {
+  color: rgba(255, 255, 255, 0.52);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* Compact 4-Card Playoff Rules Modal (fits 1 single 360px screen) */
+.compact-rules-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.compact-rule-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.compact-rule-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 4px;
+}
+
+.compact-rule-head strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.compact-rule-ic {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.compact-rule-ic.is-cyan {
+  background: rgba(25, 201, 255, 0.16);
+  color: #19c9ff;
+}
+
+.compact-rule-ic.is-blue {
+  background: rgba(21, 105, 255, 0.18);
+  color: #60a5fa;
+}
+
+.compact-rule-ic.is-warn {
+  background: rgba(255, 183, 3, 0.16);
+  color: #ffb703;
+}
+
+.compact-rule-ic.is-gold {
+  background: rgba(255, 209, 102, 0.16);
+  color: #ffd166;
+}
+
+.compact-rule-item p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.42;
+  color: #c5cedf;
 }
 
 .match-footer {
@@ -1583,15 +1745,25 @@ select.form-control option {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
   font-weight: 600;
   font-size: 13.5px;
 }
 
 .round-match-team {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.round-match-club-name {
+  color: var(--white);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .round-match-score {

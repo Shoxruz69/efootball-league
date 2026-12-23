@@ -483,7 +483,7 @@ const MatchesView = {
                           <small>${this.escape(pm.home_player_name || '')}</small>
                         </div>
                       </div>
-                      <div class="match-score-badge">${this.escape(this.tr('ui.matches.postponedShort', 'QOLD.'))}</div>
+                      ${UI.scoreBoardPillHtml(pm, { postponedLabel: this.tr('ui.matches.postponedShort', 'QOLD.') })}
                       <div class="match-team match-team-with-logo right" style="text-align:right;">
                         <div style="min-width:0;">
                           <p>${this.escape(paTitle)}</p>
@@ -592,28 +592,9 @@ const MatchesView = {
             statusClass = 'status-confirmed';
           }
 
-          let scoreText = 'VS';
-          let scoreClass = (!isCurrentRoundLocked && !isVsWithdrawn) ? 'is-vs-active' : '';
-          if (isPostponed) {
-            scoreText = this.tr('ui.matches.postponedShort', 'QOLD.');
-            scoreClass = '';
-          } else if (isCancelled) {
-            scoreText = '— : —';
-            scoreClass = '';
-          } else if (hasScore && m.home_score !== null && m.away_score !== null) {
-            scoreText = `${m.home_score} - ${m.away_score}`;
-            scoreClass = 'score-final';
-            if (isMyMatch) {
-              const mySc = isHome ? Number(m.home_score) : Number(m.away_score);
-              const oppSc = isHome ? Number(m.away_score) : Number(m.home_score);
-              if (mySc > oppSc) scoreClass += ' score-win-glow';
-              else if (mySc < oppSc) scoreClass += ' score-loss-glow';
-              else scoreClass += ' score-draw-glow';
-            } else if (isConfirmed) {
-              if (Number(m.home_score) !== Number(m.away_score)) scoreClass += ' score-win-glow';
-              else scoreClass += ' score-draw-glow';
-            }
-          }
+          const scoreBoardHtml = UI.scoreBoardPillHtml(m, {
+            postponedLabel: this.tr('ui.matches.postponedShort', 'QOLD.')
+          });
 
           let actionHint = this.tr('ui.common.details', 'Tafsilot');
           if (isConfirmed) {
@@ -638,9 +619,8 @@ const MatchesView = {
 
           const hasScreenshot = Boolean(m.screenshot_url);
           const isJustConfirmed = this.lastConfirmedMatchId === m.id;
-          const animStyle = (!fromCache && idx < 8)
-            ? `animation: viewFadeIn 190ms ease-out ${idx * 20}ms both;`
-            : '';
+          const staggerCls = idx < 10 ? 'motion-match-stagger' : '';
+          const staggerStyle = idx < 10 ? `--stagger-delay: ${idx * 35}ms;` : '';
 
           const homeTitle = m.home_club_name || m.home_player_name || this.tr('ui.common.home', 'Mezbon');
           const awayTitle = m.away_club_name || m.away_player_name || this.tr('ui.common.away', 'Mehmon');
@@ -735,7 +715,7 @@ const MatchesView = {
           const youSuffix = ` ${this.tr('ui.common.youParen', '(Siz)')}`;
 
           return `
-            <div style="display:flex;flex-direction:column;gap:8px;${animStyle}">
+            <div class="${staggerCls}" style="display:flex;flex-direction:column;gap:8px;${staggerStyle}">
               <button 
                 class="match-card ${isJustConfirmed ? 'card-success-pulse' : ''}" 
                 onclick="MatchesView.openMatchModal(${m.id})" 
@@ -755,9 +735,7 @@ const MatchesView = {
                     </div>
                   </div>
 
-                  <div class="match-score-badge ${scoreClass}">
-                    ${this.escape(scoreText)}
-                  </div>
+                  ${scoreBoardHtml}
 
                   <div class="match-team match-team-with-logo right" style="text-align: right;">
                     <div style="min-width:0;">

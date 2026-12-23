@@ -617,13 +617,15 @@ const AdminView = {
       </div>
     `;
 
-    // Animate Hub KPI numbers & stagger Bento cards only on cold load (instant from cache)
-    if (!fromCache && window.Motion) {
-      container.querySelectorAll('[data-admin-kpi]').forEach((el) => {
-        const val = parseInt(el.getAttribute('data-admin-kpi') || '0', 10);
-        if (val > 0) Motion.countUp(el, val, { duration: 360 });
-      });
-      Motion.observeStagger(container, '.admin-bento-card', { stepMs: 20, maxItems: 8 });
+    // Visible 35ms waterfall stagger on Bento cards + KPI count-up
+    if (window.Motion) {
+      Motion.observeStagger(container, '.admin-bento-card', { stepMs: 35, maxItems: 10 });
+      if (!fromCache) {
+        container.querySelectorAll('[data-admin-kpi]').forEach((el) => {
+          const val = parseInt(el.getAttribute('data-admin-kpi') || '0', 10);
+          if (val > 0) Motion.countUp(el, val, { duration: 360 });
+        });
+      }
     }
   },
 
@@ -648,8 +650,8 @@ const AdminView = {
       this.renderScheduleImportPage(panel);
     }
 
-    if (!fromCache && window.Motion) {
-      Motion.observeStagger(panel, '.admin-card', { stepMs: 20, maxItems: 8 });
+    if (window.Motion) {
+      Motion.observeStagger(panel, '.admin-card', { stepMs: 35, maxItems: 10 });
     }
   },
 

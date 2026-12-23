@@ -22,112 +22,71 @@ const PlayoffBracketView = {
   },
 
   // =========================================================================
-  // 1. TURNIR & REGLAMENT MODALI (Banner kartalardan ochiladi)
+  // 1. IXCHAM 1-EKRANLI QOIDALAR MODALI (Setka ichidagi ⓘ Qoidalar tugmasidan)
   // =========================================================================
   openCupInfoModal(type = 'UCL') {
-    const norm = String(type || 'UCL').toUpperCase() === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
+    return this.openCompactRulesModal(type);
+  },
+
+  openCompactRulesModal(type = null) {
+    const norm = String(type || this.state.type || 'UCL').toUpperCase() === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
     this.state.type = norm;
     const isChallenge = norm === 'CHALLENGE';
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
 
     UI.modal('cupReglamentModal', `
-      <div class="pp-modal-head">
+      <div class="pp-modal-head" style="margin-bottom:8px;">
         <span class="admin-badge ${isChallenge ? 'badge-win' : 'badge-cyan'}">
-          ${UI.icon(isChallenge ? 'shield' : 'trophy', 13)}
-          <span>${this.escape(isChallenge ? this.tr('ui.playoff.challengeBadge', "5–8 O'RINLAR • CHELLENJ") : this.tr('ui.playoff.uclBadge', 'TOP 1–4 • CHEMPIONLAR LIGASI'))}</span>
+          ${UI.icon('info', 13)}
+          <span>${this.escape(this.tr('ui.playoff.compactRulesTitle', 'Qisqa qoidalar'))}</span>
         </span>
         <button type="button" class="pp-close-btn" onclick="UI.closeModal('cupReglamentModal')" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">
           ${UI.icon('x', 15)}
         </button>
       </div>
 
-      <h3 style="text-align:left;margin-bottom:10px;">${this.escape(isChallenge ? this.tr('ui.playoff.challengeTitle', 'Chellenj Liga') : this.tr('ui.playoff.uclTitle', 'Chempionlar Ligasi'))}</h3>
-
-      <!-- 2 Modal Tabs: Reglament | Pley-off Setkasi -->
-      <div class="cup-tab-bar" style="margin-bottom:14px;">
-        <button type="button" class="cup-tab-btn active" id="cupTabReglamentBtn">
-          ${UI.icon('file-text', 14)}
-          <span>${this.escape(this.tr('ui.playoff.tabReglament', 'Reglament'))}</span>
-        </button>
-        <button type="button" class="cup-tab-btn" id="cupTabBracketBtn" onclick="UI.closeModal('cupReglamentModal'); PlayoffBracketView.openFullScreenOverlay('${norm}')">
-          ${UI.icon('git-branch', 14)}
-          <span>${this.escape(this.tr('ui.playoff.tabBracket', 'Pley-off Setkasi'))}</span>
-        </button>
-      </div>
-
-      <!-- Reglament Structured Cards -->
-      <div class="reglament-stack">
-        <div class="reglament-card">
-          <div class="reglament-card-head">
-            ${UI.icon('trophy', 15)}
-            <strong>${this.escape(this.tr('ui.playoff.qualTitle', 'Saralash va Format'))}</strong>
+      <div class="compact-rules-grid">
+        <div class="compact-rule-item">
+          <div class="compact-rule-head">
+            <span class="compact-rule-ic is-cyan">${UI.icon('trophy', 13)}</span>
+            <strong>${this.escape(this.tr('ui.playoff.crQualTitle', 'Saralash'))}</strong>
           </div>
-          <ul>
-            <li>${this.escape(this.tr('ui.playoff.qualUclItem', "1–4 o'rinlar: Chempionlar Ligasiga yo'llanma oladi."))}</li>
-            <li>${this.escape(this.tr('ui.playoff.qualChallengeItem', "5–8 o'rinlar: Chellenj Ligaga yo'llanma oladi."))}</li>
-          </ul>
+          <p>${this.escape(this.tr('ui.playoff.crQualBody', "1–4 ChL, 5–8 Chellenj (g'olibi keyingi mavsum ChL'ga chiqadi)."))}</p>
         </div>
 
-        <div class="reglament-card">
-          <div class="reglament-card-head">
-            ${UI.icon('settings', 15)}
-            <strong>${this.escape(this.tr('ui.playoff.settingsTitle', "O'yin sozlamalari"))}</strong>
+        <div class="compact-rule-item">
+          <div class="compact-rule-head">
+            <span class="compact-rule-ic is-blue">${UI.icon('settings', 13)}</span>
+            <strong>${this.escape(this.tr('ui.playoff.crMatchTitle', "O'yin"))}</strong>
           </div>
-          <div class="reglament-kv-grid">
-            <div><small>${this.escape(this.tr('ui.playoff.setTime', 'VAQT'))}</small><b>${this.escape(this.tr('ui.playoff.setTimeVal', '10 minut'))}</b></div>
-            <div><small>${this.escape(this.tr('ui.playoff.setExtra', 'EXTRA / PEN'))}</small><b>${this.escape(this.tr('ui.playoff.setExtraVal', "Yo'q"))}</b></div>
-            <div><small>${this.escape(this.tr('ui.playoff.setCond', 'KAYFIYAT'))}</small><b>${this.escape(this.tr('ui.playoff.setCondVal', 'Yuqori'))}</b></div>
-            <div><small>${this.escape(this.tr('ui.playoff.setSubs', 'ZAMEN'))}</small><b>${this.escape(this.tr('ui.playoff.setSubsVal', '6 ta'))}</b></div>
-          </div>
+          <p>${this.escape(this.tr('ui.playoff.crMatchBody', "10 min • Extra/Pen: Yo'q • Forma: Yuqori • 6 zamen."))}</p>
         </div>
 
-        <div class="reglament-card">
-          <div class="reglament-card-head">
-            ${UI.icon('award', 15)}
-            <strong>${this.escape(this.tr('ui.vip.rewardsTitle', "Chempionlarga bepul VIP va ko'chma nishonlar"))}</strong>
+        <div class="compact-rule-item">
+          <div class="compact-rule-head">
+            <span class="compact-rule-ic is-warn">${UI.icon('clock', 13)}</span>
+            <strong>${this.escape(this.tr('ui.playoff.crDeadlineTitle', 'Dedlayn'))}</strong>
           </div>
-          <ul>
-            <li>${this.escape(this.tr('ui.vip.rewardUcl', "Chempionlar Ligasi (ChL) g'olibi — 1 mavsum bepul VIP + Amaldagi ChL Chempioni"))}</li>
-            <li>${this.escape(this.tr('ui.vip.rewardLeague', "Liga chempioni (A, B, C, D) — Yarim mavsum bepul VIP + Amaldagi Liga Chempioni"))}</li>
-            <li>${this.escape(this.tr('ui.vip.rewardChallenge', "Chellenj Liga g'olibi — Yarim mavsum bepul VIP + Chellenj G'olibi + ChL yo'llanmasi"))}</li>
-          </ul>
+          <p>${this.escape(this.tr('ui.playoff.crDeadlineBody', '24 soat (23:30 gacha) • oxirgi 1 soatda "Go" yo\'q • 3 texnik mag\'lubiyat = chetlatish • 2× tasdiqlamaslik = -3 ochko.'))}</p>
         </div>
 
-        <div class="reglament-card">
-          <div class="reglament-card-head">
-            ${UI.icon('clock', 15)}
-            <strong>${this.escape(this.tr('ui.playoff.deadlineTitle', 'Deadline qoidalari'))}</strong>
+        <div class="compact-rule-item">
+          <div class="compact-rule-head">
+            <span class="compact-rule-ic is-gold">${UI.icon('award', 13)}</span>
+            <strong>${this.escape(this.tr('ui.playoff.crRewardsTitle', 'Mukofotlar'))}</strong>
           </div>
-          <ul>
-            <li>${this.escape(this.tr('ui.playoff.deadline1', 'Har bir tur uchun muddat — 24 soat.'))}</li>
-            <li>${this.escape(this.tr('ui.playoff.deadline2', 'Deadline tugashiga 1 soat qolganda texnik g\'alaba talab qilib bo\'lmaydi.'))}</li>
-            <li>${this.escape(this.tr('ui.playoff.deadline3', "Yutqazgan o'yinni 2 marta qasddan tasdiqlamagan o'yinchidan -3 ochko ayiriladi."))}</li>
-            <li>${this.escape(this.tr('ui.playoff.deadline4', "3 ta texnik mag'lubiyat (0:3) olgan o'yinchi turnirdan chetlatiladi."))}</li>
-          </ul>
+          <p>${this.escape(this.tr('ui.playoff.crRewardsBody', "ChL: 1 mavsum bepul VIP + ChL chempion nishoni. Liga va Chellenj: yarim mavsum bepul VIP + chempion nishoni."))}</p>
         </div>
       </div>
 
       <button
         type="button"
         class="pill on"
-        id="btnOpenFullBracketFromModal"
-        style="width:100%;margin-top:14px;"
-        onclick="UI.closeModal('cupReglamentModal'); PlayoffBracketView.openFullScreenOverlay('${norm}')"
+        style="width:100%;margin-top:12px;min-height:40px;"
+        onclick="UI.closeModal('cupReglamentModal')"
       >
-        <span>${this.escape(this.tr('ui.playoff.openBigBracketBtn', 'Katta Pley-off Setkasini ochish'))}</span>
-        ${UI.icon('arrow-right', 16)}
+        ${this.escape(this.tr('ui.rules.understood', 'Tushunarli'))}
       </button>
-
-      <button
-        type="button"
-        class="pill"
-        style="width:100%;margin-top:8px;"
-        onclick="UI.closeModal('cupReglamentModal'); UI.openRulesModal()"
-      >
-        ${UI.icon('file-text', 14)}
-        <span>${this.escape(this.tr('ui.playoff.openFullRulesBtn', "Qoidalar bilan tanishish (To'liq)"))}</span>
-      </button>
-    `, { maxWidth: '460px' });
+    `, { maxWidth: '420px', zIndex: 10065 });
   },
 
   // =========================================================================
@@ -137,7 +96,7 @@ const PlayoffBracketView = {
     const norm = String(type || 'UCL').toUpperCase() === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
     this.state.type = norm;
     this.state.overlayOpen = true;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    try { window.UISound?.tab(); } catch (e) {}
 
     this.closeFullScreenOverlay(true);
     const isChallenge = norm === 'CHALLENGE';
@@ -145,12 +104,12 @@ const PlayoffBracketView = {
 
     document.body.insertAdjacentHTML('beforeend', `
       <div class="ucl-fullscreen-overlay" id="playoffFullscreenOverlay" role="dialog" aria-modal="true" aria-label="${this.escape(this.tr('ui.playoff.tabBracket', 'Pley-off setkasi'))}">
-        <!-- Fixed Top Bar: Row 1 (Reglament | Switcher | Close) + Row 2 on mobile (Admin Qur'a & Tozalash) -->
+        <!-- Fixed Top Bar: Row 1 (Qoidalar | ChL / Chellenj Switcher | Close) -->
         <div class="ucl-fs-topbar">
           <div class="ucl-fs-primary-row">
-            <button type="button" class="ucl-fs-btn" id="btnBracketBackReglament" onclick="PlayoffBracketView.backToReglament()">
-              ${UI.icon('arrow-left', 15)}
-              <span>${this.escape(this.tr('ui.playoff.backReglament', 'Reglament'))}</span>
+            <button type="button" class="ucl-fs-btn" id="btnBracketCompactRules" onclick="PlayoffBracketView.openCompactRulesModal('${norm}')">
+              ${UI.icon('info', 14)}
+              <span>${this.escape(this.tr('ui.playoff.rulesBtn', 'Qoidalar'))}</span>
             </button>
 
             <div class="ucl-fs-switcher">
@@ -199,9 +158,7 @@ const PlayoffBracketView = {
   },
 
   backToReglament() {
-    const t = this.state.type || 'UCL';
-    this.closeFullScreenOverlay(true);
-    this.openCupInfoModal(t);
+    this.openCompactRulesModal(this.state.type || 'UCL');
   },
 
   closeFullScreenOverlay(immediate = false) {

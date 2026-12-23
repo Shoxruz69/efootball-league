@@ -84,7 +84,7 @@
     },
 
     /**
-     * Light staggered entrance for first 8 visible elements (20ms interval)
+     * Visible waterfall stagger for first 10 elements (35ms interval, 260ms GPU-only)
      * @param {HTMLElement|null} container
      * @param {string} selector
      * @param {{ stepMs?: number, maxItems?: number, className?: string }} [opts]
@@ -94,8 +94,8 @@
       const nodes = Array.from(container.querySelectorAll(selector));
       if (!nodes.length) return;
 
-      const stepMs = Number(opts.stepMs) > 0 ? Number(opts.stepMs) : 20;
-      const maxItems = Number(opts.maxItems) > 0 ? Math.min(Number(opts.maxItems), 8) : 8;
+      const stepMs = Number(opts.stepMs) > 0 ? Number(opts.stepMs) : 35;
+      const maxItems = Number(opts.maxItems) > 0 ? Math.min(Number(opts.maxItems), 10) : 10;
       const cls = opts.className || 'motion-stagger-in';
 
       if (this.prefersReducedMotion()) {

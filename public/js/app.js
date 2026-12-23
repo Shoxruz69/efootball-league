@@ -6,6 +6,15 @@
  * eFootball 2026 Dark Mode Mobile UI
  */
 const App = {
+  VIEW_ORDER: {
+    standings: 0,
+    matches: 1,
+    hall_of_champions: 1,
+    hallOfChampions: 1,
+    playoffs: 1,
+    profile: 2,
+    admin: 3
+  },
   currentView: 'standings',
   activeLeagueCode: 'A',
   activePlayoffType: 'UCL',
@@ -544,6 +553,10 @@ const App = {
     }
 
     const wasRendered = this._hasRenderedView;
+    const prevView = this.currentView;
+    const prevIdx = this.VIEW_ORDER[prevView] ?? 0;
+    const nextIdx = this.VIEW_ORDER[viewName] ?? 0;
+
     this.currentView = viewName;
     this._hasRenderedView = true;
     try {
@@ -559,19 +572,26 @@ const App = {
     // Toggle main 3-tab bottom nav vs dedicated Admin Panel chrome
     this.updateChrome(viewName);
 
-    // Update bottom nav active state (.on) for standard 3 tabs (clean CSS transition, no overlay pill)
+    // Update bottom nav active state (.on + .active) with spring icon bounce
     const navHighlight = (viewName === 'playoffs' || viewName === 'hall_of_champions') ? 'standings' : viewName;
     document.querySelectorAll('#bottomNav .pill').forEach(tab => {
-      tab.classList.toggle('on', tab.getAttribute('data-view') === navHighlight);
+      const isAct = tab.getAttribute('data-view') === navHighlight;
+      tab.classList.toggle('on', isAct);
+      tab.classList.toggle('active', isAct);
     });
 
     const content = document.getElementById('mainContent');
     if (!content) return;
 
-    // Lightweight 160ms GPU-only view transition (opacity + 6px translateY, zero blur)
-    content.classList.remove('motion-view-enter');
+    // Directional Native Slide (240ms GPU-only translateX + opacity, zero blur)
+    const enterCls = !wasRendered
+      ? 'motion-view-enter'
+      : (nextIdx > prevIdx
+        ? 'view-enter-right'
+        : (nextIdx < prevIdx ? 'view-enter-left' : 'motion-view-enter'));
+    content.classList.remove('motion-view-enter', 'view-enter-right', 'view-enter-left');
     void content.offsetWidth;
-    content.classList.add('motion-view-enter');
+    content.classList.add(enterCls);
 
     try {
       if (viewName === 'standings' && window.StandingsView) {

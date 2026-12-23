@@ -28,7 +28,7 @@ const I18n = {
     const norm = this.normalize(code);
     if (this.dicts[norm]) return this.dicts[norm];
     try {
-      const res = await fetch(`/locales/${norm}.json?v=20261221_34`, { cache: 'no-cache' });
+      const res = await fetch(`/locales/${norm}.json?v=20261221_35`, { cache: 'no-cache' });
       if (res.ok) {
         this.dicts[norm] = await res.json();
         return this.dicts[norm];

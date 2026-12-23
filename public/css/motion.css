@@ -1,5 +1,5 @@
 /* ==========================================================================
-   eFootball Superliga — Ultra-Light 60fps Motion Engine (motion.css)
+   eFootball Superliga — Lively 60fps Spring Motion Engine (motion.css)
    GPU-only transform & opacity | Zero heavy filters | Zero layout thrash
    Android WebView & 360px-430px mobile safe | Respects prefers-reduced-motion
    ========================================================================== */
@@ -70,16 +70,46 @@ button:active:not(:disabled),
 }
 
 /* --------------------------------------------------------------------------
-   2. CLEAN VIEW TRANSITION (160ms opacity + 6px translateY, ZERO blur!)
+   2. DIRECTIONAL NATIVE SLIDE VIEW TRANSITIONS (iOS / Telegram feel, GPU-only)
    -------------------------------------------------------------------------- */
 .motion-view-enter {
-  animation: motionViewEnter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: motionViewEnter 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.view-enter-right {
+  animation: motionViewEnterRight 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.view-enter-left {
+  animation: motionViewEnterLeft 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes motionViewEnter {
   0% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motionViewEnterRight {
+  0% {
+    opacity: 0;
+    transform: translate3d(24px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motionViewEnterLeft {
+  0% {
+    opacity: 0;
+    transform: translate3d(-24px, 0, 0);
   }
   100% {
     opacity: 1;
@@ -88,7 +118,7 @@ button:active:not(:disabled),
 }
 
 /* --------------------------------------------------------------------------
-   3. CLEAN BOTTOM NAVIGATION (Bug-free per-tab transitions, zero overlay pill)
+   3. SPRING BOUNCE BOTTOM NAVIGATION (Bug-free per-tab transitions + icon pop)
    -------------------------------------------------------------------------- */
 .bottom-nav-bar .pill,
 .bottom-nav-bar .bnav-item {
@@ -100,12 +130,30 @@ button:active:not(:disabled),
   transform: scale(0.95);
 }
 
+.bottom-nav-bar .pill.on svg.i,
+.bottom-nav-bar .pill.active svg.i,
+.bottom-nav-bar .bnav-item.active svg.i {
+  animation: motionNavSpringBounce 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes motionNavSpringBounce {
+  0% {
+    transform: scale(0.82);
+  }
+  58% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 /* --------------------------------------------------------------------------
-   4. MODALS & TOASTS (Crisp rgba(5,5,8,0.80) overlay, 180ms scale 0.96->1)
+   4. SPRING MODALS & TOASTS (Crisp rgba(5,5,8,0.80), 240ms spring 0.90->1)
    -------------------------------------------------------------------------- */
 .modal-overlay {
   background: rgba(5, 5, 8, 0.80);
-  animation: motionOverlayFadeIn 160ms ease-out both;
+  animation: motionOverlayFadeIn 170ms ease-out both;
 }
 
 .modal-overlay.closing {
@@ -113,7 +161,7 @@ button:active:not(:disabled),
 }
 
 .modal-dialog {
-  animation: motionDialogSpringIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: motionDialogSpringIn 240ms cubic-bezier(0.34, 1.35, 0.64, 1) both;
 }
 
 .modal-overlay.closing .modal-dialog {
@@ -133,7 +181,7 @@ button:active:not(:disabled),
 @keyframes motionDialogSpringIn {
   0% {
     opacity: 0;
-    transform: scale(0.96) translate3d(0, 6px, 0);
+    transform: scale(0.90) translate3d(0, 14px, 0);
   }
   100% {
     opacity: 1;
@@ -148,12 +196,12 @@ button:active:not(:disabled),
   }
   100% {
     opacity: 0;
-    transform: scale(0.96) translate3d(0, 4px, 0);
+    transform: scale(0.94) translate3d(0, 8px, 0);
   }
 }
 
 .ui-toast {
-  animation: motionToastSpringIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: motionToastSpringIn 240ms cubic-bezier(0.34, 1.35, 0.64, 1) both;
 }
 
 .ui-toast.closing {
@@ -163,7 +211,7 @@ button:active:not(:disabled),
 @keyframes motionToastSpringIn {
   0% {
     opacity: 0;
-    transform: translate3d(0, -12px, 0) scale(0.96);
+    transform: translate3d(0, -14px, 0) scale(0.94);
   }
   100% {
     opacity: 1;
@@ -183,24 +231,26 @@ button:active:not(:disabled),
 }
 
 /* --------------------------------------------------------------------------
-   5. STANDINGS (Light 8-row 20ms stagger on cold load + clean 1st place border)
+   5. VISIBLE WATERFALL STAGGER (First 10 items, 35ms interval, 260ms)
    -------------------------------------------------------------------------- */
-.motion-row-waterfall {
-  animation: motionWaterfallIn 190ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger-delay, 0ms) both;
+.motion-row-waterfall,
+.motion-stagger-in,
+.motion-match-stagger {
+  animation: motionWaterfallCascade 260ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger-delay, 0ms) both;
 }
 
-@keyframes motionWaterfallIn {
+@keyframes motionWaterfallCascade {
   0% {
     opacity: 0;
-    transform: translate3d(0, 6px, 0);
+    transform: translate3d(0, 14px, 0) scale(0.98);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
-/* Static crisp gold highlight on 1st place (zero heavy box-shadow animation) */
+/* Crisp gold highlight on 1st place (zero heavy box-shadow animation) */
 .table-data-row.rank-first {
   position: relative;
 }
@@ -215,20 +265,79 @@ button:active:not(:disabled),
 }
 
 /* --------------------------------------------------------------------------
-   6. MATCHES & LIVE MATCH (Directional slide, score tint, lightweight burst)
+   6. AMBIENT LIGHT SWEEP (ChL, Chellenj, Chempionlar zali & VIP — GPU-only)
+   -------------------------------------------------------------------------- */
+.cup-banner-card,
+.hoc-entry-banner,
+.vip-foil-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.cup-banner-card::after,
+.hoc-entry-banner::after,
+.vip-foil-sheen::after {
+  content: '';
+  position: absolute;
+  top: -15%;
+  left: 0;
+  width: 44%;
+  height: 130%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.04) 30%,
+    rgba(255, 255, 255, 0.16) 50%,
+    rgba(255, 255, 255, 0.04) 70%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 2;
+  transform: translate3d(-120%, 0, 0) skewX(-20deg);
+  animation: motionAmbientLightSweep 5.5s ease-in-out infinite;
+}
+
+.cup-banner-challenge::after {
+  animation-delay: -1.8s;
+}
+
+.hoc-entry-banner::after,
+.vip-foil-sheen::after {
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 215, 102, 0.05) 30%,
+    rgba(255, 215, 102, 0.22) 50%,
+    rgba(255, 215, 102, 0.05) 70%,
+    transparent 100%
+  );
+  animation-delay: -0.9s;
+}
+
+@keyframes motionAmbientLightSweep {
+  0%, 66% {
+    transform: translate3d(-120%, 0, 0) skewX(-20deg);
+  }
+  100% {
+    transform: translate3d(220%, 0, 0) skewX(-20deg);
+  }
+}
+
+/* --------------------------------------------------------------------------
+   7. MATCHES & LIVE MATCH (Directional round slide, LIVE dot, Micro-confetti)
    -------------------------------------------------------------------------- */
 .motion-round-slide-right {
-  animation: motionRoundSlideRight 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: motionRoundSlideRight 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .motion-round-slide-left {
-  animation: motionRoundSlideLeft 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: motionRoundSlideLeft 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @keyframes motionRoundSlideRight {
   0% {
     opacity: 0;
-    transform: translate3d(14px, 0, 0);
+    transform: translate3d(20px, 0, 0);
   }
   100% {
     opacity: 1;
@@ -239,7 +348,7 @@ button:active:not(:disabled),
 @keyframes motionRoundSlideLeft {
   0% {
     opacity: 0;
-    transform: translate3d(-14px, 0, 0);
+    transform: translate3d(-20px, 0, 0);
   }
   100% {
     opacity: 1;
@@ -247,13 +356,7 @@ button:active:not(:disabled),
   }
 }
 
-/* Active VS badge crisp cyan accent (static, zero box-shadow animation) */
-.match-score-badge.is-vs-active {
-  border-color: rgba(25, 201, 255, 0.42);
-  color: var(--cyan);
-}
-
-/* Live indicator dot (GPU transform/opacity only) */
+/* Live indicator dot (GPU opacity only) */
 .live-dot-pulse {
   display: inline-block;
   width: 8px;
@@ -267,25 +370,6 @@ button:active:not(:disabled),
 @keyframes motionSoftDotOpacity {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.42; }
-}
-
-/* Win / Loss / Draw clean score tint (static, GPU-friendly) */
-.match-score-badge.score-win-glow {
-  color: #2de08a;
-  border-color: rgba(45, 224, 138, 0.46);
-  background: rgba(45, 224, 138, 0.12);
-}
-
-.match-score-badge.score-loss-glow {
-  color: #ff6b86;
-  border-color: rgba(255, 77, 109, 0.44);
-  background: rgba(255, 77, 109, 0.11);
-}
-
-.match-score-badge.score-draw-glow {
-  color: #19c9ff;
-  border-color: rgba(25, 201, 255, 0.4);
-  background: rgba(25, 201, 255, 0.1);
 }
 
 /* Micro-confetti success burst (8 particles, 620ms GPU-only) */
@@ -318,21 +402,23 @@ button:active:not(:disabled),
 }
 
 /* --------------------------------------------------------------------------
-   7. PLAYOFF BRACKET (Clean progressive card reveal, winner accent)
+   8. PLAYOFF BRACKET (Floating Trophy 3.2s + Progressive card reveal)
    -------------------------------------------------------------------------- */
-.ucl-match-card.motion-bracket-reveal {
-  animation: motionBracketReveal 200ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger-delay, 0ms) both;
+.ucl-trophy-stage .ucl-trophy-svg {
+  animation: motionTrophyFloat 3.2s ease-in-out infinite;
 }
 
-@keyframes motionBracketReveal {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 6px, 0);
-  }
-  100% {
-    opacity: 1;
+@keyframes motionTrophyFloat {
+  0%, 100% {
     transform: translate3d(0, 0, 0);
   }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+.ucl-match-card.motion-bracket-reveal {
+  animation: motionWaterfallCascade 240ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger-delay, 0ms) both;
 }
 
 .ucl-team-row.is-winner {
@@ -345,41 +431,8 @@ button:active:not(:disabled),
 }
 
 /* --------------------------------------------------------------------------
-   8. PROFILE & VIP (Single light GPU gold shimmer + scaleX progress bars)
+   9. PROFILE PROGRESS BARS & SOUND TOGGLE
    -------------------------------------------------------------------------- */
-.vip-foil-sheen {
-  position: relative;
-  overflow: hidden;
-}
-
-.vip-foil-sheen::after {
-  content: '';
-  position: absolute;
-  top: -15%;
-  left: 0;
-  width: 42%;
-  height: 130%;
-  background: linear-gradient(
-    105deg,
-    transparent 0%,
-    rgba(255, 215, 102, 0.18) 50%,
-    transparent 100%
-  );
-  pointer-events: none;
-  z-index: 2;
-  transform: translate3d(-180%, 0, 0) skewX(-20deg);
-  animation: motionVipFoilSweep 5.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-
-@keyframes motionVipFoilSweep {
-  0%, 70% {
-    transform: translate3d(-180%, 0, 0) skewX(-20deg);
-  }
-  100% {
-    transform: translate3d(340%, 0, 0) skewX(-20deg);
-  }
-}
-
 .profile-stat-bars {
   margin-top: 10px;
   display: flex;
@@ -436,7 +489,6 @@ button:active:not(:disabled),
   transform: scaleX(var(--fill, 0));
 }
 
-/* Profile Sound Settings Toggle Card */
 .profile-sound-card {
   display: flex;
   align-items: center;
@@ -469,7 +521,7 @@ button:active:not(:disabled),
 }
 
 /* --------------------------------------------------------------------------
-   9. ADMIN PANEL (Status dot, Sliding Sub-Tabs, 8-card Stagger, Collapse)
+   10. ADMIN PANEL (Status dot, Sliding Sub-Tabs, Collapse)
    -------------------------------------------------------------------------- */
 .admin-pulse-dot {
   display: inline-block;
@@ -520,8 +572,8 @@ button:active:not(:disabled),
   z-index: 0;
   opacity: 0;
   transition:
-    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 120ms ease;
 }
 
@@ -553,21 +605,6 @@ button:active:not(:disabled),
   color: #ffffff;
 }
 
-.motion-stagger-in {
-  animation: motionStaggerReveal 200ms cubic-bezier(0.22, 1, 0.36, 1) var(--stagger-delay, 0ms) both;
-}
-
-@keyframes motionStaggerReveal {
-  0% {
-    opacity: 0;
-    transform: translate3d(0, 6px, 0);
-  }
-  100% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-}
-
 /* Smooth 240ms card collapse on Approve / Reject / Delete */
 .motion-collapsing {
   pointer-events: none !important;
@@ -590,18 +627,27 @@ button:active:not(:disabled),
 }
 
 /* --------------------------------------------------------------------------
-   10. ACCESSIBILITY: PREFERS-REDUCED-MOTION
+   11. ACCESSIBILITY: PREFERS-REDUCED-MOTION
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   .motion-view-enter,
+  .view-enter-right,
+  .view-enter-left,
   .motion-row-waterfall,
+  .motion-stagger-in,
+  .motion-match-stagger,
   .motion-round-slide-right,
   .motion-round-slide-left,
-  .motion-stagger-in,
   .ucl-match-card.motion-bracket-reveal,
+  .ucl-trophy-stage .ucl-trophy-svg,
   .live-dot-pulse,
   .admin-pulse-dot,
+  .cup-banner-card::after,
+  .hoc-entry-banner::after,
   .vip-foil-sheen::after,
+  .bottom-nav-bar .pill.on svg.i,
+  .bottom-nav-bar .pill.active svg.i,
+  .bottom-nav-bar .bnav-item.active svg.i,
   .motion-confetti-dot,
   .modal-overlay,
   .modal-dialog,

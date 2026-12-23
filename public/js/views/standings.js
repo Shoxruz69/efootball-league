@@ -51,7 +51,7 @@ const StandingsView = {
           type="button"
           class="cup-banner-card cup-banner-ucl"
           id="cupBannerUcl"
-          onclick="if(window.PlayoffBracketView) PlayoffBracketView.openCupInfoModal('UCL')"
+          onclick="if(window.App) App.openPlayoffs('UCL')"
         >
           <svg class="cup-banner-art" viewBox="0 0 120 120" aria-hidden="true">
             <path d="M36 22 H84 L79 58 C77 77 69 89 60 91 C51 89 43 77 41 58 Z" fill="currentColor" opacity="0.22"/>
@@ -67,7 +67,7 @@ const StandingsView = {
           <div class="cup-banner-body">
             <strong>${this.escape(this.tr('ui.standings.uclBannerTitle', 'CHEMPIONLAR LIGASI'))}</strong>
             <span class="cup-banner-link">
-              <span>${this.escape(this.tr('ui.standings.bannerLink', 'Reglament va setka'))}</span>
+              <span>${this.escape(this.tr('ui.standings.bannerLink', 'Pley-off setkasi'))}</span>
               ${UI.icon('arrow-right', 13)}
             </span>
           </div>
@@ -77,7 +77,7 @@ const StandingsView = {
           type="button"
           class="cup-banner-card cup-banner-challenge"
           id="cupBannerChallenge"
-          onclick="if(window.PlayoffBracketView) PlayoffBracketView.openCupInfoModal('CHALLENGE')"
+          onclick="if(window.App) App.openPlayoffs('CHALLENGE')"
         >
           <svg class="cup-banner-art" viewBox="0 0 120 120" aria-hidden="true">
             <path d="M60 12 L98 26 V62 C98 88 80 107 60 115 C40 107 22 88 22 62 V26 Z" fill="currentColor" opacity="0.22"/>
@@ -90,7 +90,7 @@ const StandingsView = {
           <div class="cup-banner-body">
             <strong>${this.escape(this.tr('ui.standings.challengeBannerTitle', 'CHELLENJ LIGA'))}</strong>
             <span class="cup-banner-link">
-              <span>${this.escape(this.tr('ui.standings.bannerLink', 'Reglament va setka'))}</span>
+              <span>${this.escape(this.tr('ui.standings.bannerLink', 'Pley-off setkasi'))}</span>
               ${UI.icon('arrow-right', 13)}
             </span>
           </div>
@@ -598,7 +598,7 @@ const StandingsView = {
     });
 
     this.currentStandings = sorted;
-    this.renderRows(sorted, !fromCache, { skipStagger: fromCache });
+    this.renderRows(sorted, !fromCache, { skipStagger: false });
   },
 
   async loadData() {
@@ -747,8 +747,8 @@ const StandingsView = {
         ? `${vipBadgeHtml}${titlesHtml}`
         : '';
 
-      const waterfallCls = (!skipStagger && index < 8) ? 'motion-row-waterfall' : '';
-      const waterfallStyle = (!skipStagger && index < 8) ? `style="--stagger-delay: ${index * 20}ms;"` : '';
+      const waterfallCls = (!skipStagger && index < 10) ? 'motion-row-waterfall' : '';
+      const waterfallStyle = (!skipStagger && index < 10) ? `style="--stagger-delay: ${index * 35}ms;"` : '';
 
       return `
         <div

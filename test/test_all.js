@@ -2018,15 +2018,21 @@ async function runTests() {
     assert(!/backdrop-filter/i.test(styleCss) && !/filter\s*:\s*blur/i.test(styleCss), 'style.css da blur/backdrop-filter bo‘lmasligi shart');
     assert(!motionCss.includes('.bnav-liquid-pill'), 'Singan absolute bottom-nav pill olib tashlangan bo‘lishi shart');
     assert(motionCss.includes('prefers-reduced-motion: reduce'), 'motion.css prefers-reduced-motion ni hurmat qilishi shart');
+    assert(motionCss.includes('.view-enter-right') && motionCss.includes('.view-enter-left') && motionCss.includes('motionNavSpringBounce'), 'Directional slide va spring bounce CSS mavjud bo‘lishi shart');
     assert(motionCss.includes('touch-action: manipulation'), 'Zero-latency touch-action: manipulation bo‘lishi shart');
     assert(motionCss.includes('.motion-collapsing'), 'Admin collapse animatsiyasi CSS mavjud bo‘lishi shart');
+    assert(styleCss.includes('.score-board-pill') && styleCss.includes('.sb-num.is-win') && styleCss.includes('.compact-rules-grid'), 'TV-Broadcast score-board-pill va compact-rules-grid CSS mavjud bo‘lishi shart');
     assert(soundJs.includes('window.UISound') && soundJs.includes('ef_ui_sound') && soundJs.includes('tab()') && soundJs.includes('tap()') && soundJs.includes('success()'), 'sound.js Web Audio UISound (tab/tap/success) ga ega bo‘lishi shart');
     assert(motionJs.includes('countUp') && motionJs.includes('burstSuccess') && motionJs.includes('collapseAndRemove'), 'window.Motion asosiy metodlarga ega bo‘lishi shart');
     assert(adminJs.includes('admin-topbar-row1') && adminJs.includes('admin-topbar-row2'), 'Admin Panel headeri 2 qatorli 360px-safe bo‘lishi shart');
-    assert(indexHtml.includes('css/motion.css?v=20261221_34') && indexHtml.includes('js/sound.js?v=20261221_34') && indexHtml.includes('js/motion.js?v=20261221_34'), 'index.html sound.js va motion.css/js ni v34 cache-buster bilan ulashi shart');
-    assert(uiJs.includes('decoding="async"') && uiJs.includes('loading="lazy"') && uiJs.includes('withButtonLock'), 'ui.js lazy+async rasmlar va double-submit himoyasiga ega bo‘lishi shart');
+    const standingsJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'standings.js'), 'utf8');
+    const bracketJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'playoffBracket.js'), 'utf8');
+    assert(standingsJs.includes("App.openPlayoffs('UCL')") && standingsJs.includes("App.openPlayoffs('CHALLENGE')"), 'ChL/Chellenj bannerlari to‘g‘ridan-to‘g‘ri Pley-off setkasini ochishi shart');
+    assert(bracketJs.includes('btnBracketCompactRules') && bracketJs.includes('openCompactRulesModal'), 'Setka ichida ixcham ⓘ Qoidalar tugmasi va 4 blokli modal bo‘lishi shart');
+    assert(indexHtml.includes('css/motion.css?v=20261221_35') && indexHtml.includes('js/sound.js?v=20261221_35') && indexHtml.includes('js/motion.js?v=20261221_35'), 'index.html sound.js va motion.css/js ni v35 cache-buster bilan ulashi shart');
+    assert(uiJs.includes('decoding="async"') && uiJs.includes('loading="lazy"') && uiJs.includes('withButtonLock') && uiJs.includes('scoreBoardPillHtml'), 'ui.js lazy+async rasmlar, withButtonLock va scoreBoardPillHtml ga ega bo‘lishi shart');
     assert(serverIndexJs.includes("maxAge: '7d'") && serverIndexJs.includes("max-age=604800"), 'server/index.js statik klub rasmlari uchun 7 kunlik kesh o‘rnatishi shart');
-    console.log('✅ Test 38: 0 HapticFeedback, Web Audio UISound, 0 blur/backdrop-filter, 2-qator Admin header va 7d asset kesh tasdiqlandi');
+    console.log('✅ Test 38: 0 HapticFeedback, 0 blur, directional slide, direct Playoffs + compact Qoidalar, TV-Broadcast scoreboard va 7d kesh tasdiqlandi');
   }
 
   console.log('\n==========================================');
