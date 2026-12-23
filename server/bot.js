@@ -38,6 +38,7 @@ const {
 const {
   DAILY_LIMIT: SUPPORT_DAILY_LIMIT,
   parsePesCommand,
+  parseGroupAiTrigger,
   getDailyUsage: getSupportUsage,
   formatSafeTelegramHtml,
   detectScoreSubmissionIntent,
@@ -51,6 +52,13 @@ const {
   findTicketByAdminReply,
   markTicketAnswered
 } = require('./services/supportAiService');
+const { handleLearningReportAdminReply } = require('./services/aiLearningService');
+const {
+  detectAdminBossIntent,
+  planAdminBossAction,
+  executeAdminBossAction,
+  cancelPendingAction
+} = require('./services/adminBossAiService');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -1080,14 +1088,14 @@ function initBot() {
     return true;
   }
 
-  // Helper: Extract meaningful text/caption (>= 8 non-emoji/non-whitespace chars, skipping commands)
+  // Helper: Extract meaningful text/caption (>= 6 non-emoji/non-whitespace chars, skipping commands)
   function extractCleanCommunityText(msg) {
     if (!msg) return '';
     const raw = String(msg.text || msg.caption || '').trim();
     if (!raw || raw.startsWith('/')) return '';
-    // Strip emojis, punctuation, and whitespace to verify at least 8 meaningful characters
+    // Strip emojis, punctuation, and whitespace to verify at least 6 meaningful characters
     const meaningful = raw.replace(/[\p{Emoji_Presentation}\p{Extended_Pictographic}\s\p{P}\p{S}]/gu, '');
-    if (meaningful.length < 8) return '';
+    if (meaningful.length < 6) return '';
     return raw.slice(0, 2000);
   }
 
@@ -1286,6 +1294,64 @@ function initBot() {
     );
   });
 
+  // /skill and /skills commands (Admin-only dynamic live skill loader & viewer)
+  bot.command(['skill', 'skills'], async (ctx) => {
+    try {
+      const adminId = String(ctx.from?.id || '');
+      if (!isBotAdmin(adminId)) return;
+      const rawText = String(ctx.message?.text || '').trim();
+      const plan = await planAdminBossAction(adminId, rawText);
+      if (!plan || !plan.handled) return;
+      const markup = plan.requiresConfirm && plan.pendingToken
+        ? {
+            inline_keyboard: [[
+              { text: plan.confirmLabel || '✅ Tasdiqlash', callback_data: `boss_ok:${plan.pendingToken}` },
+              { text: '❌ Bekor qilish', callback_data: `boss_no:${plan.pendingToken}` }
+            ]]
+          }
+        : undefined;
+      await ctx.reply(plan.htmlReply, { parse_mode: 'HTML', reply_markup: markup });
+    } catch (err) {
+      console.error('/skill command xatoligi:', err.message);
+      await ctx.reply('⚠️ Skill buyrug‘ini bajarishda xatolik yuz berdi.').catch(() => {});
+    }
+  });
+
+  // Callback queries: Admin Boss AI Confirm / Cancel (`boss_ok:<token>`, `boss_no:<token>`)
+  bot.action(/^boss_ok:([a-f0-9]+)$/i, async (ctx) => {
+    try {
+      const adminId = String(ctx.from?.id || '');
+      if (!isBotAdmin(adminId)) {
+        return ctx.answerCbQuery('⛔ Faqat tasdiqlangan adminlar bajara oladi.', { show_alert: true });
+      }
+      const token = ctx.match[1];
+      await ctx.answerCbQuery('⏳ Bajarilmoqda...').catch(() => {});
+      const execRes = await executeAdminBossAction(token, adminId);
+      await ctx.editMessageText(execRes.htmlReply, {
+        parse_mode: 'HTML',
+        disable_web_page_preview: true
+      }).catch(() => ctx.reply(execRes.htmlReply, { parse_mode: 'HTML', disable_web_page_preview: true }));
+    } catch (err) {
+      console.error('boss_ok callback xatoligi:', err.message);
+      ctx.answerCbQuery('❌ Xatolik yuz berdi.', { show_alert: true }).catch(() => {});
+    }
+  });
+
+  bot.action(/^boss_no:([a-f0-9]+)$/i, async (ctx) => {
+    try {
+      const adminId = String(ctx.from?.id || '');
+      if (!isBotAdmin(adminId)) {
+        return ctx.answerCbQuery('⛔ Ruxsat yo‘q.', { show_alert: true });
+      }
+      const token = ctx.match[1];
+      cancelPendingAction(token, adminId);
+      await ctx.answerCbQuery('Bekor qilindi').catch(() => {});
+      await ctx.editMessageText('❌ <b>Admin Boss AI amali bekor qilindi.</b>', { parse_mode: 'HTML' }).catch(() => {});
+    } catch (err) {
+      ctx.answerCbQuery('❌ Xatolik.', { show_alert: true }).catch(() => {});
+    }
+  });
+
   // /set_guide_video command (Admin-only): reply to a video to replace cached guide video without redeploy
   bot.command('set_guide_video', async (ctx) => {
     try {
@@ -1416,24 +1482,30 @@ function initBot() {
           }
         }
 
-        // Check for `/pes` command on BOTH text and photo caption
-        const pes = parsePesCommand(rawGroupText);
-        if (pes.matched) {
+        // Check for natural group triggers (`/pes`, `Hey pes ...`, `pes aka ...`, `@BotMention`, OR Reply to bot)
+        const replied = ctx.message?.reply_to_message || null;
+        const botId = bot?.botInfo?.id ? Number(bot.botInfo.id) : null;
+        const botUsername = bot?.botInfo?.username || 'Efootbal_League_bot';
+        const isReplyToBot = Boolean(
+          replied?.from?.is_bot &&
+          (!botId || Number(replied.from.id) === botId)
+        );
+        const grpTrigger = parseGroupAiTrigger(rawGroupText, { botUsername, isReplyToBot });
+        if (grpTrigger.matched) {
           const lang = getUserLang(db, fromId);
-          const replied = ctx.message?.reply_to_message || null;
           const repliedText = String(replied?.text || replied?.caption || '').trim();
           const photoSource = (Array.isArray(ctx.message?.photo) && ctx.message.photo.length > 0)
             ? ctx.message.photo
             : ((Array.isArray(replied?.photo) && replied.photo.length > 0) ? replied.photo : null);
           const voiceSource = ctx.message?.voice || replied?.voice || null;
 
-          // Bare `/pes` without query, photo, voice, or replied context -> concise usage hint
-          if (!pes.query && !photoSource && !voiceSource && !repliedText) {
+          // Bare `/pes` or `Hey pes` without query, photo, voice, or replied context -> concise usage hint
+          if (!grpTrigger.query && !photoSource && !voiceSource && !repliedText) {
             const usageHint = pickLang(
               lang,
-              'Muammoingizni <code>/pes</code> dan keyin yozing. Masalan: <code>/pes raqibim javob bermayapti, nima qilay?</code> (yoki skrinshot/golosga reply qilib <code>/pes</code> yozing).',
-              'Write your issue after <code>/pes</code>. Example: <code>/pes my opponent is not replying, what should I do?</code> (or reply to a screenshot/voice note with <code>/pes</code>).',
-              'Escreva sua dúvida após <code>/pes</code>. Exemplo: <code>/pes meu adversário não responde, o que faço?</code> (ou responda a um print/áudio com <code>/pes</code>).'
+              'Savolingizni <code>Hey pes</code> yoki <code>/pes</code> dan keyin yozing. Masalan: <code>Hey pes bugun kim bilan o‘ynayman?</code> (yoki skrinshot/golosga reply qiling).',
+              'Write your question after <code>Hey pes</code> or <code>/pes</code>. Example: <code>Hey pes who do I play today?</code> (or reply to a screenshot/voice note).',
+              'Escreva sua dúvida após <code>Hey pes</code> ou <code>/pes</code>. Exemplo: <code>Hey pes quem é meu adversário?</code>.'
             );
             await ctx.reply(usageHint, {
               parse_mode: 'HTML',
@@ -1456,29 +1528,31 @@ function initBot() {
             return;
           }
 
-          // Anti-spam per-user 15-second cooldown inside groups
-          const cooldownKey = `${ctx.chat.id}:${fromId}`;
-          const lastUsedAt = groupPesCooldowns.get(cooldownKey) || 0;
-          const elapsed = Date.now() - lastUsedAt;
-          if (elapsed < GROUP_PES_COOLDOWN_MS) {
-            const waitSec = Math.max(1, Math.ceil((GROUP_PES_COOLDOWN_MS - elapsed) / 1000));
-            const waitMsg = pickLang(
-              lang,
-              `⏳ Iltimos, <b>${waitSec} soniya</b> kutib qayta so'rang.`,
-              `⏳ Please wait <b>${waitSec}s</b> before asking again.`,
-              `⏳ Aguarde <b>${waitSec}s</b> antes de perguntar novamente.`
-            );
-            await ctx.reply(waitMsg, {
-              parse_mode: 'HTML',
-              reply_to_message_id: ctx.message.message_id
-            }).catch(() => {});
-            return;
-          }
-          groupPesCooldowns.set(cooldownKey, Date.now());
-          if (groupPesCooldowns.size > 500) {
-            const nowTs = Date.now();
-            for (const [k, ts] of groupPesCooldowns.entries()) {
-              if (nowTs - ts > 60000) groupPesCooldowns.delete(k);
+          // Anti-spam per-user 15-second cooldown inside groups (admins bypass cooldown)
+          if (!isBotAdmin(fromId)) {
+            const cooldownKey = `${ctx.chat.id}:${fromId}`;
+            const lastUsedAt = groupPesCooldowns.get(cooldownKey) || 0;
+            const elapsed = Date.now() - lastUsedAt;
+            if (elapsed < GROUP_PES_COOLDOWN_MS) {
+              const waitSec = Math.max(1, Math.ceil((GROUP_PES_COOLDOWN_MS - elapsed) / 1000));
+              const waitMsg = pickLang(
+                lang,
+                `⏳ Iltimos, <b>${waitSec} soniya</b> kutib qayta so'rang.`,
+                `⏳ Please wait <b>${waitSec}s</b> before asking again.`,
+                `⏳ Aguarde <b>${waitSec}s</b> antes de perguntar novamente.`
+              );
+              await ctx.reply(waitMsg, {
+                parse_mode: 'HTML',
+                reply_to_message_id: ctx.message.message_id
+              }).catch(() => {});
+              return;
+            }
+            groupPesCooldowns.set(cooldownKey, Date.now());
+            if (groupPesCooldowns.size > 500) {
+              const nowTs = Date.now();
+              for (const [k, ts] of groupPesCooldowns.entries()) {
+                if (nowTs - ts > 60000) groupPesCooldowns.delete(k);
+              }
             }
           }
 
@@ -1495,7 +1569,7 @@ function initBot() {
                 imageMimeType = dl.mimeType;
               }
             } catch (dlErr) {
-              console.warn('⚠️ [/pes] Guruh rasmini yuklashda xatolik:', dlErr.message);
+              console.warn('⚠️ [GroupAI] Guruh rasmini yuklashda xatolik:', dlErr.message);
             }
           }
 
@@ -1509,19 +1583,21 @@ function initBot() {
                 audioMimeType = vdl.mimeType;
               }
             } catch (vErr) {
-              console.warn('⚠️ [/pes] Guruh golosini yuklashda xatolik:', vErr.message);
+              console.warn('⚠️ [GroupAI] Guruh golosini yuklashda xatolik:', vErr.message);
             }
           }
 
           const promptParts = [];
-          if (repliedText) {
+          if (repliedText && !isReplyToBot) {
             const repSender = replied?.from?.username
               ? `@${replied.from.username}`
               : (replied?.from?.first_name || 'Foydalanuvchi');
             promptParts.push(`[Reply qilingan xabar (${repSender})]: ${repliedText.slice(0, 800)}`);
+          } else if (repliedText && isReplyToBot) {
+            promptParts.push(`[Oldingi bot javobi]: ${repliedText.slice(0, 500)}`);
           }
-          if (pes.query) {
-            promptParts.push(pes.query);
+          if (grpTrigger.query) {
+            promptParts.push(grpTrigger.query);
           } else if (audioBase64) {
             promptParts.push(pickLang(
               lang,
@@ -1548,12 +1624,11 @@ function initBot() {
 
           let replyHtml = formatSafeTelegramHtml(aiRes.reply);
           if (aiRes.escalate) {
-            const botUsername = bot?.botInfo?.username || 'Efootbal_League_bot';
             replyHtml += pickLang(
               lang,
-              `\n\n📌 Bu vaziyat jonli admin aralashuvini talab qiladi — @${escapeHtml(botUsername)} orqali «👨‍💻 Jonli admin» ga murojaat qiling.`,
-              `\n\n📌 This situation requires live admin review — contact @${escapeHtml(botUsername)} and tap «👨‍💻 Live Admin».`,
-              `\n\n📌 Esta situação exige análise de um admin — acesse @${escapeHtml(botUsername)} e toque em «👨‍💻 Admin ao vivo».`
+              `\n\n📌 Bu vaziyat jonli admin aralashuvini talab qiladi — @${escapeHtml(botUsername)} lichkasiga yozing.`,
+              `\n\n📌 This situation requires live admin review — message @${escapeHtml(botUsername)} directly.`,
+              `\n\n📌 Esta situação exige análise de um admin — mande mensagem para @${escapeHtml(botUsername)}.`
             );
           }
 
@@ -1615,6 +1690,21 @@ function initBot() {
           }
           return;
         }
+
+        // 1b. Admin Reply to 21:00 Daily AI Learning Report -> Automatically delete unwanted facts!
+        if (text) {
+          const repDel = handleLearningReportAdminReply(text, replied.text || replied.caption || '', {
+            adminChatId: String(ctx.chat.id),
+            repliedMsgId: replied.message_id
+          });
+          if (repDel && repDel.matchedReport) {
+            await ctx.reply(repDel.htmlReply, {
+              parse_mode: 'HTML',
+              reply_to_message_id: ctx.message.message_id
+            }).catch(() => {});
+            return;
+          }
+        }
       }
 
       // 2. Admin Broadcast Step 2 Capture
@@ -1663,13 +1753,48 @@ function initBot() {
         }
       }
 
-      // 3. Player Support AI Mode (text messages when user opened "💬 Yordam / Admin")
-      if (isPrivate && text && !text.startsWith('/') && supportSessions.has(fromId)) {
-        const sSess = supportSessions.get(fromId);
-        // Auto-expire idle support sessions after 2 hours
-        if (Date.now() - (sSess.updatedAt || 0) > 2 * 60 * 60 * 1000) {
-          supportSessions.delete(fromId);
-          return typeof next === 'function' ? next() : undefined;
+      // 2c. Admin Boss / Operator AI + Dynamic Live Skill Loader (STRICTLY Admin-only in DM!)
+      if (isPrivate && isBotAdmin(fromId) && text && !text.startsWith('/') && detectAdminBossIntent(text)) {
+        ctx.sendChatAction('typing').catch(() => {});
+        const bossPlan = await planAdminBossAction(fromId, text);
+        if (bossPlan && bossPlan.handled) {
+          const markup = bossPlan.requiresConfirm && bossPlan.pendingToken
+            ? {
+                inline_keyboard: [[
+                  { text: bossPlan.confirmLabel || '✅ Tasdiqlash', callback_data: `boss_ok:${bossPlan.pendingToken}` },
+                  { text: '❌ Bekor qilish', callback_data: `boss_no:${bossPlan.pendingToken}` }
+                ]]
+              }
+            : undefined;
+          await ctx.reply(bossPlan.htmlReply, {
+            parse_mode: 'HTML',
+            disable_web_page_preview: true,
+            reply_markup: markup
+          }).catch(() => ctx.reply(bossPlan.htmlReply.replace(/<[^>]+>/g, ''), { reply_markup: markup }));
+          return;
+        }
+      }
+
+      // 3. Always-On DM AI Mode (responds immediately in private DM without needing /start or Support button!)
+      if (isPrivate && text && !text.startsWith('/')) {
+        if (db.upsertBotUser(ctx.from)) {
+          scheduleNeonSync('dm_auto_upsert_user');
+        }
+        autoLinkParticipantByUsername(ctx.from);
+
+        let sSess = supportSessions.get(fromId);
+        if (!sSess || Date.now() - (sSess.updatedAt || 0) > 2 * 60 * 60 * 1000) {
+          sSess = {
+            active: true,
+            awaitingAdminMessage: false,
+            awaitingScoreScreenshot: false,
+            lastUserMessage: '',
+            lastAiSummary: '',
+            lastPhotoFileId: null,
+            escalatedTicketId: null,
+            updatedAt: Date.now()
+          };
+          supportSessions.set(fromId, sSess);
         }
         sSess.updatedAt = Date.now();
         const lang = getUserLang(db, fromId);
@@ -1726,7 +1851,7 @@ function initBot() {
           return;
         }
 
-        // Ask Support AI (with 20/day limit)
+        // Ask Support AI (0.2s Instant Fast-Path -> 1–2s Fast Flash model with 5-min RAM cache & live ai_skills)
         ctx.sendChatAction('typing').catch(() => {});
         const aiRes = await askSupportAi(fromId, text, ctx.from);
         sSess.lastUserMessage = text;
@@ -1736,7 +1861,7 @@ function initBot() {
         let replyBody = formatSafeTelegramHtml(aiRes.reply);
         let extraActionButtons = [];
 
-        // Safe Tool-Calling Execution (`ping_opponent` | `show_match_card`)
+        // Safe Tool-Calling Execution (`ping_opponent` | `show_match_card` | `start_matchmaker`)
         if (aiRes.action && aiRes.action.type && aiRes.action.type !== 'none') {
           try {
             const actRes = await executeSupportAiAction(fromId, aiRes.action, {
@@ -1756,7 +1881,7 @@ function initBot() {
           }
         }
 
-        if (!aiRes.limitReached) {
+        if (!aiRes.limitReached && !aiRes.fastPath) {
           const quotaNote = pickLang(
             lang,
             `\n\n<i>Bugungi AI savollar: ${aiRes.used}/${aiRes.limit}</i>`,
@@ -1793,7 +1918,6 @@ function initBot() {
             reply_markup: combinedMarkup
           });
         } catch (htmlErr) {
-          // Graceful plain-text fallback if Telegram ever rejects HTML formatting
           const plainFallback = replyBody.replace(/<[^>]+>/g, '');
           await ctx.reply(plainFallback, {
             reply_markup: combinedMarkup
@@ -1810,17 +1934,29 @@ function initBot() {
     return typeof next === 'function' ? next() : undefined;
   });
 
-  // Voice message (Golos) handler for Support AI mode in private chat (max 60 seconds)
+  // Always-On Voice message (Golos) handler in private chat (max 60 seconds, works without clicking Support button!)
   bot.on('voice', async (ctx) => {
     try {
       if (ctx.chat?.type !== 'private') return;
       const fromId = String(ctx.from?.id || '');
-      if (!fromId || !supportSessions.has(fromId)) return;
+      if (!fromId) return;
 
-      const sSess = supportSessions.get(fromId);
-      if (Date.now() - (sSess.updatedAt || 0) > 2 * 60 * 60 * 1000) {
-        supportSessions.delete(fromId);
-        return;
+      if (db.upsertBotUser(ctx.from)) {
+        scheduleNeonSync('dm_voice_upsert_user');
+      }
+      let sSess = supportSessions.get(fromId);
+      if (!sSess || Date.now() - (sSess.updatedAt || 0) > 2 * 60 * 60 * 1000) {
+        sSess = {
+          active: true,
+          awaitingAdminMessage: false,
+          awaitingScoreScreenshot: false,
+          lastUserMessage: '',
+          lastAiSummary: '',
+          lastPhotoFileId: null,
+          escalatedTicketId: null,
+          updatedAt: Date.now()
+        };
+        supportSessions.set(fromId, sSess);
       }
 
       const lang = getUserLang(db, fromId);
@@ -2757,17 +2893,33 @@ function initBot() {
     if (ctx.chat?.type !== 'private') return;
     const telegramId = String(ctx.from.id);
 
-    // Smart Router for photos sent inside Support AI Mode:
+    // Smart Always-On Router for photos sent in private DM:
+    // Activates whenever user has an active support session OR sent a caption with the photo (works without clicking /start or Support button!)
     // 1) Explicit score in caption (e.g. "3-1", "2:0", "yutdim 4-2") OR awaitingScoreScreenshot / active pendingScoreFlow -> AI Score Submission flow
     // 2) Otherwise (Telegram chat screenshot, dispute/complaint, "raqib yozmayapti", "internet uzildi", "svet o'chdi",
-    //    accidental reject, or uncaptioned screenshot) -> Gemini Vision Multimodal Live Admin Judge!
-    if (ctx.chat?.type === 'private' && supportSessions.has(telegramId)) {
-      const sSess = supportSessions.get(telegramId);
-      if (Date.now() - (sSess.updatedAt || 0) > 2 * 60 * 60 * 1000) {
-        supportSessions.delete(telegramId);
-      } else {
+    //    accidental reject, or question caption) -> Gemini Vision Multimodal Live Admin Judge!
+    const incomingPhotoCaption = String(ctx.message?.caption || '').trim();
+    if (ctx.chat?.type === 'private' && (supportSessions.has(telegramId) || incomingPhotoCaption.length > 0)) {
+      if (db.upsertBotUser(ctx.from)) {
+        scheduleNeonSync('dm_photo_upsert_user');
+      }
+      let sSess = supportSessions.get(telegramId);
+      if (!sSess || Date.now() - (sSess.updatedAt || 0) > 2 * 60 * 60 * 1000) {
+        sSess = {
+          active: true,
+          awaitingAdminMessage: false,
+          awaitingScoreScreenshot: false,
+          lastUserMessage: '',
+          lastAiSummary: '',
+          lastPhotoFileId: null,
+          escalatedTicketId: null,
+          updatedAt: Date.now()
+        };
+        supportSessions.set(telegramId, sSess);
+      }
+      if (sSess) {
         const lang = getUserLang(db, telegramId);
-        const caption = String(ctx.message?.caption || '').trim();
+        const caption = incomingPhotoCaption;
         const photos = ctx.message.photo || [];
         const highestPhoto = photos[photos.length - 1];
 

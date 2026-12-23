@@ -186,19 +186,23 @@ async function polishPostWithGemini(promptText, fallbackHtml, options = {}) {
   if (!apiKey || options.skipGemini === true) {
     return { html: fallbackHtml, usedAi: false };
   }
+  const styleProfile = typeof db.getChannelStyleProfile === 'function'
+    ? db.getChannelStyleProfile(options.dbRef || null)
+    : '';
   try {
     const payload = {
       systemInstruction: {
         parts: [{
           text: [
             `Sen @efootballleagueuz (EFOOTBALL SUPERLIGA) Telegram kanalining tezkor sport muharririsan.`,
+            styleProfile ? `KANAL EGASI (ILYOS) YOZISH USLUBI (OHANGNI SHUNGA MOSLA):\n${styleProfile}` : '',
             `QAT'IY QOIDALAR:`,
             `1) Maksimal uzunlik: ${maxChars} belgi (bo'sh joylar bilan). 5–8 qatordan oshmasin.`,
             `2) Ortiqcha kirish gaplari ("Hurmatli do'stlar", "Assalomu alaykum", uzun falsafiy tahlillar) QAT'IYAN TAQIQLANADI.`,
             `3) Faqat berilgan real baza faktlarini (liga, tur, klub nomi, forma, hisob, muddat) ishlat — o'zingdan hech qanday raqam yoki statistika to'qima.`,
             `4) Berilgan shablon tuzilishini saqla. Faqat Telegram HTML (<b>, <i>) ishlat; Markdown (** yoki ###) ISHLATMA.`,
-            `5) Oxirida @efootballleagueuz imzosini saqla.`
-          ].join('\n')
+            `5) VIP narxlarini HECH QACHON yozma. Oxirida @efootballleagueuz imzosini saqla.`
+          ].filter(Boolean).join('\n')
         }]
       },
       contents: [{ role: 'user', parts: [{ text: promptText }] }],

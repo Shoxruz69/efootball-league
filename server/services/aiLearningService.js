@@ -1,17 +1,12 @@
 /**
- * Daily AI Learning & 22:00 Analysis Report Service (Self-Updating AI Knowledge Base)
+ * Daily AI Learning & 21:00 Analysis Report Service (Self-Updating AI Knowledge Base)
  *
- * - Runs automatically every day at 22:00 Asia/Tashkent (UTC+5), guaranteed once/day via `ai_daily_reports.date_key`.
- * - Also triggerable manually via Admin Panel (`POST /api/admin/ai-learning/run`).
+ * - Runs automatically every day at 21:00 Asia/Tashkent (UTC+5), guaranteed once/day via `ai_daily_reports.date_key`.
+ * - Also triggerable manually via Admin Panel (`POST /api/admin/ai-learning/run`) or Admin Boss AI.
  * - Collects today's `community_messages` (channel + group), `support_tickets`, and active `ai_knowledge_base`.
- * - Calls `gemini-helium` (fallback: `gemini-4-hydrogen` -> `gemini-2.5-flash` -> `gemini-3.5-flash-lite`)
- *   with strict JSON `responseSchema` to extract:
- *     • `new_facts` (ignoring jokes/chatter and strictly filtering out VIP monetary prices!)
- *     • `outdated_fact_ids` (deactivated via `is_active = 0`)
- *     • `problems_to_solve`
- *     • `insights_and_tips`
- * - Persists updates to SQLite, triggers `scheduleNeonSync('ai_daily_learning')`, and delivers a clean
- *   Telegram HTML report to all `config.adminId` (ZERO raw JSON).
+ * - Analyzes the official channel's writing style (Ilyos style profile -> `system_settings.ai_channel_style_profile`).
+ * - Prints each learned fact with its `[#ID]` in the 21:00 report and stores delivered admin message IDs
+ *   so an Admin can simply Reply (`"12 o'chir"`, `"12, 15 kerakmas"`, `"hammasini o'chir"`) to delete unwanted facts!
  */
 const config = require('../config');
 const db = require('../db');
@@ -21,6 +16,14 @@ const { GEMINI_MODEL_CHAIN, callGeminiGenerateContent } = require('./geminiClien
 
 const VALID_CATEGORIES = new Set(['announcement', 'rule', 'faq', 'issue', 'general']);
 const VALID_SOURCES = new Set(['channel', 'group', 'support']);
+const DAILY_REPORT_HOUR_TASHKENT = 21; // 21:00 Asia/Tashkent
+
+function safeInvalidateSupportCache() {
+  try {
+    const { invalidateAiContextCache } = require('./supportAiService');
+    if (typeof invalidateAiContextCache === 'function') invalidateAiContextCache();
+  } catch (e) {}
+}
 
 let learningSchedulerTimer = null;
 let learningInFlight = false;
@@ -89,6 +92,7 @@ function addKnowledgeFact({ category = 'general', factText = '', source = 'chann
   `).run(cat, cleanFact, src);
 
   if (!skipSync) scheduleNeonSync('ai_knowledge_add');
+  safeInvalidateSupportCache();
   return database.prepare('SELECT * FROM ai_knowledge_base WHERE id = ?').get(info.lastInsertRowid);
 }
 
@@ -104,7 +108,229 @@ function deactivateKnowledgeFact(factId, { dbRef = null, skipSync = false } = {}
   if (info.changes > 0 && !skipSync) {
     scheduleNeonSync('ai_knowledge_delete');
   }
+  if (info.changes > 0) safeInvalidateSupportCache();
   return info.changes > 0;
+}
+
+/**
+ * Analyze official channel posts to extract Ilyos's writing style fingerprint
+ * (tone, brevity, emoji habits, Uzbek phrasing, CTA, @efootballleagueuz sign-off).
+ * Stores result in `system_settings` (`ai_channel_style_profile`) & syncs to Neon.
+ */
+async function analyzeChannelWritingStyle({ dbRef = null, skipSync = false, skipGemini = false, fetchImpl = null, sleepImpl = null } = {}) {
+  const database = dbRef || db;
+  let posts = [];
+  try {
+    posts = database.prepare(`
+      SELECT id, chat_title, sender_name, text, date_key
+      FROM community_messages
+      WHERE chat_type = 'channel'
+      ORDER BY id DESC
+      LIMIT 40
+    `).all();
+  } catch (e) {
+    posts = [];
+  }
+
+  if (posts.length === 0) {
+    return { updated: false, postsAnalyzed: 0, profile: db.getChannelStyleProfile(database) };
+  }
+
+  // Deterministic heuristic style profile (fast fallback when Gemini is offline or <3 posts)
+  const sampleTexts = posts.map(p => stripVipPriceFromText(String(p.text || '').trim())).filter(Boolean);
+  const avgLen = Math.round(sampleTexts.reduce((a, t) => a + t.length, 0) / Math.max(1, sampleTexts.length));
+  const usesEmoji = sampleTexts.some(t => /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(t));
+  const usesChannelTag = sampleTexts.some(t => /@efootballleagueuz/i.test(t));
+  const avgLines = Math.max(2, Math.round(sampleTexts.reduce((a, t) => a + t.split(/\r?\n/).filter(Boolean).length, 0) / Math.max(1, sampleTexts.length)));
+
+  let profileText =
+    `Ilyos kanal uslubi (${posts.length} ta post tahlili): ` +
+    `o'rtacha ~${avgLen} belgi va ${avgLines} qator; ` +
+    `${usesEmoji ? 'qisqa aksent emojilar (🔥, ⚽, 🏆, ⏰)' : 'minimal emojilar'}; ` +
+    `ortiqcha cho'zmasdan to'g'ridan-to'g'ri, jonli o'zbekcha sport uslubi` +
+    `${usesChannelTag ? '; oxirida @efootballleagueuz imzosi' : ''}.`;
+
+  if (config.geminiApiKey && !skipGemini && sampleTexts.length >= 2) {
+    try {
+      const payload = {
+        contents: [{
+          role: 'user',
+          parts: [{
+            text: [
+              `Quyida EFOOTBALL SUPERLIGA rasmiy kanali egasi (Ilyos) yozgan oxirgi ${sampleTexts.length} ta kanal posti berilgan.`,
+              `Uning yozish uslubini 4-6 ta qisqa punktda tahlil qilib ber (ohang, gap uzunligi, emoji ishlatishi, o'zbekcha iboralari, murojaat usuli, oxirgi imzo).`,
+              `Maksimal 600 belgi. VIP narxlarini UMUMAN yozma!`,
+              ``,
+              sampleTexts.slice(0, 20).map((t, i) => `Post ${i + 1}:\n${t.slice(0, 420)}`).join('\n---\n')
+            ].join('\n')
+          }]
+        }],
+        generationConfig: {
+          temperature: 0.25,
+          maxOutputTokens: 512
+        }
+      };
+      const res = await callGeminiGenerateContent(payload, {
+        models: ['gemini-2.5-flash', 'gemini-flash-lite-latest', ...GEMINI_MODEL_CHAIN],
+        thinkingBudget: 0,
+        timeoutMs: 12000,
+        recoveryRetries: 0,
+        tag: 'ChannelStyle',
+        fetchImpl: fetchImpl || undefined,
+        sleepImpl: sleepImpl || undefined
+      });
+      const clean = stripVipPriceFromText(String(res.text || '').trim().replace(/^```[a-z]*\s*/i, '').replace(/\s*```$/i, ''));
+      if (clean.length >= 30 && !containsVipPriceLeak(clean)) {
+        profileText = clean.slice(0, 900);
+      }
+    } catch (err) {
+      console.warn('⚠️ [ChannelStyle] Gemini tahlili ishlamadi (heuristik profil saqlanadi):', err.message);
+    }
+  }
+
+  const saved = db.saveChannelStyleProfile(profileText, database);
+  if (!skipSync) scheduleNeonSync('channel_style_profile');
+  safeInvalidateSupportCache();
+  return { updated: true, postsAnalyzed: posts.length, profile: saved };
+}
+
+/**
+ * Handle an Admin Reply directly to a 21:00 Daily AI Learning Report message in Telegram DM.
+ * Allows deleting unwanted learned knowledge facts naturally (e.g. "12 o'chir", "12, 15 kerakmas",
+ * "2-sini o'chir", "hammasini o'chir", or keyword matching).
+ */
+function handleLearningReportAdminReply(adminReplyText, repliedMsgText = '', { adminChatId = '', repliedMsgId = null, dbRef = null, skipSync = false } = {}) {
+  const database = dbRef || db;
+  const replyStr = String(adminReplyText || '').trim();
+  const origStr = String(repliedMsgText || '').trim();
+  if (!replyStr) return { matchedReport: false };
+
+  // 1. Identify whether the replied message is a Daily AI Learning Report
+  let reportRow = null;
+  const msgIdNum = Number(repliedMsgId);
+  if (Number.isFinite(msgIdNum) && msgIdNum > 0) {
+    try {
+      const recent = database.prepare('SELECT * FROM ai_daily_reports ORDER BY created_at DESC LIMIT 14').all();
+      for (const r of recent) {
+        try {
+          const refs = JSON.parse(r.admin_msg_ids_json || '[]');
+          if (Array.isArray(refs) && refs.some(ref => Number(ref.messageId) === msgIdNum && (!adminChatId || String(ref.chatId) === String(adminChatId)))) {
+            reportRow = r;
+            break;
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
+  const looksLikeReportText = /Kunlik\s+AI\s+Bilim\s+va\s+Tahlil\s+Hisoboti/i.test(origStr) || /\[#\d+\]/.test(origStr);
+  if (!reportRow && !looksLikeReportText) {
+    return { matchedReport: false };
+  }
+
+  // Only trigger deletion when admin expresses removal/rejection OR replies with pure IDs (e.g. "#12", "12, 15")
+  const hasDeleteIntent = /\b(o['’`]?chir|olib\s*tashla|kerakmas|kerak\s*emas|xato|noto['’`]?g['’`]?ri|yoqmadi|delete|remove|drop|bekor|hammasini|barchasini)\b/i.test(replyStr)
+    || /^(?:#?\d+[\s,;va]+)*#?\d+$/i.test(replyStr);
+  if (!hasDeleteIntent) {
+    return { matchedReport: false };
+  }
+
+  // Collect fact IDs referenced in this report (from learned_json AND from `[#id]` tags in replied text)
+  const reportFactIds = [];
+  if (reportRow && reportRow.learned_json) {
+    try {
+      const learned = JSON.parse(reportRow.learned_json);
+      if (Array.isArray(learned)) {
+        for (const item of learned) {
+          const fid = parseInt(item?.id, 10);
+          if (Number.isFinite(fid) && fid > 0 && !reportFactIds.includes(fid)) reportFactIds.push(fid);
+        }
+      }
+    } catch (e) {}
+  }
+  const tagRe = /\[#(\d+)\]/g;
+  let tm;
+  while ((tm = tagRe.exec(origStr)) !== null) {
+    const fid = parseInt(tm[1], 10);
+    if (Number.isFinite(fid) && fid > 0 && !reportFactIds.includes(fid)) reportFactIds.push(fid);
+  }
+
+  const idsToDelete = new Set();
+
+  // Mode A: Delete ALL facts from this report ("hammasini o'chir" / "barchasini o'chir")
+  if (/\b(hammasini|barchasini|hammasi|barchasi|all)\b/i.test(replyStr)) {
+    reportFactIds.forEach(id => idsToDelete.add(id));
+  } else {
+    // Mode B: Explicit numbers or ordinals ("12, 15 o'chir", "#12 kerakmas", "1-sini o'chir")
+    const numMatches = replyStr.match(/\d+/g) || [];
+    for (const rawNum of numMatches) {
+      const n = parseInt(rawNum, 10);
+      if (!Number.isFinite(n) || n <= 0) continue;
+      // Direct DB fact ID match if active or present in report
+      const directRow = database.prepare('SELECT id FROM ai_knowledge_base WHERE id = ? AND is_active = 1').get(n);
+      if (directRow && (reportFactIds.length === 0 || reportFactIds.includes(n))) {
+        idsToDelete.add(n);
+      } else if (n >= 1 && n <= reportFactIds.length) {
+        // 1-based ordinal fallback ("1-sini va 2-sini o'chir")
+        idsToDelete.add(reportFactIds[n - 1]);
+      } else if (directRow) {
+        idsToDelete.add(n);
+      }
+    }
+
+    // Mode C: Keyword overlap fallback ("falonchi haqidagi gapni o'chir")
+    if (idsToDelete.size === 0 && reportFactIds.length > 0) {
+      const stopWords = new Set(['ochir', 'olib', 'tashla', 'kerakmas', 'kerak', 'emas', 'xato', 'notogri', 'yoqmadi', 'buni', 'shuni', 'haqidagi', 'gapni', 'bilimni', 'faktni', 'delete', 'remove']);
+      const queryWords = replyStr
+        .toLowerCase()
+        .replace(/['’`‘ʼ]/g, '')
+        .split(/[^a-z0-9\u0400-\u04FF]+/i)
+        .filter(w => w.length >= 4 && !stopWords.has(w));
+
+      if (queryWords.length > 0) {
+        for (const fid of reportFactIds) {
+          const row = database.prepare('SELECT id, fact_text FROM ai_knowledge_base WHERE id = ? AND is_active = 1').get(fid);
+          if (!row) continue;
+          const fLow = String(row.fact_text || '').toLowerCase().replace(/['’`‘ʼ]/g, '');
+          if (queryWords.some(qw => fLow.includes(qw))) {
+            idsToDelete.add(row.id);
+          }
+        }
+      }
+    }
+  }
+
+  const deletedFacts = [];
+  for (const fid of idsToDelete) {
+    const row = database.prepare('SELECT id, fact_text FROM ai_knowledge_base WHERE id = ? AND is_active = 1').get(fid);
+    if (!row) continue;
+    const ok = deactivateKnowledgeFact(fid, { dbRef: database, skipSync: true });
+    if (ok) deletedFacts.push(row);
+  }
+
+  if (deletedFacts.length > 0) {
+    if (!skipSync) scheduleNeonSync('ai_knowledge_reply_delete');
+    safeInvalidateSupportCache();
+    const listHtml = deletedFacts.map(f => `• <b>[#${f.id}]</b> ${escapeHtml(f.fact_text)}`).join('\n');
+    return {
+      matchedReport: true,
+      deletedCount: deletedFacts.length,
+      deletedFacts,
+      htmlReply:
+        `🗑 <b>${deletedFacts.length} ta bilim AI bazasidan o'chirildi!</b>\n\n` +
+        `${listHtml}\n\n` +
+        `<i>Kesh yangilandi — bot endi bu ma'lumotlardan foydalanmaydi.</i>`
+    };
+  }
+
+  return {
+    matchedReport: true,
+    deletedCount: 0,
+    deletedFacts: [],
+    htmlReply:
+      `ℹ️ O'chiriladigan faol bilim raqami topilmadi.\n` +
+      `Namuna: hisobotdagi qavs ichidagi raqamni yozing — masalan <code>12 o'chir</code> yoki <code>hammasini o'chir</code>.`
+  };
 }
 
 function getLearningOverview(dbRef = null) {
@@ -294,7 +520,7 @@ function buildFallbackLearningExtraction({ channelMsgs, supportTickets }) {
   };
 }
 
-function buildAdminHtmlReport({ label, chCount, grCount, supCount, addedFacts, deactivatedCount, problems, insights, totalFacts }) {
+function buildAdminHtmlReport({ label, chCount, grCount, supCount, addedFacts, deactivatedCount, problems, insights, totalFacts, styleUpdated = false }) {
   const isEmptyDay = chCount === 0 && grCount === 0 && supCount === 0;
   if (isEmptyDay) {
     return (
@@ -305,13 +531,13 @@ function buildAdminHtmlReport({ label, chCount, grCount, supCount, addedFacts, d
 
   const parts = [
     `🧠 <b>Kunlik AI Bilim va Tahlil Hisoboti (${escapeHtml(label)})</b>`,
-    `📊 O'rganildi: Kanal (<b>${chCount}</b>) • Guruh (<b>${grCount}</b>) • Support (<b>${supCount}</b>)`
+    `📊 O'rganildi: Kanal (<b>${chCount}</b>) • Guruh (<b>${grCount}</b>) • Support (<b>${supCount}</b>)${styleUpdated ? ' • ✍️ Kanal uslubi yangilandi' : ''}`
   ];
 
-  // Learned facts section
+  // Learned facts section (every fact displays its [#ID] for instant Admin Reply deletion!)
   const learnedTitle = `📚 <b>Bugun nimalarni o'rgandim (+${addedFacts.length} ta yangi bilim${deactivatedCount > 0 ? `, ${deactivatedCount} ta eskirgani yangilandi` : ''}):</b>`;
   if (addedFacts.length > 0) {
-    const lines = addedFacts.slice(0, 10).map(f => `• ${escapeHtml(f.fact_text)}`).join('\n');
+    const lines = addedFacts.slice(0, 12).map(f => `• <b>[#${f.id}]</b> ${escapeHtml(f.fact_text)}`).join('\n');
     parts.push(`${learnedTitle}\n${lines}`);
   } else {
     parts.push(`${learnedTitle}\n• Yangi muhim turnir fakti aniqlanmadi (bilim bazasi dolzarb: <b>${totalFacts} ta fakt</b>).`);
@@ -332,7 +558,11 @@ function buildAdminHtmlReport({ label, chCount, grCount, supCount, addedFacts, d
     const lines = insights.slice(0, 6).map(i => `• ${escapeHtml(i)}`).join('\n');
     parts.push(`${tipsTitle}\n${lines}`);
   } else {
-    parts.push(`${tipsTitle}\n• Jami faol bilim bazasi: <b>${totalFacts} ta fakt</b> — ertadan barcha o'yinchilarga Support AI orqali qo'llaniladi.`);
+    parts.push(`${tipsTitle}\n• Jami faol bilim bazasi: <b>${totalFacts} ta fakt</b> — barcha o'yinchilarga AI orqali qo'llaniladi.`);
+  }
+
+  if (addedFacts.length > 0) {
+    parts.push(`↩️ <i>Yoqmagan bilimni o'chirish uchun shu xabarga <b>Reply</b> qilib raqamini yozing (masalan: <code>${addedFacts[0].id} o'chir</code> yoki <code>hammasini o'chir</code>).</i>`);
   }
 
   return parts.join('\n\n').slice(0, 3950);
@@ -360,7 +590,7 @@ async function runDailyAiLearning({
     const database = dbRef || db;
     const tk = getTashkentNow();
     const targetDate = dateKey || tk.dateKey;
-    const label = trigger === 'scheduled' ? '22:00' : `Qo'lda • ${tk.timeLabel}`;
+    const label = trigger === 'scheduled' ? '21:00' : `Qo'lda • ${tk.timeLabel}`;
 
     // Prune messages older than 14 days
     if (!dbRef && typeof db.pruneOldCommunityMessages === 'function') {
@@ -372,7 +602,7 @@ async function runDailyAiLearning({
       FROM community_messages
       WHERE date_key = ?
       ORDER BY id ASC
-      LIMIT 300
+      LIMIT 400
     `).all(targetDate);
 
     const channelMsgs = communityRows.filter(r => r.chat_type === 'channel');
@@ -456,6 +686,15 @@ async function runDailyAiLearning({
     });
     tx();
 
+    // Auto-refresh Ilyos Channel Writing Style whenever channel posts exist
+    let styleUpdated = false;
+    if (chCount > 0 && !mockAiResult) {
+      try {
+        const stRes = await analyzeChannelWritingStyle({ dbRef: database, skipSync: true });
+        styleUpdated = Boolean(stRes?.updated);
+      } catch (e) {}
+    }
+
     const totalFacts = listActiveKnowledge(200, database).length;
     const reportHtml = buildAdminHtmlReport({
       label,
@@ -466,7 +705,8 @@ async function runDailyAiLearning({
       deactivatedCount,
       problems,
       insights,
-      totalFacts
+      totalFacts,
+      styleUpdated
     });
 
     // Save daily report in ai_daily_reports (idempotent per date_key)
@@ -487,22 +727,36 @@ async function runDailyAiLearning({
       reportHtml
     );
 
-    if (!skipSync) {
-      scheduleNeonSync('ai_daily_learning');
-    }
-
     let delivered = 0;
+    const adminMsgRefs = [];
     if (notifyAdmins && Array.isArray(config.adminId) && config.adminId.length > 0) {
       for (const adminId of config.adminId) {
         if (!adminId) continue;
         try {
-          await sendTelegramNotification(adminId, reportHtml);
-          delivered += 1;
+          const sentRes = await sendTelegramNotification(adminId, reportHtml);
+          if (sentRes?.sent || sentRes?.simulated) {
+            delivered += 1;
+            if (sentRes.messageId) {
+              adminMsgRefs.push({ chatId: String(sentRes.chatId || adminId), messageId: Number(sentRes.messageId) });
+            }
+          }
         } catch (err) {
           console.warn(`⚠️ [AILearning] Admin ${adminId} ga hisobot yuborilmadi:`, err.message);
         }
       }
     }
+
+    if (adminMsgRefs.length > 0) {
+      try {
+        database.prepare('UPDATE ai_daily_reports SET admin_msg_ids_json = ? WHERE date_key = ?')
+          .run(JSON.stringify(adminMsgRefs), targetDate);
+      } catch (e) {}
+    }
+
+    if (!skipSync) {
+      scheduleNeonSync('ai_daily_learning');
+    }
+    safeInvalidateSupportCache();
 
     return {
       success: true,
@@ -518,6 +772,7 @@ async function runDailyAiLearning({
       addedFacts,
       problems,
       insights,
+      styleUpdated,
       reportHtml,
       deliveredToAdmins: delivered,
       message: totalMessages === 0
@@ -530,17 +785,17 @@ async function runDailyAiLearning({
 }
 
 /**
- * Automatic daily 22:00 Asia/Tashkent check (strictly once per date_key via ai_daily_reports).
+ * Automatic daily 21:00 Asia/Tashkent check (strictly once per date_key via ai_daily_reports).
  */
 async function checkScheduledAiLearning() {
   try {
     const tk = getTashkentNow();
-    if (tk.hour !== 22 || tk.minute < 0 || tk.minute >= 15) return;
+    if (tk.hour !== DAILY_REPORT_HOUR_TASHKENT || tk.minute < 0 || tk.minute >= 15) return;
 
     const alreadyRan = db.prepare('SELECT date_key FROM ai_daily_reports WHERE date_key = ?').get(tk.dateKey);
     if (alreadyRan) return;
 
-    console.log(`🧠 [AILearning] 22:00 Toshkent vaqti — kunlik AI bilim o'rganish va tahlil boshlandi (${tk.dateKey})...`);
+    console.log(`🧠 [AILearning] 21:00 Toshkent vaqti — kunlik AI bilim o'rganish va tahlil boshlandi (${tk.dateKey})...`);
     await runDailyAiLearning({ trigger: 'scheduled', dateKey: tk.dateKey, notifyAdmins: true });
   } catch (err) {
     console.error('⚠️ [AILearning] Scheduler error:', err.message);
@@ -555,16 +810,19 @@ function startAiLearningScheduler() {
   if (typeof learningSchedulerTimer.unref === 'function') {
     learningSchedulerTimer.unref();
   }
-  console.log('🧠 [AILearning] Har kuni soat 22:00 da (Toshkent vaqti) avtomatik AI o\'rganish va hisobot yoqildi.');
+  console.log('🧠 [AILearning] Har kuni soat 21:00 da (Toshkent vaqti) avtomatik AI o\'rganish va hisobot yoqildi.');
   return learningSchedulerTimer;
 }
 
 module.exports = {
   GEMINI_MODEL_CHAIN,
+  DAILY_REPORT_HOUR_TASHKENT,
   getTashkentNow,
   listActiveKnowledge,
   addKnowledgeFact,
   deactivateKnowledgeFact,
+  analyzeChannelWritingStyle,
+  handleLearningReportAdminReply,
   getLearningOverview,
   runDailyAiLearning,
   checkScheduledAiLearning,

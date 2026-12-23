@@ -472,6 +472,17 @@ function initSchema() {
       learned_json TEXT DEFAULT '[]',
       issues_json TEXT DEFAULT '[]',
       report_text TEXT DEFAULT '',
+      admin_msg_ids_json TEXT DEFAULT '[]',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_skills (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      trigger_hint TEXT DEFAULT '',
+      instructions TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT DEFAULT '',
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -558,6 +569,7 @@ function initSchema() {
 
     addColumnIfMissing('matches', 'home_postpone_req', 'INTEGER NOT NULL DEFAULT 0');
     addColumnIfMissing('matches', 'away_postpone_req', 'INTEGER NOT NULL DEFAULT 0');
+    addColumnIfMissing('ai_daily_reports', 'admin_msg_ids_json', "TEXT DEFAULT '[]'");
     addColumnIfMissing('matches', 'reminded16_at', 'TEXT DEFAULT NULL');
     addColumnIfMissing('matches', 'reminded18_at', 'TEXT DEFAULT NULL');
     addColumnIfMissing('matches', 'reminded21_at', 'TEXT DEFAULT NULL');
@@ -996,6 +1008,78 @@ function logCommunityMessage({ chatId, chatType = 'group', chatTitle = '', sende
   }
 }
 
+function stripVipPricesForStorage(text = '') {
+  return String(text || '')
+    .replace(/(10[\s\u00A0,.]?000|20[\s\u00A0,.]?000|29[\s\u00A0,.]?000|49[\s\u00A0,.]?000)\s*(so['’`]?m|som|uzs|kgs|руб)/gi, '(admin orqali)')
+    .trim();
+}
+
+function listAiSkills({ activeOnly = false, dbRef = null } = {}) {
+  const database = dbRef || db;
+  try {
+    const sql = activeOnly
+      ? 'SELECT * FROM ai_skills WHERE is_active = 1 ORDER BY id ASC'
+      : 'SELECT * FROM ai_skills ORDER BY id DESC';
+    return database.prepare(sql).all();
+  } catch (e) {
+    return [];
+  }
+}
+
+function addAiSkill({ name = '', triggerHint = '', instructions = '', createdBy = '', dbRef = null } = {}) {
+  const database = dbRef || db;
+  const cleanName = stripVipPricesForStorage(name).slice(0, 100);
+  const cleanTrigger = stripVipPricesForStorage(triggerHint).slice(0, 200);
+  const cleanInst = stripVipPricesForStorage(instructions).slice(0, 2000);
+  if (cleanName.length < 2 || cleanInst.length < 6) {
+    throw new Error("Skill nomi (kamida 2 belgi) va ko'rsatmasi (kamida 6 belgi) kiritilishi shart.");
+  }
+  const info = database.prepare(`
+    INSERT INTO ai_skills (name, trigger_hint, instructions, is_active, created_by, created_at)
+    VALUES (?, ?, ?, 1, ?, CURRENT_TIMESTAMP)
+  `).run(cleanName, cleanTrigger, cleanInst, String(createdBy || '').trim().slice(0, 60));
+  return database.prepare('SELECT * FROM ai_skills WHERE id = ?').get(info.lastInsertRowid);
+}
+
+function toggleAiSkill(skillId, isActive, dbRef = null) {
+  const database = dbRef || db;
+  const id = parseInt(skillId, 10);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const val = isActive ? 1 : 0;
+  const info = database.prepare('UPDATE ai_skills SET is_active = ? WHERE id = ?').run(val, id);
+  if (info.changes === 0) return null;
+  return database.prepare('SELECT * FROM ai_skills WHERE id = ?').get(id);
+}
+
+function deleteAiSkill(skillId, dbRef = null) {
+  const database = dbRef || db;
+  const id = parseInt(skillId, 10);
+  if (!Number.isFinite(id) || id <= 0) return false;
+  const info = database.prepare('DELETE FROM ai_skills WHERE id = ?').run(id);
+  return info.changes > 0;
+}
+
+function getChannelStyleProfile(dbRef = null) {
+  const database = dbRef || db;
+  try {
+    const row = database.prepare("SELECT value FROM system_settings WHERE key = 'ai_channel_style_profile'").get();
+    return row && row.value ? String(row.value).trim() : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function saveChannelStyleProfile(profileText = '', dbRef = null) {
+  const database = dbRef || db;
+  const clean = stripVipPricesForStorage(profileText).slice(0, 1200);
+  if (!clean) return '';
+  database.prepare(`
+    INSERT INTO system_settings (key, value) VALUES ('ai_channel_style_profile', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(clean);
+  return clean;
+}
+
 initSchema();
 backfillBotUsersFromParticipants();
 pruneOldCommunityMessages(14);
@@ -1024,5 +1108,11 @@ db.setGroupModerationEnabled = setGroupModerationEnabled;
 db.logSystemError = logSystemError;
 db.logCommunityMessage = logCommunityMessage;
 db.pruneOldCommunityMessages = pruneOldCommunityMessages;
+db.listAiSkills = listAiSkills;
+db.addAiSkill = addAiSkill;
+db.toggleAiSkill = toggleAiSkill;
+db.deleteAiSkill = deleteAiSkill;
+db.getChannelStyleProfile = getChannelStyleProfile;
+db.saveChannelStyleProfile = saveChannelStyleProfile;
 
 module.exports = db;

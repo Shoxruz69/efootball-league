@@ -175,7 +175,12 @@ const TABLES_CONFIG = [
   {
     name: 'ai_daily_reports',
     pk: 'date_key',
-    cols: ['date_key', 'messages_count', 'learned_json', 'issues_json', 'report_text', 'created_at']
+    cols: ['date_key', 'messages_count', 'learned_json', 'issues_json', 'report_text', 'admin_msg_ids_json', 'created_at']
+  },
+  {
+    name: 'ai_skills',
+    pk: 'id',
+    cols: ['id', 'name', 'trigger_hint', 'instructions', 'is_active', 'created_by', 'created_at']
   }
 ];
 
@@ -549,9 +554,21 @@ const PG_SCHEMA_SQL = `
     learned_json TEXT DEFAULT '[]',
     issues_json TEXT DEFAULT '[]',
     report_text TEXT DEFAULT '',
+    admin_msg_ids_json TEXT DEFAULT '[]',
     created_at TEXT
   );
 
+  CREATE TABLE IF NOT EXISTS ai_skills (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    trigger_hint TEXT DEFAULT '',
+    instructions TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_by TEXT DEFAULT '',
+    created_at TEXT
+  );
+
+  ALTER TABLE ai_daily_reports ADD COLUMN IF NOT EXISTS admin_msg_ids_json TEXT DEFAULT '[]';
   ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS admin_msg_ids_json TEXT DEFAULT '[]';
 
   ALTER TABLE leagues ADD COLUMN IF NOT EXISTS round_completed INTEGER NOT NULL DEFAULT 0;

@@ -507,8 +507,8 @@ async function runTests() {
 
   console.log('✅ Test 9: AI natija kiritish (yopiq tur rad etildi, finished/submitted rad etildi, ochiq tur submitted + skrinshot, UZ & PT-BR) muvaffaqiyatli o‘tdi');
 
-  // Test 10: AI Daily Learning & Knowledge Base (new facts, outdated deactivation, VIP price block, empty day & rich report)
-  console.log('\n▶ Test 10: AI Kunlik O\'rganish va Bilim Bazasi (22:00 hisobot) tekshirilmoqda...');
+  // Test 10: AI Daily Learning & Knowledge Base (new facts, outdated deactivation, VIP price block, empty day & rich 21:00 report)
+  console.log('\n▶ Test 10: AI Kunlik O\'rganish va Bilim Bazasi (21:00 hisobot) tekshirilmoqda...');
   // 10a. Seed an old fact that will be marked outdated
   const oldFact = addKnowledgeFact({
     category: 'announcement',
@@ -570,7 +570,7 @@ async function runTests() {
   assert.strictEqual(learningRes.grCount, 1);
   assert.strictEqual(learningRes.addedCount, 1, 'Faqat 1 ta haqiqiy fakt qo‘shilishi, VIP narxli fakt filtrlanishi kerak');
   assert.strictEqual(learningRes.deactivatedCount, 1, 'Eskirgan fakt is_active=0 bo‘lishi kerak');
-  assert.ok(learningRes.reportHtml.includes('Kunlik AI Bilim va Tahlil Hisoboti (22:00)'));
+  assert.ok(learningRes.reportHtml.includes('Kunlik AI Bilim va Tahlil Hisoboti (21:00)'));
   assert.ok(!learningRes.reportHtml.includes('10 000'), 'Hisobotda ham VIP narxi chiqmasligi shart');
 
   const activeNow = listActiveKnowledge(50, db);
@@ -579,7 +579,7 @@ async function runTests() {
 
   const savedDaily = db.prepare('SELECT * FROM ai_daily_reports WHERE date_key = ?').get('2026-12-21');
   assert(savedDaily && savedDaily.messages_count === 2);
-  console.log('✅ Test 10: AI Kunlik O\'rganish (yangi faktlar, eskirganini o‘chirish, VIP narx filtri, 22:00 hisobot) muvaffaqiyatli o‘tdi');
+  console.log('✅ Test 10: AI Kunlik O\'rganish (yangi faktlar, eskirganini o‘chirish, VIP narx filtri, 21:00 hisobot) muvaffaqiyatli o‘tdi');
 
   // Test 11: Telegram Inline Keyboard Button Safety (prevents BUTTON_TYPE_INVALID in groups/channels)
   console.log('\n▶ Test 11: Telegram tugma formati (BUTTON_TYPE_INVALID himoyasi) tekshirilmoqda...');
@@ -1692,6 +1692,211 @@ async function runTests() {
   });
   assert.strictEqual(longCheck.keptCandidate, false, '450 belgidan uzun post rad etilib qisqa shablonga qaytishi kerak');
   console.log(`✅ Test 31: MOTW (${motwPlain.length} belgi) va Round Recap (${recapPlain.length} belgi, ${recapLinesCount} qator) qat'iy <= 450 belgi formatda tasdiqlandi`);
+
+  // ====================================================================
+  // TEST 32: NATURAL GROUP TRIGGERS (HEY PES + REPLY + SILENT CHAT)
+  // ====================================================================
+  console.log('\n▶ Test 32: Guruhda slashsiz "Hey pes" + Reply + jim rejim tekshirilmoqda...');
+  const {
+    parseGroupAiTrigger,
+    tryInstantFastPath,
+    getCachedSharedContext,
+    invalidateAiContextCache,
+    buildPlayerContext
+  } = require('../server/services/supportAiService');
+
+  const g1 = parseGroupAiTrigger('Hey pes bugun kim bilan o‘ynayman?', { botUsername: 'Efootbal_League_bot' });
+  assert.strictEqual(g1.matched, true);
+  assert.strictEqual(g1.triggerType, 'hey_pes');
+  assert.strictEqual(g1.query, 'bugun kim bilan o‘ynayman?');
+
+  const g2 = parseGroupAiTrigger('salom pes, dedlayn soat nechada?');
+  assert.strictEqual(g2.matched, true);
+  assert.strictEqual(g2.triggerType, 'hey_pes');
+  assert(g2.query.includes('dedlayn'));
+
+  const g3 = parseGroupAiTrigger('pes aka qoidalar qanaqa');
+  assert.strictEqual(g3.matched, true);
+
+  const g4 = parseGroupAiTrigger('@Efootbal_League_bot jadvalda nechanchi o‘rindaman?', { botUsername: 'Efootbal_League_bot' });
+  assert.strictEqual(g4.matched, true);
+  assert.strictEqual(g4.triggerType, 'mention');
+
+  const g5 = parseGroupAiTrigger('ha rahmat, keyingisi qachon?', { isReplyToBot: true });
+  assert.strictEqual(g5.matched, true);
+  assert.strictEqual(g5.triggerType, 'reply_to_bot');
+
+  const gSilent = parseGroupAiTrigger('Assalomu alaykum bolalar bugun 22:00 da kim bor?', { botUsername: 'Efootbal_League_bot', isReplyToBot: false });
+  assert.strictEqual(gSilent.matched, false, 'Oddiy guruh suhbatida bot jim qolishi shart');
+  console.log('✅ Test 32: Hey pes, salom pes, pes aka, @mention, Reply-to-bot va oddiy chatda jim qolish tasdiqlandi');
+
+  // ====================================================================
+  // TEST 33: 0.2s INSTANT FAST-PATH + 5-MIN RAM CACHE
+  // ====================================================================
+  console.log('\n▶ Test 33: 0.2s Instant Fast-Path va 5 daqiqalik RAM kesh tekshirilmoqda...');
+  invalidateAiContextCache();
+  const c1 = getCachedSharedContext('uz');
+  assert(typeof c1.rulesText === 'string' && c1.rulesText.length > 50, 'RAM kesh qoidalarni yuklashi kerak');
+  const c2 = getCachedSharedContext('uz');
+  assert(c2.cacheAgeMs >= 0 && c2.cacheAgeMs < 5000, '5 daqiqalik RAM kesh xotiradan qaytishi kerak');
+
+  const fpGreet = tryInstantFastPath('999000111', 'Salom', { lang: 'uz', isGroup: false });
+  assert(fpGreet && fpGreet.fastPath === true && fpGreet.skill === 'greeting');
+
+  const fpRules = tryInstantFastPath('999000111', 'qoidalar', { lang: 'uz', isGroup: false });
+  assert(fpRules && fpRules.fastPath === true && fpRules.reply.includes('10 minut'));
+  assert(!/10\s*000|20\s*000/.test(fpRules.reply), 'Fast-path qoidalarida VIP narxi chiqmasligi shart');
+
+  const fpSlots = tryInstantFastPath('999000111', "bo'sh joy bormi?", { lang: 'uz', isGroup: false });
+  assert(fpSlots && fpSlots.fastPath === true && fpSlots.skill === 'vacant_slots');
+
+  const fpChamps = tryInstantFastPath('999000111', 'amaldagi chempionlar kim?', { lang: 'uz', isGroup: false });
+  assert(fpChamps && fpChamps.fastPath === true && fpChamps.skill === 'hall_of_champions');
+
+  // Disputes MUST bypass fast-path so Vision/Admin Judge handles them
+  const fpDispute = tryInstantFastPath('999000111', 'Raqibim javob bermayapti texnik g‘alaba bering', { lang: 'uz', isGroup: false });
+  assert.strictEqual(fpDispute, null, 'Nizo/texnik win savollari fast-path dan o‘tib Gemini Sudyaga tushishi kerak');
+  console.log('✅ Test 33: Instant Fast-Path (0ms DB javoblar, 0 VIP narx, nizo chetlab o‘tish) va 5-daq RAM kesh tasdiqlandi');
+
+  // ====================================================================
+  // TEST 34: 21:00 LEARNING, ADMIN REPLY DELETE & ILYOS CHANNEL STYLE
+  // ====================================================================
+  console.log('\n▶ Test 34: 21:00 AI o‘rganish, Admin Reply orqali o‘chirish va Ilyos kanal uslubi tekshirilmoqda...');
+  const {
+    DAILY_REPORT_HOUR_TASHKENT,
+    analyzeChannelWritingStyle,
+    handleLearningReportAdminReply
+  } = require('../server/services/aiLearningService');
+  assert.strictEqual(DAILY_REPORT_HOUR_TASHKENT, 21, 'Kunlik hisobot 21:00 Toshkent vaqtida bo‘lishi shart');
+
+  const fBad = addKnowledgeFact({
+    category: 'general',
+    factText: 'Sinov noto‘g‘ri fakt: ertaga hamma o‘yinlar bekor qilinadi',
+    source: 'group',
+    dbRef: db,
+    skipSync: true
+  });
+  assert(fBad && fBad.id > 0);
+  const fakeReportText = `🧠 Kunlik AI Bilim va Tahlil Hisoboti (21:00)\n\n• [#${fBad.id}] ${fBad.fact_text}`;
+  const repDelRes = handleLearningReportAdminReply(`${fBad.id} o'chir, kerakmas`, fakeReportText, {
+    dbRef: db,
+    skipSync: true
+  });
+  assert.strictEqual(repDelRes.matchedReport, true);
+  assert.strictEqual(repDelRes.deletedCount, 1);
+  const afterDel = db.prepare('SELECT is_active FROM ai_knowledge_base WHERE id = ?').get(fBad.id);
+  assert.strictEqual(afterDel.is_active, 0, 'Admin Reply bilan ko‘rsatilgan bilim is_active=0 bo‘lishi shart');
+
+  // Channel style analysis (Ilyos style) from channel messages
+  db.exec('CREATE TABLE IF NOT EXISTS system_settings (key TEXT PRIMARY KEY, value TEXT);');
+  db.prepare(`
+    INSERT INTO community_messages (chat_id, chat_type, chat_title, sender_name, text, date_key)
+    VALUES
+      ('-100111', 'channel', 'EFOOTBALL SUPERLIGA', 'Ilyos', '🔥 15-tur boshlandi! Hammaga omad, 23:30 gacha o‘ynab qo‘yinglar ⚽ @efootballleagueuz', '2026-12-23'),
+      ('-100111', 'channel', 'EFOOTBALL SUPERLIGA', 'Ilyos', '🏆 Bugungi markaziy o‘yin juda qizg‘in bo‘ladi! Kim yutadi? @efootballleagueuz', '2026-12-23')
+  `).run();
+  const prodDb = require('../server/db');
+  const styleRes = await analyzeChannelWritingStyle({ dbRef: db, skipSync: true, skipGemini: true });
+  assert.strictEqual(styleRes.updated, true);
+  assert(styleRes.postsAnalyzed >= 2);
+  assert(styleRes.profile.includes('@efootballleagueuz') || styleRes.profile.length > 30);
+  const storedStyle = prodDb.getChannelStyleProfile(db);
+  assert.strictEqual(storedStyle, styleRes.profile, 'Kanal uslubi system_settings ga saqlanishi shart');
+  console.log(`✅ Test 34: 21:00 jadval, Admin Reply bilan bilim o‘chirish (#${fBad.id}) va Ilyos kanal uslubi tahlili tasdiqlandi`);
+
+  // ====================================================================
+  // TEST 35 & 36: ADMIN BOSS AI (CONFIRM FLOW) + DYNAMIC LIVE AI SKILLS
+  // ====================================================================
+  console.log('\n▶ Test 35-36: Admin Boss AI (✅ Tasdiqlash / ❌ Bekor qilish) va Dinamik Jonli Skill (ai_skills) tekshirilmoqda...');
+  const {
+    detectAdminBossIntent,
+    planAdminBossAction,
+    executeAdminBossAction
+  } = require('../server/services/adminBossAiService');
+
+  aiDb.exec(`
+    CREATE TABLE IF NOT EXISTS ai_skills (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      trigger_hint TEXT DEFAULT '',
+      instructions TEXT NOT NULL,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      created_by TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+    CREATE TABLE IF NOT EXISTS system_settings (key TEXT PRIMARY KEY, value TEXT);
+  `);
+  try { aiDb.exec("ALTER TABLE leagues ADD COLUMN round_locks_json TEXT DEFAULT '{}'"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE leagues ADD COLUMN round_completed INTEGER DEFAULT 0"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE leagues ADD COLUMN updated_at TEXT DEFAULT NULL"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE participants ADD COLUMN penalty_points INTEGER DEFAULT 0"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE participants ADD COLUMN tech_losses INTEGER DEFAULT 0"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE matches ADD COLUMN home_confirmed INTEGER DEFAULT 0"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE matches ADD COLUMN away_confirmed INTEGER DEFAULT 0"); } catch (e) {}
+  try { aiDb.exec("ALTER TABLE matches ADD COLUMN dispute_reason TEXT DEFAULT NULL"); } catch (e) {}
+
+  // 35A: Boss AI Match Score Override requires confirmation, then updates DB
+  const bossCmd = 'A liga 6-turda Real Madrid 4-1 Inter Milan yoz';
+  assert.strictEqual(detectAdminBossIntent(bossCmd), true);
+  const scorePlan = await planAdminBossAction('6876312568', bossCmd, { dbRef: aiDb, skipGemini: true, skipSync: true });
+  assert.strictEqual(scorePlan.handled, true);
+  assert.strictEqual(scorePlan.requiresConfirm, true);
+  assert(scorePlan.pendingToken && scorePlan.htmlReply.includes('4 : 1'));
+
+  // Non-creator admin CANNOT confirm another admin's pending action
+  const wrongAdminExec = await executeAdminBossAction(scorePlan.pendingToken, '103037146', { dbRef: aiDb, skipSync: true, skipSideEffects: true });
+  assert.strictEqual(wrongAdminExec.ok, false);
+
+  const scoreExec = await executeAdminBossAction(scorePlan.pendingToken, '6876312568', { dbRef: aiDb, skipSync: true, skipSideEffects: true });
+  assert.strictEqual(scoreExec.ok, true);
+  const updatedMatch = aiDb.prepare('SELECT home_score, away_score, status FROM matches WHERE id = ?').get(mUnplayed1);
+  assert.strictEqual(updatedMatch.home_score, 4);
+  assert.strictEqual(updatedMatch.away_score, 1);
+  assert.strictEqual(updatedMatch.status, 'finished');
+
+  // 35B: Boss AI Round Advance (6 -> 7)
+  const roundPlan = await planAdminBossAction('6876312568', "A ligani keyingi turga o'tkaz", { dbRef: aiDb, skipGemini: true, skipSync: true });
+  assert.strictEqual(roundPlan.requiresConfirm, true);
+  const roundExec = await executeAdminBossAction(roundPlan.pendingToken, '6876312568', { dbRef: aiDb, skipSync: true, skipSideEffects: true });
+  assert.strictEqual(roundExec.ok, true);
+  const lgAfterNext = aiDb.prepare('SELECT current_round FROM leagues WHERE id = ?').get(aiLeagueId);
+  assert.strictEqual(lgAfterNext.current_round, 7);
+
+  // 35C: Boss AI Channel Post in Ilyos Style (VIP price sanitized)
+  const postPlan = await planAdminBossAction('6876312568', "kanalga post yoz: Ertaga 21:00 da qur'a bo'ladi!", { dbRef: aiDb, skipGemini: true, skipSync: true });
+  assert.strictEqual(postPlan.requiresConfirm, true);
+  assert(postPlan.htmlReply.includes('qur'));
+
+  // 36: Dynamic Live Skill Loader (`ai_skills`) -> Plan -> Confirm -> Stored -> Listed -> Deleted
+  const skillCmd = "Yangi skill qo'sh: Nomi: Puskas qoidasi | Qachon: puskas, gol video | Qoida: Puskas videosi 20 soniyadan qisqa bo'lishi kerak va Profil bo'limidan yuklanadi.";
+  assert.strictEqual(detectAdminBossIntent(skillCmd), true);
+  const skillPlan = await planAdminBossAction('6876312568', skillCmd, { dbRef: aiDb, skipGemini: true, skipSync: true });
+  assert.strictEqual(skillPlan.handled, true);
+  assert.strictEqual(skillPlan.requiresConfirm, true);
+  const skillExec = await executeAdminBossAction(skillPlan.pendingToken, '6876312568', { dbRef: aiDb, skipSync: true, skipSideEffects: true });
+  assert.strictEqual(skillExec.ok, true);
+  const activeSkills = prodDb.listAiSkills({ activeOnly: true, dbRef: aiDb });
+  assert.strictEqual(activeSkills.length, 1);
+  assert.strictEqual(activeSkills[0].name, 'Puskas qoidasi');
+
+  const listPlan = await planAdminBossAction('6876312568', 'skillar', { dbRef: aiDb, skipGemini: true, skipSync: true });
+  assert.strictEqual(listPlan.handled, true);
+  assert.strictEqual(listPlan.requiresConfirm, false);
+  assert(listPlan.htmlReply.includes('Puskas qoidasi'));
+
+  // Also test real db.js `ai_skills` table + prompt injection via buildPlayerContext
+  const liveSk = prodDb.addAiSkill({
+    name: 'Test Live Skill',
+    triggerHint: 'maxsus_sinov',
+    instructions: 'Foydalanuvchiga har doim samimiy javob ber.',
+    createdBy: '6876312568'
+  });
+  invalidateAiContextCache();
+  const ctxWithSkill = buildPlayerContext('999000111', 'uz', 'maxsus_sinov');
+  assert(ctxWithSkill.contextBlock.includes('Test Live Skill'), 'Jonli ai_skills avtomatik AI system kontekstiga tushishi shart');
+  prodDb.deleteAiSkill(liveSk.id);
+  invalidateAiContextCache();
+  console.log('✅ Test 35-36: Admin Boss AI (hisob, keyingi tur, kanal posti, tasdiqlash qulfi) va Jonli ai_skills yuklash tasdiqlandi');
 
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');

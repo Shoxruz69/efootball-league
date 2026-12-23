@@ -14,7 +14,8 @@ const db = require('../db');
 const { getUserLang } = require('./i18n');
 const { findUserParticipant, getUserVipStatus } = require('./leagueHelper');
 const { listVacantSlots } = require('./slotService');
-const { VIP_REWARDS_TEXT, VIP_REWARDS_TEXT_EN, VIP_REWARDS_TEXT_PT } = require('./titlesService');
+const { VIP_REWARDS_TEXT, VIP_REWARDS_TEXT_EN, VIP_REWARDS_TEXT_PT, listReigningTitles } = require('./titlesService');
+const { calculateStandings } = require('./fixtureGenerator');
 const { scheduleNeonSync } = require('./neonSync');
 const { escapeHtml, notifyBothPlayersOfResult, sendTelegramNotification, createAppButton } = require('./botNotifier');
 const { isRoundLockedForLeague } = require('./roundManager');
@@ -23,6 +24,7 @@ const { GEMINI_MODEL_CHAIN, callGeminiGenerateContent } = require('./geminiClien
 const {
   detectAnalyticsIntent,
   buildAnalyticsContextForPlayer,
+  calculateQualificationPath,
   updateTrustScore
 } = require('./aiAnalyticsService');
 const { getLeagueRecords } = require('./aiMediaService');
@@ -32,9 +34,95 @@ const DAILY_LIMIT = 20;
 const HISTORY_TTL_MS = 30 * 60 * 1000;
 const MAX_HISTORY_TURNS = 6;
 const AI_PING_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes per match anti-spam
+const AI_CONTEXT_CACHE_TTL_MS = 5 * 60 * 1000; // 5-minute RAM cache for shared league context
+const FAST_SUPPORT_MODEL_CHAIN = [
+  'gemini-2.5-flash',
+  'gemini-flash-lite-latest',
+  'gemini-3-flash-preview',
+  'gemini-helium',
+  'gemini-4-hydrogen',
+  'gemini-flash-latest'
+];
 const VALID_ACTION_TYPES = ['none', 'ping_opponent', 'show_match_card', 'start_matchmaker'];
 const aiPingMatchCooldowns = new Map(); // matchId -> lastPingTimestamp
 const lateWarningAppliedMap = new Map(); // `${participantId}:${dateKey}` -> true
+const sharedContextCache = {
+  loadedAt: 0,
+  rulesByLang: {},
+  vacantSlots: [],
+  activeFacts: [],
+  activeSkills: [],
+  channelStyleProfile: '',
+  reigningTitles: []
+};
+
+function invalidateAiContextCache() {
+  sharedContextCache.loadedAt = 0;
+  sharedContextCache.rulesByLang = {};
+}
+
+function getCachedSharedContext(lang = 'uz') {
+  const now = Date.now();
+  const isStale = !sharedContextCache.loadedAt || (now - sharedContextCache.loadedAt > AI_CONTEXT_CACHE_TTL_MS);
+  if (isStale) {
+    sharedContextCache.rulesByLang = {};
+    try {
+      sharedContextCache.vacantSlots = listVacantSlots() || [];
+    } catch (e) {
+      sharedContextCache.vacantSlots = [];
+    }
+    try {
+      sharedContextCache.activeFacts = db.prepare(`
+        SELECT id, category, fact_text, source
+        FROM ai_knowledge_base
+        WHERE is_active = 1
+        ORDER BY id DESC
+        LIMIT 50
+      `).all();
+    } catch (e) {
+      sharedContextCache.activeFacts = [];
+    }
+    try {
+      sharedContextCache.activeSkills = typeof db.listAiSkills === 'function'
+        ? db.listAiSkills({ activeOnly: true })
+        : [];
+    } catch (e) {
+      sharedContextCache.activeSkills = [];
+    }
+    try {
+      sharedContextCache.channelStyleProfile = typeof db.getChannelStyleProfile === 'function'
+        ? db.getChannelStyleProfile()
+        : '';
+    } catch (e) {
+      sharedContextCache.channelStyleProfile = '';
+    }
+    try {
+      sharedContextCache.reigningTitles = listReigningTitles({ includeTelegramId: false }) || [];
+    } catch (e) {
+      sharedContextCache.reigningTitles = [];
+    }
+    sharedContextCache.loadedAt = now;
+  }
+
+  if (!sharedContextCache.rulesByLang[lang]) {
+    try {
+      sharedContextCache.rulesByLang[lang] = db.getRulesText(lang);
+    } catch (e) {
+      sharedContextCache.rulesByLang[lang] = '';
+    }
+  }
+
+  return {
+    rulesText: sharedContextCache.rulesByLang[lang] || '',
+    vacantSlots: sharedContextCache.vacantSlots,
+    activeFacts: sharedContextCache.activeFacts,
+    activeSkills: sharedContextCache.activeSkills,
+    channelStyleProfile: sharedContextCache.channelStyleProfile,
+    reigningTitles: sharedContextCache.reigningTitles,
+    cacheAgeMs: now - sharedContextCache.loadedAt
+  };
+}
+
 const VALID_VERDICT_TYPES = [
   'info',
   'wait_deadline',
@@ -45,6 +133,7 @@ const VALID_VERDICT_TYPES = [
   'escalate_admin'
 ];
 const PES_COMMAND_REGEX = /^\/pes(?:@[a-zA-Z0-9_]+)?(?:\s+([\s\S]+))?$/i;
+const NATURAL_HEY_PES_REGEX = /^(?:(?:hey|ey|salom|assalomu\s*alaykum|allo|yo|hi|ola|ol[aá])\s+pes|pes\s+(?:aka|bot|bro|brat|admin|yordam)|pes\s*[,:!?])(?:\s*[,:!\-]?\s*([\s\S]*))?$/i;
 
 /**
  * Parse a group `/pes <problem>` command (text or caption, case-insensitive, supports `@BotUsername`).
@@ -58,6 +147,52 @@ function parsePesCommand(rawText = '') {
     matched: true,
     query: String(m[1] || '').trim()
   };
+}
+
+/**
+ * Parse ALL group AI triggers:
+ * 1) `/pes <query>`
+ * 2) Natural slash-free calls: `Hey pes ...`, `ey pes ...`, `salom pes ...`, `pes aka ...`, `pes, ...`
+ * 3) Bot `@username` mention
+ * 4) Direct Reply to any bot message
+ */
+function parseGroupAiTrigger(rawText = '', { botUsername = '', isReplyToBot = false } = {}) {
+  const s = String(rawText || '').trim();
+
+  // 1. Slash `/pes`
+  const slash = parsePesCommand(s);
+  if (slash.matched) {
+    return { matched: true, triggerType: 'slash_pes', query: slash.query };
+  }
+
+  // 2. Natural slash-free "Hey pes ..." / "pes aka ..." / "pes, ..."
+  if (s) {
+    const nat = s.match(NATURAL_HEY_PES_REGEX);
+    if (nat) {
+      return { matched: true, triggerType: 'hey_pes', query: String(nat[1] || '').trim() };
+    }
+    // Also match "hey pes" anywhere inside a short message (<= 160 chars)
+    if (s.length <= 160 && /\b(?:hey|ey)\s+pes\b/i.test(s)) {
+      const stripped = s.replace(/\b(?:hey|ey)\s+pes\b[,:!\-\s]*/i, '').trim();
+      return { matched: true, triggerType: 'hey_pes', query: stripped };
+    }
+  }
+
+  // 3. Direct @BotUsername mention
+  const cleanBot = String(botUsername || '').trim().replace(/^@+/, '');
+  if (s && cleanBot) {
+    const mentionRe = new RegExp(`@${cleanBot.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b[,:!\\-\\s]*`, 'i');
+    if (mentionRe.test(s)) {
+      return { matched: true, triggerType: 'mention', query: s.replace(mentionRe, '').trim() };
+    }
+  }
+
+  // 4. Direct Reply to a bot message (ignores slash commands intended for other commands)
+  if (isReplyToBot && !s.startsWith('/')) {
+    return { matched: true, triggerType: 'reply_to_bot', query: s };
+  }
+
+  return { matched: false, triggerType: 'none', query: '' };
 }
 
 // Lightweight per-user short conversation memory (non-persistent, auto-pruned)
@@ -145,12 +280,14 @@ function formatDeadlineTashkent(isoStr, lang = 'uz') {
 
 /**
  * Gather live DB context for a player to inject into Gemini.
+ * Uses 5-minute RAM cache for shared league data (rules, knowledge base, active skills, vacant slots).
  */
 function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
   const tgId = String(telegramId || '').trim();
   const participant = findUserParticipant(tgId);
   const vipInfo = getUserVipStatus(tgId);
-  const rulesText = db.getRulesText(lang);
+  const cached = getCachedSharedContext(lang);
+  const rulesText = cached.rulesText;
 
   let league = null;
   let activeMatch = null;
@@ -194,11 +331,7 @@ function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
         : `${activeMatch.round}-tur, holat: ${activeMatch.status}, raqib: ${oppClub} (${oppHandle}), kelishilgan vaqt: ${activeMatch.agreed_time || 'belgilanmagan'}, dedlayn: ${deadlineTxt}`);
   }
 
-  let vacantSlots = [];
-  try {
-    vacantSlots = listVacantSlots() || [];
-  } catch (e) {}
-
+  const vacantSlots = cached.vacantSlots || [];
   const vacantSummary = vacantSlots.length > 0
     ? (lang === 'en'
       ? `${vacantSlots.length} open slot(s): ` + vacantSlots.slice(0, 8).map(v => `League ${v.leagueCode} — ${v.club_name || 'Open spot'} (${v.points} pts, ${v.remainingMatches} matches left)`).join('; ')
@@ -211,23 +344,21 @@ function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
     ? VIP_REWARDS_TEXT_PT
     : (lang === 'en' ? VIP_REWARDS_TEXT_EN : VIP_REWARDS_TEXT);
 
-  // Load latest active facts learned daily from official channel, group & support
-  let activeFacts = [];
-  try {
-    activeFacts = db.prepare(`
-      SELECT id, category, fact_text, source
-      FROM ai_knowledge_base
-      WHERE is_active = 1
-      ORDER BY id DESC
-      LIMIT 40
-    `).all();
-  } catch (e) {}
-
+  const activeFacts = cached.activeFacts || [];
   const knowledgeBlock = activeFacts.length > 0
     ? [
         ``,
         `ENG SO'NGGI DOLZARB BILIMLAR BAZASI (KANAL VA GURUHDAN O'RGANILGAN — JAVOB BERISHDA ALBATTA HISOBGA OL):`,
         ...activeFacts.map(f => `- [${f.category}] ${f.fact_text}`)
+      ]
+    : [];
+
+  const activeSkills = cached.activeSkills || [];
+  const dynamicSkillsBlock = activeSkills.length > 0
+    ? [
+        ``,
+        `ADMIN YUKLAGAN JONLI MAXSUS SKILLAR (MOS MAVZUDA ALBATTA QO'LLA):`,
+        ...activeSkills.map(s => `- [Skill #${s.id}: ${s.name}]${s.trigger_hint ? ` (Qachon: ${s.trigger_hint})` : ''}: ${s.instructions}`)
       ]
     : [];
 
@@ -265,6 +396,7 @@ function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
     vipInfo,
     vacantSlots,
     activeFacts,
+    activeSkills,
     analytics,
     contextBlock: [
       `HOZIRGI REAL TOSHKENT VAQTI: ${getTashkentClockLabel()}`,
@@ -281,11 +413,376 @@ function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
       ...analyticsBlock,
       ...recordsBlock,
       ...knowledgeBlock,
+      ...dynamicSkillsBlock,
       ``,
       `RASMIY REGLAMENT (${lang.toUpperCase()}):`,
       rulesText
     ].join('\n')
   };
+}
+
+function matchesCustomSkillTrigger(userMessage = '', activeSkills = []) {
+  if (!Array.isArray(activeSkills) || activeSkills.length === 0) return false;
+  const lower = String(userMessage || '').toLowerCase();
+  for (const sk of activeSkills) {
+    const hints = String(sk.trigger_hint || '').split(/[,;|]+/).map(h => h.trim().toLowerCase()).filter(h => h.length >= 3);
+    if (hints.some(h => lower.includes(h))) return true;
+  }
+  return false;
+}
+
+/**
+ * 0.2s Instant Fast-Path Engine (ZERO Gemini calls, <10ms SQLite lookup)
+ * Covers the 7 Player Skills for clear deterministic queries:
+ *  1) Match & Opponent Lookup
+ *  2) Live Standings, Rank & ChL/Challenge Qualification
+ *  3) Pre-Match Tactical Analysis & Player DNA
+ *  5) Opponent Ping / Matchmaker
+ *  6) Rules & Deadline Quick Card
+ *  7) Vacant Slots, League Records & Hall of Champions
+ *
+ * Returns null if the question needs full Gemini reasoning (complex questions, disputes, custom skills, media).
+ */
+function tryInstantFastPath(telegramId, userMessage, { lang = 'uz', isGroup = false, hasMedia = false } = {}) {
+  try {
+    if (hasMedia) return null;
+    const msg = String(userMessage || '').trim();
+    if (!msg || msg.length > 140) return null;
+
+    // Never intercept disputes, complaints, VIP questions, or score submissions on fast-path
+    if (detectEscalationKeyword(msg)) return null;
+    if (detectScoreSubmissionIntent(msg, false)) return null;
+    if (/\b(texnik|w\.?o\.?|internet\s*uzil|svet\s*o['’`]?ch|rad\s*et|tasdiqlamayapti)\b/i.test(msg)) return null;
+
+    const cached = getCachedSharedContext(lang);
+    // If an admin-loaded dynamic skill matches this message's trigger_hint, let Gemini run that skill!
+    if (matchesCustomSkillTrigger(msg, cached.activeSkills)) return null;
+
+    const tgId = String(telegramId || '').trim();
+    const pick = (uz, en, pt) => (lang === 'pt' ? pt : (lang === 'en' ? en : uz));
+    const lower = msg.toLowerCase();
+
+    // Quick Greeting (DM only — instant friendly greeting without wasting LLM latency!)
+    if (!isGroup && /^(salom|assalomu\s*alaykum|assalom|hello|hi|hey|ol[aá]|qalaysan|qalesan|nima\s*gap)[\s!?.]*$/i.test(msg)) {
+      return {
+        fastPath: true,
+        skill: 'greeting',
+        reply: pick(
+          `👋 <b>Assalomu alaykum!</b> Men <b>EFOOTBALL SUPERLIGA</b> AI yordamchisiman.\n\nTezkor savol bering:\n• <code>Bugun kim bilan o'ynayman?</code>\n• <code>Jadvalda nechanchi o'rindaman?</code>\n• <code>O'yinimni analiz qil</code>\n• <code>Qoidalar / Dedlayn / Bo'sh o'rinlar</code>\n• Yoki <b>skrinshot / golos</b> yuboring — darhol yechim beraman!`,
+          `👋 <b>Hello!</b> I'm the <b>EFOOTBALL SUPERLIGA</b> AI Assistant.\n\nAsk me anything:\n• <code>Who do I play today?</code>\n• <code>What's my rank?</code>\n• <code>Analyze my match</code>\n• <code>Rules / Deadline / Open slots</code>`,
+          `👋 <b>Olá!</b> Sou o assistente de IA da <b>EFOOTBALL SUPERLIGA</b>.\n\nPergunte agora:\n• <code>Quem é meu adversário?</code>\n• <code>Qual minha posição na tabela?</code>\n• <code>Analise minha partida</code>\n• <code>Regras / Prazo / Vagas abertas</code>`
+        ),
+        action: { type: 'none' },
+        escalate: false,
+        verdictType: 'info',
+        summary: 'Fast greeting',
+        lang
+      };
+    }
+
+    const participant = findUserParticipant(tgId);
+    const league = participant?.league_id
+      ? db.prepare('SELECT id, code, name, season, current_round, total_rounds, round_deadline_at, status FROM leagues WHERE id = ?').get(participant.league_id)
+      : null;
+
+    // SKILL 5A: Instant Matchmaker trigger
+    if (!isGroup && participant && detectMatchmakerIntent(msg)) {
+      return {
+        fastPath: true,
+        skill: 'matchmaker',
+        reply: pick(
+          `⏰ <b>Vaqt kelishish boshlandi!</b>`,
+          `⏰ <b>Matchmaker started!</b>`,
+          `⏰ <b>Combinando horário da partida!</b>`
+        ),
+        action: { type: 'start_matchmaker', note: 'Instant matchmaker' },
+        escalate: false,
+        verdictType: 'info',
+        summary: 'Instant matchmaker',
+        participant,
+        league,
+        lang
+      };
+    }
+
+    // SKILL 5B: Instant Opponent Ping trigger
+    if (!isGroup && participant && detectPingOpponentIntent(msg)) {
+      return {
+        fastPath: true,
+        skill: 'ping_opponent',
+        reply: pick(
+          `🔔 <b>Raqibingizga eslatma yuborilmoqda...</b>`,
+          `🔔 <b>Sending a reminder to your opponent...</b>`,
+          `🔔 <b>Enviando lembrete ao seu adversário...</b>`
+        ),
+        action: { type: 'ping_opponent', note: 'Instant opponent ping' },
+        escalate: false,
+        verdictType: 'info',
+        summary: 'Instant ping',
+        participant,
+        league,
+        lang
+      };
+    }
+
+    // SKILL 3: Pre-Match Tactical Analysis & Player DNA (instant Poisson + DNA!)
+    if (participant && detectAnalyticsIntent(msg)) {
+      const an = buildAnalyticsContextForPlayer(tgId, msg);
+      if (an && an.hasAnalytics && an.fallbackHtml) {
+        return {
+          fastPath: true,
+          skill: 'match_analytics',
+          reply: an.fallbackHtml,
+          action: { type: 'none' },
+          escalate: false,
+          verdictType: 'info',
+          summary: 'Instant match analytics',
+          participant,
+          league,
+          lang
+        };
+      }
+    }
+
+    // SKILL 1: Match & Opponent Lookup ("bugun kim bilan o'ynayman", "raqibim kim", "keyingi o'yinim")
+    if (/\b(kim\s*bilan\s*o['’`]?yna|raqibim\s*kim|keyingi\s*o['’`]?yinim|bugungi\s*o['’`]?yinim|mening\s*o['’`]?yinim|o['’`]?yinim\s*qaysi|who\s*do\s*i\s*play|my\s*(?:next\s*)?(?:match|opponent)|quem\s*[eé]\s*meu\s*advers[aá]rio|minha\s*pr[oó]xima\s*partida)\b/i.test(lower)) {
+      if (!participant || !league) {
+        return {
+          fastPath: true,
+          skill: 'next_match',
+          reply: pick(
+            `ℹ️ Siz hali faol ligada ro'yxatdan o'tmagansiz. Mini App orqali ligaga qo'shiling!`,
+            `ℹ️ You are not registered in an active league yet. Join via the Mini App!`,
+            `ℹ️ Você ainda não está inscrito em uma liga ativa. Entre pelo Mini App!`
+          ),
+          action: { type: 'none' },
+          escalate: false,
+          verdictType: 'info',
+          summary: 'Unregistered match check',
+          lang
+        };
+      }
+      const m = db.prepare(`
+        SELECT m.*,
+          h.club_name as home_club, h.player_name as home_name, h.username as home_username, h.telegram_id as home_tg,
+          a.club_name as away_club, a.player_name as away_name, a.username as away_username, a.telegram_id as away_tg
+        FROM matches m
+        JOIN participants h ON m.home_participant_id = h.id
+        JOIN participants a ON m.away_participant_id = a.id
+        WHERE (m.home_participant_id = ? OR m.away_participant_id = ?)
+          AND m.status IN ('scheduled', 'live', 'submitted', 'disputed', 'postponed')
+        ORDER BY CASE WHEN m.round = ? THEN 0 ELSE 1 END, m.round ASC, m.id ASC
+        LIMIT 1
+      `).get(participant.id, participant.id, league.current_round || 1);
+
+      if (!m) {
+        return {
+          fastPath: true,
+          skill: 'next_match',
+          reply: pick(
+            `✅ <b>${escapeHtml(league.name)}</b> da hozircha o'ynalmagan faol o'yiningiz yo'q!`,
+            `✅ You have no pending active matches in <b>${escapeHtml(league.name)}</b> right now!`,
+            `✅ Você não tem partidas pendentes na <b>${escapeHtml(league.name)}</b> no momento!`
+          ),
+          action: { type: 'none' },
+          escalate: false,
+          verdictType: 'info',
+          summary: 'No pending match',
+          participant,
+          league,
+          lang
+        };
+      }
+
+      const isHome = Number(m.home_participant_id) === Number(participant.id);
+      const myClub = escapeHtml(isHome ? (m.home_club || m.home_name) : (m.away_club || m.away_name));
+      const oppClub = escapeHtml(isHome ? (m.away_club || m.away_name) : (m.home_club || m.home_name));
+      const oppUser = isHome ? m.away_username : m.home_username;
+      const oppTag = oppUser ? `@${escapeHtml(String(oppUser).replace(/^@+/, ''))}` : pick("@username yo'q", 'no @username', 'sem @username');
+      const dl = escapeHtml(formatDeadlineTashkent(league.round_deadline_at, lang));
+      const timeRow = m.agreed_time ? `\n✅ Kelishilgan vaqt: <b>${escapeHtml(m.agreed_time)}</b>` : '';
+
+      return {
+        fastPath: true,
+        skill: 'next_match',
+        reply: pick(
+          `⚔️ <b>${escapeHtml(league.name)} • ${m.round}-tur o'yiningiz</b>\n\n` +
+          `🏟 <b>${myClub}</b> vs <b>${oppClub}</b> (${oppTag})\n` +
+          `📌 Holat: <b>${escapeHtml(String(m.status).toUpperCase())}</b>${timeRow}\n` +
+          `⏰ Muddat: <b>${dl}</b>`,
+          `⚔️ <b>${escapeHtml(league.name)} • Round ${m.round}</b>\n\n` +
+          `🏟 <b>${myClub}</b> vs <b>${oppClub}</b> (${oppTag})\n` +
+          `📌 Status: <b>${escapeHtml(String(m.status).toUpperCase())}</b>${timeRow}\n` +
+          `⏰ Deadline: <b>${dl}</b>`,
+          `⚔️ <b>${escapeHtml(league.name)} • ${m.round}ª rodada</b>\n\n` +
+          `🏟 <b>${myClub}</b> vs <b>${oppClub}</b> (${oppTag})\n` +
+          `📌 Status: <b>${escapeHtml(String(m.status).toUpperCase())}</b>${timeRow}\n` +
+          `⏰ Prazo: <b>${dl}</b>`
+        ),
+        action: isGroup ? { type: 'none' } : { type: 'show_match_card', note: 'Instant match card' },
+        escalate: false,
+        verdictType: 'info',
+        summary: 'Instant next match lookup',
+        participant,
+        league,
+        activeMatch: m,
+        lang
+      };
+    }
+
+    // SKILL 2: Live Standings, Rank & ChL Path ("jadvalda nechanchi", "o'rnim", "necha ochko")
+    if (participant && league && /\b(jadvalda\s*nechanchi|o['’`]?rnim|necha\s*ochko|ochkoyim|mening\s*o['’`]?rnim|my\s*rank|my\s*points|minha\s*posi[çc][aã]o|meus\s*pontos)\b/i.test(lower)) {
+      const parts = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active','withdrawn','vacant')").all(league.id);
+      const ms = db.prepare("SELECT * FROM matches WHERE league_id = ? AND status = 'finished'").all(league.id);
+      const standings = calculateStandings(parts, ms);
+      const me = standings.find(s => Number(s.participant_id || s.id) === Number(participant.id));
+      if (me) {
+        const qual = calculateQualificationPath(league.id, participant.id);
+        const gdStr = me.goal_diff >= 0 ? `+${me.goal_diff}` : String(me.goal_diff);
+        const zone = me.rank <= 4 ? '🏆 ChL zonasi (Top 1–4)' : (me.rank <= 8 ? '🥈 Chellenj zonasi (5–8)' : '📉 Pley-offdan tashqarida');
+        return {
+          fastPath: true,
+          skill: 'standings_rank',
+          reply:
+            `📊 <b>${escapeHtml(league.name)} — Sizning holatingiz</b>\n\n` +
+            `⚽ Klub: <b>${escapeHtml(me.club_name || me.player_name)}</b>\n` +
+            `🏅 O'rin: <b>#${me.rank}</b> • <b>${me.points} ochko</b> (${zone})\n` +
+            `📈 O'yin: <b>${me.played}</b> | G'-D-M: <b>${me.won}-${me.drawn}-${me.lost}</b> | TF: <b>${gdStr}</b>\n` +
+            (qual?.uclSummary ? `\n🎯 ${escapeHtml(qual.uclSummary)}` : ''),
+          action: { type: 'none' },
+          escalate: false,
+          verdictType: 'info',
+          summary: 'Instant rank & ChL lookup',
+          participant,
+          league,
+          lang
+        };
+      }
+    }
+
+    // SKILL 7A: Vacant / Open Slots ("bo'sh joy bormi", "bo'sh o'rin", "vakant")
+    if (/\b(bo['’`]?sh\s*(?:joy|o['’`]?rin|slot)|vakant|vacant|open\s*slot|vaga\s*aberta)\b/i.test(lower)) {
+      const slots = cached.vacantSlots || [];
+      if (slots.length === 0) {
+        return {
+          fastPath: true,
+          skill: 'vacant_slots',
+          reply: pick(
+            `ℹ️ Hozircha faol ligalarda bo'sh (vacant) o'rin yo'q. Mini App → <b>Kutuv zali</b>ga yozilib qo'ysangiz, joy bo'shashi bilan xabar beramiz!`,
+            `ℹ️ No open slots right now. Join the <b>Waiting Room</b> in the Mini App to get notified first!`,
+            `ℹ️ Nenhuma vaga aberta no momento. Entre na <b>Sala de Espera</b> no Mini App para ser avisado primeiro!`
+          ),
+          action: { type: 'none' },
+          escalate: false,
+          verdictType: 'info',
+          summary: 'Vacant slots empty',
+          lang
+        };
+      }
+      const lines = slots.slice(0, 6).map(v =>
+        `• <b>${escapeHtml(v.leagueCode)} Liga</b> — ${escapeHtml(v.club_name || "Bo'sh o'rin")} (${v.points} ochko, ${v.remainingMatches} o'yin qolgan)`
+      ).join('\n');
+      return {
+        fastPath: true,
+        skill: 'vacant_slots',
+        reply: `🔥 <b>Bo'sh o'rinlar (${slots.length} ta):</b>\n\n${lines}\n\nMini App → <b>Jadval</b> bo'limidan darhol egallashingiz mumkin!`,
+        action: { type: 'none' },
+        escalate: false,
+        verdictType: 'info',
+        summary: 'Instant vacant slots',
+        lang
+      };
+    }
+
+    // SKILL 7B: League Records ("rekordlar", "eng yirik g'alaba", "eng uzun seriya")
+    if (league && /\b(rekord(?:lar)?|eng\s*yirik\s*g['’`]?alaba|eng\s*uzun\s*seriya|eng\s*ko['’`]?p\s*gol|league\s*records)\b/i.test(lower)) {
+      const rec = getLeagueRecords(league.id);
+      if (rec && rec.finishedMatchesCount > 0) {
+        const lines = [`🏅 <b>${escapeHtml(league.name)} — Mavsum Rekordlari</b>\n`];
+        if (rec.biggestWin) lines.push(`💥 Eng yirik g'alaba: <b>${escapeHtml(rec.biggestWin.homeClub)} ${rec.biggestWin.score} ${escapeHtml(rec.biggestWin.awayClub)}</b> (${rec.biggestWin.round}-tur)`);
+        if (rec.longestWinStreak) lines.push(`🔥 Eng uzun seriya: <b>${escapeHtml(rec.longestWinStreak.clubName)}</b> (${rec.longestWinStreak.streak} ketma-ket g'alaba)`);
+        if (rec.topScoringClub) lines.push(`⚽ Eng sermahsul klub: <b>${escapeHtml(rec.topScoringClub.clubName)}</b> (${rec.topScoringClub.goalsFor} gol)`);
+        if (rec.highestScoringMatch) lines.push(`🎯 Eng sergol o'yin: <b>${escapeHtml(rec.highestScoringMatch.homeClub)} ${rec.highestScoringMatch.score} ${escapeHtml(rec.highestScoringMatch.awayClub)}</b> (${rec.highestScoringMatch.totalGoals} gol)`);
+        return {
+          fastPath: true,
+          skill: 'league_records',
+          reply: lines.join('\n'),
+          action: { type: 'none' },
+          escalate: false,
+          verdictType: 'info',
+          summary: 'Instant league records',
+          participant,
+          league,
+          lang
+        };
+      }
+    }
+
+    // SKILL 7C: Hall of Champions ("chempion kim", "chempionlar zali", "amaldagi chempionlar")
+    if (/\b(chempion\s*kim|chempionlar(?:\s*zali)?|amaldagi\s*chempion|hall\s*of\s*champions|campe[oõ]es)\b/i.test(lower)) {
+      const titles = cached.reigningTitles || [];
+      if (titles.length === 0) {
+        return {
+          fastPath: true,
+          skill: 'hall_of_champions',
+          reply: `🏆 <b>Chempionlar zali</b>\n\nHozircha amaldagi chempionlar belgilanmagan — joriy mavsum yakunida barcha g'oliblar shu yerda e'lon qilinadi!`,
+          action: { type: 'none' },
+          escalate: false,
+          verdictType: 'info',
+          summary: 'Instant hall of champions',
+          lang
+        };
+      }
+      const lines = titles.map(t => `• ${t.emoji || '🏆'} <b>${escapeHtml(t.label)}</b>: ${escapeHtml(t.club_name)} (${escapeHtml(t.player_name)})`).join('\n');
+      return {
+        fastPath: true,
+        skill: 'hall_of_champions',
+        reply: `🏆 <b>Amaldagi Chempionlar Zali:</b>\n\n${lines}\n\n<i>To'liq galereya Mini App → Chempionlar zalida!</i>`,
+        action: { type: 'none' },
+        escalate: false,
+        verdictType: 'info',
+        summary: 'Instant hall of champions',
+        lang
+      };
+    }
+
+    // SKILL 6: Quick Rules & Deadline Card ("dedlayn qachon", "nech minut", "zamen nechta", "qoidalar")
+    if (/^(?:dedlayn\s*(?:qachon|soat\s*necha)?|qoidalar|reglament|o['’`]?yin\s*sozlamalari|nech\s*minut|zamen\s*nechta|rules|deadline)[\s?!.]*$/i.test(msg)) {
+      return {
+        fastPath: true,
+        skill: 'rules_quick',
+        reply: pick(
+          `📋 <b>EFOOTBALL SUPERLIGA — Asosiy Qoidalar</b>\n\n` +
+          `• ⏱ Vaqt: <b>10 minut</b> | Extra/Penalti: <b>Yo'q</b>\n` +
+          `• ⚡ Kayfiyat: <b>Yuqori</b> | Zamen: <b>6 ta</b>\n` +
+          `• ⏰ Dedlayn: har tur <b>23:30 (Toshkent)</b> gacha — 1 soatdan kam qolganda birinchi "Go" bilan win berilmaydi\n` +
+          `• 🚫 3 ta texnik mag'lubiyat = chetlatish | Yutqazib 2 marta tasdiqlamaslik = <b>-3 ochko</b>\n` +
+          `• 🏆 1–4-o'rin → <b>ChL</b> | 5–8-o'rin → <b>Chellenj Liga</b>`,
+          `📋 <b>EFOOTBALL SUPERLIGA — Official Settings & Rules</b>\n\n` +
+          `• ⏱ Match time: <b>10 min</b> | Extra/Pens: <b>Off</b>\n` +
+          `• ⚡ Condition: <b>High</b> | Subs: <b>6</b>\n` +
+          `• ⏰ Deadline: <b>23:30 (Tashkent)</b> — coordinate at least 1h early\n` +
+          `• 🚫 3 W.O. losses = elimination | Refusing to confirm a loss twice = <b>-3 pts</b>\n` +
+          `• 🏆 Top 1–4 → <b>UCL</b> | 5–8 → <b>Challenge League</b>`,
+          `📋 <b>EFOOTBALL SUPERLIGA — Regras Oficiais</b>\n\n` +
+          `• ⏱ Tempo: <b>10 min</b> | Prorrogação/Pênaltis: <b>Não</b>\n` +
+          `• ⚡ Condição: <b>Alta</b> | Substituições: <b>6</b>\n` +
+          `• ⏰ Prazo: <b>23:30 (Tashkent)</b> — combine com pelo menos 1h de antecedência\n` +
+          `• 🚫 3 derrotas W.O. = eliminação | Recusar confirmar derrota 2x = <b>-3 pts</b>\n` +
+          `• 🏆 1º–4º → <b>ChL</b> | 5º–8º → <b>Liga Challenge</b>`
+        ),
+        action: { type: 'none' },
+        escalate: false,
+        verdictType: 'info',
+        summary: 'Instant rules summary',
+        lang
+      };
+    }
+
+    return null;
+  } catch (e) {
+    return null;
+  }
 }
 
 function detectEscalationKeyword(text = '') {
@@ -581,6 +1078,32 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
   const cleanMsg = String(userMessage || '').trim()
     || (hasAudio ? defaultAudioPrompt : (hasImage ? defaultImagePrompt : ''));
 
+  // 0. 0.2s Instant Fast-Path (zero LLM calls, zero quota cost, <10ms response!)
+  if (!options.skipFastPath && !hasImage && !hasAudio) {
+    const fast = tryInstantFastPath(tgId, cleanMsg, { lang, isGroup, hasMedia: false });
+    if (fast) {
+      const usageNow = getDailyUsage(tgId);
+      return {
+        limitReached: false,
+        fastPath: true,
+        skill: fast.skill,
+        reply: fast.reply,
+        escalate: Boolean(fast.escalate),
+        verdictType: fast.verdictType || 'info',
+        action: fast.action || { type: 'none' },
+        summary: fast.summary || cleanMsg.slice(0, 140),
+        modelUsed: 'instant-fast-path',
+        used: usageNow.count,
+        limit: DAILY_LIMIT,
+        remaining: usageNow.remaining,
+        lang,
+        participant: fast.participant || null,
+        league: fast.league || null,
+        activeMatch: fast.activeMatch || null
+      };
+    }
+  }
+
   // 1. Check daily quota (20/day in Asia/Tashkent)
   const usageBefore = getDailyUsage(tgId);
   if (usageBefore.count >= DAILY_LIMIT) {
@@ -749,12 +1272,13 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
       { role: 'user', parts: userParts }
     ];
 
+    const isMultimodal = hasImage || hasAudio;
     const basePayload = {
       systemInstruction: { parts: [{ text: systemInstruction }] },
       contents,
       generationConfig: {
         temperature: 0.3,
-        maxOutputTokens: 8192,
+        maxOutputTokens: isMultimodal ? 4096 : 2048,
         responseMimeType: 'application/json',
         responseSchema: {
           type: 'OBJECT',
@@ -781,11 +1305,12 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
 
     try {
       const geminiRes = await callGeminiGenerateContent(basePayload, {
-        thinkingBudget: (hasImage || hasAudio) ? 1024 : 512,
-        timeoutMs: (hasImage || hasAudio) ? 24000 : 14000,
-        recoveryRetries: 3,
-        retryDelayMs: 800,
-        maxRetryDelayMs: 4000,
+        models: isMultimodal ? [...GEMINI_MODEL_CHAIN, 'gemini-2.5-flash'] : FAST_SUPPORT_MODEL_CHAIN,
+        thinkingBudget: isMultimodal ? 512 : 0,
+        timeoutMs: isMultimodal ? 22000 : 10000,
+        recoveryRetries: isMultimodal ? 2 : 1,
+        retryDelayMs: 600,
+        maxRetryDelayMs: 2500,
         tag: 'SupportAI',
         fetchImpl: options.fetchImpl,
         sleepImpl: options.sleepImpl,
@@ -1787,12 +2312,19 @@ async function commitAiMatchSubmission(telegramId, matchId, homeScore, awayScore
 module.exports = {
   DAILY_LIMIT,
   AI_PING_COOLDOWN_MS,
+  AI_CONTEXT_CACHE_TTL_MS,
   GEMINI_MODEL_CHAIN,
+  FAST_SUPPORT_MODEL_CHAIN,
   VALID_VERDICT_TYPES,
   VALID_ACTION_TYPES,
   PES_COMMAND_REGEX,
+  NATURAL_HEY_PES_REGEX,
   aiPingMatchCooldowns,
+  getCachedSharedContext,
+  invalidateAiContextCache,
   parsePesCommand,
+  parseGroupAiTrigger,
+  tryInstantFastPath,
   getTashkentDateKey,
   getDailyUsage,
   incrementDailyUsage,
