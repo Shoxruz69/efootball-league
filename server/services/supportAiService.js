@@ -757,19 +757,22 @@ function tryInstantFastPath(telegramId, userMessage, { lang = 'uz', isGroup = fa
           `• ⚡ Kayfiyat: <b>Yuqori</b> | Zamen: <b>6 ta</b>\n` +
           `• ⏰ Dedlayn: har tur <b>23:30 (Toshkent)</b> gacha — 1 soatdan kam qolganda birinchi "Go" bilan win berilmaydi\n` +
           `• 🚫 3 ta texnik mag'lubiyat = chetlatish | Yutqazib 2 marta tasdiqlamaslik = <b>-3 ochko</b>\n` +
-          `• 🏆 1–4-o'rin → <b>ChL</b> | 5–8-o'rin → <b>Chellenj Liga</b>`,
+          `• 🏆 1–4-o'rin → <b>ChL</b> | 5–8-o'rin → <b>Chellenj Liga</b>\n` +
+          `• 🏆 Pley-off (ChL / Chellenj): <b>15 minut</b> | Extra/Penalti: <b>Yoqilgan (Bor)</b>`,
           `📋 <b>EFOOTBALL SUPERLIGA — Official Settings & Rules</b>\n\n` +
           `• ⏱ Match time: <b>10 min</b> | Extra/Pens: <b>Off</b>\n` +
           `• ⚡ Condition: <b>High</b> | Subs: <b>6</b>\n` +
           `• ⏰ Deadline: <b>23:30 (Tashkent)</b> — coordinate at least 1h early\n` +
           `• 🚫 3 W.O. losses = elimination | Refusing to confirm a loss twice = <b>-3 pts</b>\n` +
-          `• 🏆 Top 1–4 → <b>UCL</b> | 5–8 → <b>Challenge League</b>`,
+          `• 🏆 Top 1–4 → <b>UCL</b> | 5–8 → <b>Challenge League</b>\n` +
+          `• 🏆 Playoffs (UCL / Challenge): <b>15 min</b> | Extra/Pens: <b>Enabled (On)</b>`,
           `📋 <b>EFOOTBALL SUPERLIGA — Regras Oficiais</b>\n\n` +
           `• ⏱ Tempo: <b>10 min</b> | Prorrogação/Pênaltis: <b>Não</b>\n` +
           `• ⚡ Condição: <b>Alta</b> | Substituições: <b>6</b>\n` +
           `• ⏰ Prazo: <b>23:30 (Tashkent)</b> — combine com pelo menos 1h de antecedência\n` +
           `• 🚫 3 derrotas W.O. = eliminação | Recusar confirmar derrota 2x = <b>-3 pts</b>\n` +
-          `• 🏆 1º–4º → <b>ChL</b> | 5º–8º → <b>Liga Challenge</b>`
+          `• 🏆 1º–4º → <b>ChL</b> | 5º–8º → <b>Liga Challenge</b>\n` +
+          `• 🏆 Playoffs (ChL / Challenge): <b>15 min</b> | Prorrogação/Pênaltis: <b>Ativado</b>`
         ),
         action: { type: 'none' },
         escalate: false,

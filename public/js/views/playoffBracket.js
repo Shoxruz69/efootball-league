@@ -58,7 +58,7 @@ const PlayoffBracketView = {
             <span class="compact-rule-ic is-blue">${UI.icon('settings', 13)}</span>
             <strong>${this.escape(this.tr('ui.playoff.crMatchTitle', "O'yin"))}</strong>
           </div>
-          <p>${this.escape(this.tr('ui.playoff.crMatchBody', "10 min • Extra/Pen: Yo'q • Forma: Yuqori • 6 zamen."))}</p>
+          <p>${this.escape(this.tr('ui.playoff.crMatchBody', '15 minut • Extra/Penalti: Yoqilgan (Bor) • Forma: Yuqori • 6 zamen.'))}</p>
         </div>
 
         <div class="compact-rule-item">
