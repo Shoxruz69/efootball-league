@@ -14,6 +14,7 @@ const { startKeepAlive, getKeepAliveStatus, pingTarget } = require('./services/k
 const { startReminderScheduler } = require('./services/reminderService');
 const { startHealthMonitorScheduler } = require('./services/healthMonitorService');
 const { startAiLearningScheduler } = require('./services/aiLearningService');
+const { startPremiereWatcher } = require('./services/premiereService');
 const { initNeonSync, scheduleNeonSync, closeNeonPool, getNeonStatus } = require('./services/neonSync');
 const { getArchiveInfo } = require('./services/telegramMedia');
 
@@ -215,6 +216,7 @@ app.use('/api/vip', require('./routes/vip'));
 app.use('/api/puskas', require('./routes/puskas'));
 app.use('/api/subscription', require('./routes/subscription'));
 app.use('/api/waitlist', require('./routes/waitlist'));
+app.use('/api/premiere', require('./routes/premiere'));
 app.use('/api/user', require('./routes/user'));
 app.use('/api/admin', require('./routes/admin'));
 
@@ -425,6 +427,7 @@ async function startServer() {
     startReminderScheduler();
     startHealthMonitorScheduler();
     startAiLearningScheduler();
+    startPremiereWatcher(getBot);
 
     // Start Telegram Bot
     const bot = initBot();

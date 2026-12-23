@@ -9,6 +9,7 @@ function buildWaitingRoomState(telegramId = null) {
   const divisions = listActiveDivisions();
   const openDivisions = divisions.filter(d => d.registration_open !== false && d.active_count < d.participant_limit);
   const allLeaguesFull = divisions.length > 0 && openDivisions.length === 0;
+  const paidEntryEnabled = divisions.some(d => d.paid_entry_enabled === true);
   const limit = db.getWaitingRoomLimit();
 
   const waitingRows = db.prepare(`
@@ -38,6 +39,7 @@ function buildWaitingRoomState(telegramId = null) {
 
   return {
     allLeaguesFull,
+    paidEntryEnabled,
     limit,
     count,
     seatsLeft,

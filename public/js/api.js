@@ -219,6 +219,8 @@ const API = {
       if (!response.ok) {
         const apiErr = new Error(data.message || data.error || `Server xatosi: HTTP ${response.status}`);
         apiErr.status = response.status;
+        apiErr.data = data;
+        if (data && data.code) apiErr.code = data.code;
         throw apiErr;
       }
 
@@ -260,6 +262,8 @@ const API = {
 
       const wrappedErr = new Error(errorMsg);
       if (err.status) wrappedErr.status = err.status;
+      if (err.data) wrappedErr.data = err.data;
+      if (err.code) wrappedErr.code = err.code;
       if (!silent && err.status !== 401) {
         console.error(`API Xatosi (${endpoint}):`, errorMsg);
       }
@@ -578,10 +582,21 @@ const API = {
     return this.request(`/api/league/seasons-history/${id}`);
   },
 
+  // Season Launch Premiere (Server-Time Countdown + VIP 24h Early Access)
+  getPremiereStatus(opts = {}) {
+    return this.request('/api/premiere/status', opts);
+  },
+  adminSavePremiere(data = {}) {
+    return this.request('/api/admin/premiere', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
   // Payments (Paid Tournament Entry)
-  getPaymentInfo(leagueCode = null) {
+  getPaymentInfo(leagueCode = null, opts = {}) {
     const q = leagueCode ? `?league=${encodeURIComponent(leagueCode)}` : '';
-    return this.request(`/api/payments/info${q}`);
+    return this.request(`/api/payments/info${q}`, opts);
   },
   submitPayment(formData) {
     return this.request('/api/payments/submit', {
@@ -869,10 +884,13 @@ const API = {
   adminAdvanceRound() {
     return this.request('/api/admin/advance-round', { method: 'POST' });
   },
-  adminCompleteSeason(leagueCode = null) {
+  adminCompleteSeason(leagueCode = null, force = false) {
+    const payload = {};
+    if (leagueCode) payload.league_code = leagueCode;
+    if (force === true) payload.force = true;
     return this.request('/api/admin/complete-season', {
       method: 'POST',
-      body: JSON.stringify(leagueCode ? { league_code: leagueCode } : {})
+      body: JSON.stringify(payload)
     });
   },
   adminStartNewSeason(data = {}) {

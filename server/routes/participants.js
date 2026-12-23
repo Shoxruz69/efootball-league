@@ -23,6 +23,7 @@ const {
 } = require('../services/slotService');
 const { scheduleNeonSync } = require('../services/neonSync');
 const { getTitlesForParticipant, getVipPostponeQuota } = require('../services/titlesService');
+const { getPremiereState } = require('../services/premiereService');
 const { t, getUserLang } = require('../services/i18n');
 
 // Get all participants of selected league (Public: NEVER exposes telegram_id)
@@ -87,6 +88,19 @@ router.post('/claim-vacant-slot', requireAuth, async (req, res) => {
   try {
     if (!req.telegramUser || !req.telegramUser.id || req.isAdminSession) {
       return res.status(401).json({ success: false, message: 'Telegram autentifikatsiyasi talab qilinadi.' });
+    }
+
+    const premiere = getPremiereState(String(req.telegramUser.id), { isAdmin: Boolean(req.isAdmin) });
+    if (premiere.enabled && !premiere.canRegister) {
+      return res.status(403).json({
+        success: false,
+        code: 'PREMIERE_LOCKED',
+        phase: premiere.phase,
+        serverNowMs: premiere.serverNowMs,
+        vipOpenMs: premiere.vipOpenMs,
+        publicOpenMs: premiere.publicOpenMs,
+        message: 'Yangi mavsum hali ochilmadi. Ochilish vaqtini kuting!'
+      });
     }
 
     const slotId = req.body?.slotId ?? req.body?.slot_id;
@@ -470,8 +484,24 @@ router.post('/register', requireAuth, (req, res) => {
       return res.status(401).json({ success: false, message: "Telegram foydalanuvchi ma'lumotlari tasdiqlanmadi." });
     }
 
+    // Strict server-time Premiere gate
+    const premiere = getPremiereState(telegramId, { isAdmin: Boolean(req.isAdmin) });
+    if (premiere.enabled && !premiere.canRegister) {
+      return res.status(403).json({
+        success: false,
+        code: 'PREMIERE_LOCKED',
+        phase: premiere.phase,
+        serverNowMs: premiere.serverNowMs,
+        vipOpenMs: premiere.vipOpenMs,
+        publicOpenMs: premiere.publicOpenMs,
+        message: 'Yangi mavsum hali ochilmadi. Ochilish vaqtini kuting!'
+      });
+    }
+
     // Paid Entry Gate (active ONLY when Admin turns on paid_entry_enabled)
-    if (league.paid_entry_enabled === 1 && !req.isAdmin) {
+    // Reigning champions in reigning_titles (4 league winners + ChL + Challenge) enter FREE (isFreeChampion === true)
+    // VIP non-champions still pay the normal entry fee via receipt upload.
+    if (league.paid_entry_enabled === 1 && !req.isAdmin && !premiere.isFreeChampion) {
       const approvedPay = db.prepare(`
         SELECT id FROM payment_requests
         WHERE league_id = ? AND telegram_id = ? AND request_type = 'entry' AND status = 'approved'

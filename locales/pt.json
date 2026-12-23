@@ -633,7 +633,28 @@
       "joinedToast": "Você entrou na Sala de Espera na posição #{pos}!",
       "leftToast": "Você saiu da Sala de Espera.",
       "loadError": "Não foi possível carregar a Sala de Espera.",
-      "joinError": "Erro ao entrar na fila"
+      "joinError": "Erro ao entrar na fila",
+      "paidNotice": "Entrar na fila é gratuito. Quando surgir uma vaga e você for aceito na liga, aplica-se a taxa de entrada de 25 000 UZS e você escolherá entre os clubes livres."
+    },
+    "premiere": {
+      "defaultTitle": "Estreia da Nova Temporada",
+      "comingSoon": "EM BREVE",
+      "vipPickingNow": "Jogadores VIP estão escolhendo clubes agora — abertura geral em:",
+      "vipEarlyCountdown": "Acesso antecipado VIP abre em:",
+      "publicCountdown": "A nova temporada abre em:",
+      "days": "DIAS",
+      "hours": "HRS",
+      "mins": "MIN",
+      "secs": "SEG",
+      "autoUnlockHint": "A escolha de clubes e a inscrição serão liberadas automaticamente ao zerar a contagem.",
+      "lockedToast": "A nova temporada ainda não abriu. Aguarde o horário de abertura!",
+      "vipEarlyActiveTitle": "ACESSO ANTECIPADO VIP ATIVO — 24H ANTES",
+      "vipEarlyActiveSub": "Entre antes de todos e garanta seu clube favorito com a taxa padrão de inscrição.",
+      "champFreeTitle": "CAMPEÃO ATUAL — ENTRADA GRATUITA",
+      "champFreeSub": "Sua insígnia de campeão garante escolha direta de clube sem taxa (0 UZS).",
+      "freeChampionBadge": "GRÁTIS (Campeão)",
+      "champFreeCardDesc": "Como campeão atual, escolha sua liga e seu clube diretamente sem taxa de entrada.",
+      "pickClubFreeBtn": "Escolher clube grátis"
     },
     "poster": {
       "sendHdBtn": "Enviar para o Bot (HD)",

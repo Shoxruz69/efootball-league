@@ -22,6 +22,8 @@ const RegisterModal = {
     submitting: false,
     vacantSlots: [],
     claimState: null,
+    premiere: null,
+    serverOffsetMs: 0,
     categoriesList: [
       "O'zbekiston", 'Angliya', 'Ispaniya', 'Italiya', 'Germaniya',
       'Fransiya', 'Portugaliya/NL', 'Turkiya', 'Saudiya', 'Amerika', 'Boshqa'
@@ -65,24 +67,79 @@ const RegisterModal = {
     await this.loadDivisions();
   },
 
-  async loadDivisions() {
+  _premiereTimer: null,
+  _unlockingPremiere: false,
+
+  clearPremiereTimer() {
+    if (this._premiereTimer) {
+      clearInterval(this._premiereTimer);
+      this._premiereTimer = null;
+    }
+  },
+
+  async loadDivisions(forceRefresh = false) {
     try {
-      const [res, wl, vs] = await Promise.all([
-        API.getLeagues().catch(() => null),
-        API.getWaitlistStatus().catch(() => null),
-        API.getVacantSlots().catch(() => null)
+      const opts = forceRefresh ? { forceRefresh: true } : {};
+      const [res, wl, vs, pr] = await Promise.all([
+        API.getLeagues(opts).catch(() => null),
+        API.getWaitlistStatus(opts).catch(() => null),
+        API.getVacantSlots().catch(() => null),
+        window.API?.getPremiereStatus ? API.getPremiereStatus(opts).catch(() => null) : Promise.resolve(null)
       ]);
       if (res && Array.isArray(res.leagues) && res.leagues.length > 0) {
         this.state.divisions = res.leagues;
       }
       this.state.waitlistState = wl || null;
       this.state.vacantSlots = (vs && Array.isArray(vs.slots)) ? vs.slots : [];
+      this.state.premiere = pr || null;
+      if (pr && Number.isFinite(Number(pr.serverNowMs))) {
+        this.state.serverOffsetMs = Number(pr.serverNowMs) - Date.now();
+      } else {
+        this.state.serverOffsetMs = 0;
+      }
       if (this.state.step === 1) {
         this.renderCurrentStep();
       }
     } catch (err) {
       // Keep default division counts if offline
     }
+  },
+
+  startPremiereCountdown() {
+    this.clearPremiereTimer();
+    const pr = this.state.premiere;
+    if (!pr || !pr.enabled || pr.canRegister) return;
+    const targetMs = (pr.phase === 'countdown' && (pr.isVip || pr.isReigningChampion) && Number.isFinite(Number(pr.vipOpenMs)))
+      ? Number(pr.vipOpenMs)
+      : Number(pr.publicOpenMs);
+    if (!Number.isFinite(targetMs)) return;
+
+    const tick = () => {
+      const now = Date.now() + (this.state.serverOffsetMs || 0);
+      const diff = Math.max(0, targetMs - now);
+      const totalSec = Math.floor(diff / 1000);
+      const pad = (n) => String(n).padStart(2, '0');
+      const dEl = document.getElementById('regCdDays');
+      const hEl = document.getElementById('regCdHours');
+      const mEl = document.getElementById('regCdMins');
+      const sEl = document.getElementById('regCdSecs');
+      if (dEl) dEl.textContent = pad(Math.floor(totalSec / 86400));
+      if (hEl) hEl.textContent = pad(Math.floor((totalSec % 86400) / 3600));
+      if (mEl) mEl.textContent = pad(Math.floor((totalSec % 3600) / 60));
+      if (sEl) sEl.textContent = pad(totalSec % 60);
+
+      if (diff <= 0 && !this._unlockingPremiere) {
+        this._unlockingPremiere = true;
+        this.clearPremiereTimer();
+        try { window.API?.invalidateCache('/api/premiere'); } catch (e) {}
+        this.loadDivisions(true).finally(() => {
+          this._unlockingPremiere = false;
+        });
+      }
+    };
+
+    tick();
+    this._premiereTimer = setInterval(tick, 1000);
   },
 
   renderVacantSlotsBlockHtml(slots, compact = false) {
@@ -463,10 +520,16 @@ const RegisterModal = {
   },
 
   renderCurrentStep() {
+    this.clearPremiereTimer();
     const shell = document.getElementById('regWizardShell');
     if (!shell) return;
-    if (this.state.step === 1) {
+    const pr = this.state.premiere;
+    const premiereLocked = Boolean(pr && pr.enabled && !pr.canRegister);
+    if (this.state.step === 1 || premiereLocked) {
       shell.innerHTML = this.renderStep1Html();
+      if (premiereLocked) {
+        this.startPremiereCountdown();
+      }
     } else {
       shell.innerHTML = this.renderStep2Html();
       this.renderClubGrid();
@@ -524,6 +587,103 @@ const RegisterModal = {
     const wlLimit = Number(wl?.limit) || 50;
     const wlPos = wl?.myEntry?.position || null;
     const tr = (k, f, v) => (window.I18n ? I18n.t(k, v || {}, f) : f);
+    const pr = this.state.premiere;
+    const premiereLocked = Boolean(pr && pr.enabled && !pr.canRegister);
+
+    if (premiereLocked) {
+      const targetMs = (pr.phase === 'countdown' && (pr.isVip || pr.isReigningChampion) && Number.isFinite(Number(pr.vipOpenMs)))
+        ? Number(pr.vipOpenMs)
+        : Number(pr.publicOpenMs);
+      const diff = Math.max(0, Number(targetMs || 0) - (Date.now() + (this.state.serverOffsetMs || 0)));
+      const totalSec = Math.floor(diff / 1000);
+      const pad = (n) => String(n).padStart(2, '0');
+      const isVipEarlyNotice = pr.phase === 'vip_early';
+      const subtitle = isVipEarlyNotice
+        ? tr('ui.premiere.vipPickingNow', "VIP o'yinchilar hozir klub tanlashmoqda — umumiy ochilishgacha:")
+        : (pr.phase === 'countdown' && (pr.isVip || pr.isReigningChampion)
+          ? tr('ui.premiere.vipEarlyCountdown', 'VIP erta kirish ochilishigacha:')
+          : tr('ui.premiere.publicCountdown', 'Yangi mavsum ochilishigacha:'));
+
+      return `
+        <div class="reg-wiz-header">
+          <div class="reg-wiz-head-row">
+            <button type="button" class="reg-wiz-icon-btn" onclick="RegisterModal.close()" aria-label="${this.escape(tr('ui.common.close', 'Yopish'))}">${UI.icon('x', 16)}</button>
+            <span class="reg-wiz-step-pill">${this.escape(tr('ui.premiere.comingSoon', 'TEZ KUNDA'))}</span>
+          </div>
+        </div>
+        <div class="reg-wiz-body">
+          <div class="pg-premiere-card" id="regPremiereCountdownCard">
+            <div class="pg-premiere-head">
+              <span class="pg-premiere-pill">
+                ${UI.icon('sparkles', 13)}
+                <span>${this.escape(pr.title || tr('ui.premiere.defaultTitle', 'Yangi Mavsum Premyerasi'))}</span>
+              </span>
+              <span class="pg-premiere-lock-tag">
+                ${UI.icon('lock', 12)}
+                <span>${this.escape(tr('ui.premiere.comingSoon', 'TEZ KUNDA'))}</span>
+              </span>
+            </div>
+            <div class="pg-premiere-sub ${isVipEarlyNotice ? 'is-gold' : ''}">
+              ${isVipEarlyNotice ? UI.icon('crown', 14) : UI.icon('clock', 14)}
+              <span>${this.escape(subtitle)}</span>
+            </div>
+            <div class="pg-countdown-grid" role="timer" aria-live="off">
+              <div class="pg-cd-box">
+                <strong id="regCdDays">${pad(Math.floor(totalSec / 86400))}</strong>
+                <span>${this.escape(tr('ui.premiere.days', 'KUN'))}</span>
+              </div>
+              <span class="pg-cd-sep" aria-hidden="true">:</span>
+              <div class="pg-cd-box">
+                <strong id="regCdHours">${pad(Math.floor((totalSec % 86400) / 3600))}</strong>
+                <span>${this.escape(tr('ui.premiere.hours', 'SOAT'))}</span>
+              </div>
+              <span class="pg-cd-sep" aria-hidden="true">:</span>
+              <div class="pg-cd-box">
+                <strong id="regCdMins">${pad(Math.floor((totalSec % 3600) / 60))}</strong>
+                <span>${this.escape(tr('ui.premiere.mins', 'DAQ'))}</span>
+              </div>
+              <span class="pg-cd-sep" aria-hidden="true">:</span>
+              <div class="pg-cd-box">
+                <strong id="regCdSecs">${pad(totalSec % 60)}</strong>
+                <span>${this.escape(tr('ui.premiere.secs', 'SON'))}</span>
+              </div>
+            </div>
+            <div class="pg-premiere-hint">
+              ${UI.icon('info', 13)}
+              <span>${this.escape(tr('ui.premiere.autoUnlockHint', "Sanoq tugashi bilan klub tanlash va ro'yxatdan o'tish avtomatik ochiladi."))}</span>
+            </div>
+          </div>
+        </div>
+        <div class="reg-wiz-footer">
+          <button type="button" class="pill reg-wiz-cta" onclick="RegisterModal.close()">
+            ${UI.icon('eye', 15)}
+            <span>${this.escape(tr('ui.paymentGate.watchTitle', 'Faqat tomosha qilaman'))}</span>
+          </button>
+        </div>
+      `;
+    }
+
+    const accessBannerHtml = pr?.isFreeChampion
+      ? `
+        <div class="pg-champ-free-banner" style="margin-bottom:10px;">
+          <span class="pg-access-banner-ic">${UI.icon('trophy', 15)}</span>
+          <div class="pg-access-banner-text">
+            <strong>${this.escape(tr('ui.premiere.champFreeTitle', 'AMALDAGI CHEMPION — BEPUL KIRISH'))}</strong>
+            <small>${this.escape(tr('ui.premiere.champFreeSub', "Chempionlik nishoningiz tufayli to'lovsiz (0 so'm) to'g'ridan-to'g'ri klub tanlaysiz."))}</small>
+          </div>
+        </div>
+      `
+      : (pr?.enabled && pr.phase === 'vip_early' && pr.isVip
+        ? `
+          <div class="pg-vip-early-banner" style="margin-bottom:10px;">
+            <span class="pg-access-banner-ic">${UI.icon('crown', 15)}</span>
+            <div class="pg-access-banner-text">
+              <strong>${this.escape(tr('ui.premiere.vipEarlyActiveTitle', 'VIP ERTA KIRISH FAOL — 24 SOAT OLDIN TANLASH'))}</strong>
+              <small>${this.escape(tr('ui.premiere.vipEarlyActiveSub', "Hammadan oldin kirib sevimli klubingizni tanlang."))}</small>
+            </div>
+          </div>
+        `
+        : '');
 
     return `
       <div class="reg-wiz-header">
@@ -535,6 +695,7 @@ const RegisterModal = {
       </div>
 
       <div class="reg-wiz-body">
+        ${accessBannerHtml}
         ${!tg.hasUsername ? `
           <div class="reg-no-username-banner" id="regNoUsernameBanner" role="alert">
             <span class="reg-no-username-icon">${UI.icon('alert-triangle', 16)}</span>
@@ -868,11 +1029,13 @@ const RegisterModal = {
   },
 
   closeImmediate() {
+    this.clearPremiereTimer();
     const m = document.getElementById('registerModal');
     if (m) m.remove();
   },
 
   close() {
+    this.clearPremiereTimer();
     const m = document.getElementById('registerModal');
     if (m) {
       m.classList.add('closing');

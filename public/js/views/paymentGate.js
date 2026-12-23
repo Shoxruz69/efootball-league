@@ -27,6 +27,8 @@ const PaymentGateView = {
     rejectReason: null,
     payment: null,
     league: null,
+    premiere: null,
+    serverOffsetMs: 0,
     fees: {
       UZS: {
         currency: 'UZS',
@@ -66,7 +68,18 @@ const PaymentGateView = {
     }
   },
 
+  _countdownTimer: null,
+  _unlockingPremiere: false,
+
+  clearPremiereTimer() {
+    if (this._countdownTimer) {
+      clearInterval(this._countdownTimer);
+      this._countdownTimer = null;
+    }
+  },
+
   unmount() {
+    this.clearPremiereTimer();
     this.revokePreviewUrl();
     this.state.receiptFile = null;
   },
@@ -102,7 +115,7 @@ const PaymentGateView = {
   async loadInfo(options = {}) {
     this.state.loading = true;
     try {
-      const data = await API.getPaymentInfo();
+      const data = await API.getPaymentInfo(null, options.forceRefresh ? { forceRefresh: true } : {});
       this.state.info = data;
       if (data.fees) {
         this.state.fees = data.fees;
@@ -111,6 +124,19 @@ const PaymentGateView = {
       this.state.paymentStatus = data.status || 'none';
       this.state.rejectReason = data.reject_reason || null;
       this.state.payment = data.payment || null;
+
+      let premiere = data.premiere || null;
+      if (!premiere && window.API?.getPremiereStatus) {
+        try {
+          premiere = await API.getPremiereStatus(options.forceRefresh ? { forceRefresh: true } : {});
+        } catch (e) {}
+      }
+      this.state.premiere = premiere;
+      if (premiere && Number.isFinite(Number(premiere.serverNowMs))) {
+        this.state.serverOffsetMs = Number(premiere.serverNowMs) - Date.now();
+      } else {
+        this.state.serverOffsetMs = 0;
+      }
 
       if (data.payment?.nickname && !this.state.nickname) {
         this.state.nickname = data.payment.nickname;
@@ -131,7 +157,9 @@ const PaymentGateView = {
       }
 
       // If explicitly forced to a step (e.g. from "Turnirga qo'shilish" button), respect it unless pending
-      if (data.status === 'rejected' && !options.forceStep) {
+      if (this.state.premiere && this.state.premiere.enabled && !this.state.premiere.canRegister) {
+        this.state.step = 1;
+      } else if (data.status === 'rejected' && !options.forceStep) {
         this.state.step = 3;
       } else if (options.initialStep && [1, 2, 3].includes(options.initialStep)) {
         this.state.step = options.initialStep;
@@ -146,9 +174,105 @@ const PaymentGateView = {
     }
 
     this.renderCurrentScreen();
-    if (this.state.step === 3 && this.state.paymentStatus !== 'pending') {
+    if (this.state.step === 3 && this.state.paymentStatus !== 'pending' && !(this.state.premiere?.enabled && !this.state.premiere?.canRegister)) {
       this.loadStep3Clubs();
     }
+  },
+
+  getPremiereTargetMs() {
+    const pr = this.state.premiere;
+    if (!pr || !pr.enabled) return null;
+    if (pr.phase === 'countdown' && (pr.isVip || pr.isReigningChampion) && Number.isFinite(Number(pr.vipOpenMs))) {
+      return Number(pr.vipOpenMs);
+    }
+    if (Number.isFinite(Number(pr.publicOpenMs))) {
+      return Number(pr.publicOpenMs);
+    }
+    return null;
+  },
+
+  computeCountdownParts(targetMs) {
+    const serverNow = Date.now() + (this.state.serverOffsetMs || 0);
+    const diff = Math.max(0, Number(targetMs || 0) - serverNow);
+    const totalSec = Math.floor(diff / 1000);
+    const days = Math.floor(totalSec / 86400);
+    const hours = Math.floor((totalSec % 86400) / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return {
+      diff,
+      days: pad(days),
+      hours: pad(hours),
+      mins: pad(mins),
+      secs: pad(secs)
+    };
+  },
+
+  startPremiereCountdown() {
+    this.clearPremiereTimer();
+    const pr = this.state.premiere;
+    if (!pr || !pr.enabled || pr.canRegister) return;
+    const targetMs = this.getPremiereTargetMs();
+    if (!Number.isFinite(targetMs)) return;
+
+    const updateDom = () => {
+      const parts = this.computeCountdownParts(targetMs);
+      const dEl = document.getElementById('pgCdDays');
+      const hEl = document.getElementById('pgCdHours');
+      const mEl = document.getElementById('pgCdMins');
+      const sEl = document.getElementById('pgCdSecs');
+      if (dEl) dEl.textContent = parts.days;
+      if (hEl) hEl.textContent = parts.hours;
+      if (mEl) mEl.textContent = parts.mins;
+      if (sEl) sEl.textContent = parts.secs;
+
+      if (parts.diff <= 0 && !this._unlockingPremiere) {
+        this._unlockingPremiere = true;
+        this.clearPremiereTimer();
+        try {
+          window.API?.invalidateCache('/api/payments');
+          window.API?.invalidateCache('/api/premiere');
+        } catch (e) {}
+        this.loadInfo({ forceRefresh: true, forceStep: true }).finally(() => {
+          this._unlockingPremiere = false;
+        });
+      }
+    };
+
+    updateDom();
+    this._countdownTimer = setInterval(updateDom, 1000);
+  },
+
+  renderPremiereAccessBanner() {
+    const pr = this.state.premiere;
+    if (!pr) return '';
+
+    if (pr.isFreeChampion && pr.canRegister) {
+      return `
+        <div class="pg-champ-free-banner" id="pgChampFreeBanner">
+          <span class="pg-access-banner-ic">${UI.icon('trophy', 15)}</span>
+          <div class="pg-access-banner-text">
+            <strong>${this.escape(this.tr('ui.premiere.champFreeTitle', 'AMALDAGI CHEMPION — BEPUL KIRISH'))}</strong>
+            <small>${this.escape(this.tr('ui.premiere.champFreeSub', "Chempionlik nishoningiz tufayli to'lovsiz (0 so'm) to'g'ridan-to'g'ri klub tanlaysiz."))}</small>
+          </div>
+        </div>
+      `;
+    }
+
+    if (pr.enabled && pr.phase === 'vip_early' && pr.isVip && pr.canRegister) {
+      return `
+        <div class="pg-vip-early-banner" id="pgVipEarlyBanner">
+          <span class="pg-access-banner-ic">${UI.icon('crown', 15)}</span>
+          <div class="pg-access-banner-text">
+            <strong>${this.escape(this.tr('ui.premiere.vipEarlyActiveTitle', 'VIP ERTA KIRISH FAOL — 24 SOAT OLDIN TANLASH'))}</strong>
+            <small>${this.escape(this.tr('ui.premiere.vipEarlyActiveSub', "Hammadan oldin kirib sevimli klubingizni kirish to'lovi bilan band qiling."))}</small>
+          </div>
+        </div>
+      `;
+    }
+
+    return '';
   },
 
   async refreshStatus() {
@@ -165,6 +289,7 @@ const PaymentGateView = {
   },
 
   renderCurrentScreen() {
+    this.clearPremiereTimer();
     const root = document.getElementById('paymentGateRoot') || this.container;
     if (!root) return;
 
@@ -177,7 +302,9 @@ const PaymentGateView = {
       return;
     }
 
-    // 3-Step Stepper screen
+    const premiereLocked = Boolean(this.state.premiere?.enabled && !this.state.premiere?.canRegister);
+
+    // 3-Step Stepper screen (hide stepper bar while locked in Premiere countdown)
     root.innerHTML = `
       <div class="pg-brand-head">
         <div class="pg-brand-pill">
@@ -186,14 +313,19 @@ const PaymentGateView = {
         </div>
       </div>
 
-      ${this.renderStepperBar()}
+      ${premiereLocked ? '' : this.renderStepperBar()}
+      ${this.renderPremiereAccessBanner()}
 
       <div class="pg-step-body" id="pgStepBody">
-        ${this.state.step === 1 ? this.renderStep1() : ''}
-        ${this.state.step === 2 ? this.renderStep2() : ''}
-        ${this.state.step === 3 ? this.renderStep3() : ''}
+        ${this.state.step === 1 || premiereLocked ? this.renderStep1() : ''}
+        ${!premiereLocked && this.state.step === 2 ? this.renderStep2() : ''}
+        ${!premiereLocked && this.state.step === 3 ? this.renderStep3() : ''}
       </div>
     `;
+
+    if (premiereLocked) {
+      this.startPremiereCountdown();
+    }
   },
 
   renderStepperBar() {
@@ -224,10 +356,137 @@ const PaymentGateView = {
   },
 
   renderStep1() {
-    const uzsTxt = this.state.fees?.UZS?.formatted || "20 000 so'm";
+    const uzsTxt = this.state.fees?.UZS?.formatted || "25 000 so'm";
     const kgsTxt = this.state.fees?.KGS?.formatted || '150 KGS';
     const regClosed = this.state.league && this.state.league.registration_open === false;
     const isFull = Boolean(this.state.league?.is_full);
+    const pr = this.state.premiere;
+    const premiereLocked = Boolean(pr && pr.enabled && !pr.canRegister);
+    const isFreeChamp = Boolean(pr && pr.isFreeChampion && pr.canRegister);
+
+    const prizePoolHtml = `
+      <!-- Compact Gold Prize Pool Showcase (2 150 000 so'm) -->
+      <div class="pg-prize-box" id="pgPrizePoolBox">
+        <div class="pg-prize-pill">
+          ${UI.icon('trophy', 13)}
+          <span>${this.escape(this.tr('ui.paymentGate.prizePoolTitle', "SOVRIN FONDI: 2 150 000 SO'M"))}</span>
+        </div>
+        <div class="pg-prize-list">
+          <div class="pg-prize-row">
+            <span class="pg-prize-ic is-gold">${UI.icon('award', 13)}</span>
+            <span>${this.escape(this.tr('ui.paymentGate.prizeLine1', "Ligada 1–8 o'rinlar pul yutadi (1-o'rin: 110 000 so'm)"))}</span>
+          </div>
+          <div class="pg-prize-row">
+            <span class="pg-prize-ic is-cyan">${UI.icon('trophy', 13)}</span>
+            <span>${this.escape(this.tr('ui.paymentGate.prizeLine2', "ChL: 300 000 so'm • Chellenj: 140 000 so'm"))}</span>
+          </div>
+          <div class="pg-prize-row">
+            <span class="pg-prize-ic is-fire">${UI.icon('flame', 13)}</span>
+            <span>${this.escape(this.tr('ui.paymentGate.prizeLine3', "Bitta o'yinchi 410 000 so'mgacha + bepul VIP yutishi mumkin"))}</span>
+          </div>
+        </div>
+      </div>
+    `;
+
+    let playCardHtml = '';
+    if (premiereLocked) {
+      const targetMs = this.getPremiereTargetMs();
+      const parts = this.computeCountdownParts(targetMs);
+      const isVipEarlyNotice = pr.phase === 'vip_early';
+      const isVipCounting = pr.phase === 'countdown' && (pr.isVip || pr.isReigningChampion);
+      const subtitle = isVipEarlyNotice
+        ? this.tr('ui.premiere.vipPickingNow', "VIP o'yinchilar hozir klub tanlashmoqda — umumiy ochilishgacha:")
+        : (isVipCounting
+          ? this.tr('ui.premiere.vipEarlyCountdown', 'VIP erta kirish ochilishigacha:')
+          : this.tr('ui.premiere.publicCountdown', 'Yangi mavsum ochilishigacha:'));
+
+      playCardHtml = `
+        <div class="pg-premiere-card" id="pgPremiereCountdownCard">
+          <div class="pg-premiere-head">
+            <span class="pg-premiere-pill">
+              ${UI.icon('sparkles', 13)}
+              <span>${this.escape(pr.title || this.tr('ui.premiere.defaultTitle', 'Yangi Mavsum Premyerasi'))}</span>
+            </span>
+            <span class="pg-premiere-lock-tag">
+              ${UI.icon('lock', 12)}
+              <span>${this.escape(this.tr('ui.premiere.comingSoon', 'TEZ KUNDA'))}</span>
+            </span>
+          </div>
+
+          <div class="pg-premiere-sub ${isVipEarlyNotice ? 'is-gold' : ''}">
+            ${isVipEarlyNotice ? UI.icon('crown', 14) : UI.icon('clock', 14)}
+            <span>${this.escape(subtitle)}</span>
+          </div>
+
+          <div class="pg-countdown-grid" role="timer" aria-live="off">
+            <div class="pg-cd-box">
+              <strong id="pgCdDays">${parts.days}</strong>
+              <span>${this.escape(this.tr('ui.premiere.days', 'KUN'))}</span>
+            </div>
+            <span class="pg-cd-sep" aria-hidden="true">:</span>
+            <div class="pg-cd-box">
+              <strong id="pgCdHours">${parts.hours}</strong>
+              <span>${this.escape(this.tr('ui.premiere.hours', 'SOAT'))}</span>
+            </div>
+            <span class="pg-cd-sep" aria-hidden="true">:</span>
+            <div class="pg-cd-box">
+              <strong id="pgCdMins">${parts.mins}</strong>
+              <span>${this.escape(this.tr('ui.premiere.mins', 'DAQ'))}</span>
+            </div>
+            <span class="pg-cd-sep" aria-hidden="true">:</span>
+            <div class="pg-cd-box">
+              <strong id="pgCdSecs">${parts.secs}</strong>
+              <span>${this.escape(this.tr('ui.premiere.secs', 'SON'))}</span>
+            </div>
+          </div>
+
+          <div class="pg-premiere-hint">
+            ${UI.icon('info', 13)}
+            <span>${this.escape(this.tr('ui.premiere.autoUnlockHint', "Sanoq tugashi bilan klub tanlash va ro'yxatdan o'tish avtomatik ochiladi."))}</span>
+          </div>
+
+          ${prizePoolHtml}
+        </div>
+      `;
+    } else {
+      playCardHtml = `
+        <!-- Card 1: Play in Tournament -->
+        <button
+          type="button"
+          class="pg-role-card pg-role-play ${regClosed ? 'is-disabled' : ''}"
+          id="pgChoosePlayBtn"
+          onclick="PaymentGateView.selectPlayRole()"
+        >
+          <div class="pg-role-top">
+            <div class="pg-role-icon pg-icon-cyan">
+              <svg class="i" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9"/>
+                <polygon points="10 8 16 12 10 16 10 8"/>
+              </svg>
+            </div>
+            <span class="pg-badge ${isFreeChamp ? 'pg-badge-win' : 'pg-badge-cyan'}">${this.escape(isFreeChamp ? this.tr('ui.premiere.freeChampionBadge', 'BEPUL (Chempion)') : `${uzsTxt} / ${kgsTxt}`)}</span>
+          </div>
+          <div class="pg-role-content">
+            <h3>${this.escape(this.tr('ui.paymentGate.playTitle', "Turnirda o'ynayman"))}</h3>
+            <p>${this.escape(regClosed
+              ? this.tr('ui.paymentGate.playRegClosed', "Hozircha ro'yxatdan o'tish admin tomonidan vaqtincha yopilgan.")
+              : (isFreeChamp
+                ? this.tr('ui.premiere.champFreeCardDesc', "Amaldagi chempion sifatida kirish to'lovisiz (0 so'm) to'g'ridan-to'g'ri liga va klub tanlang.")
+                : (isFull
+                  ? this.tr('ui.paymentGate.playFull', "Asosiy joylar to'lgan — to'lov tasdiqlangach kutish ro'yxatiga qo'shilasiz.")
+                  : this.tr('ui.paymentGate.playDesc', "Bir martalik kirish to'lovi orqali rasmiy mavsum, jadval va sovrinli o'yinlarga qo'shiling.")))
+            )}</p>
+          </div>
+
+          ${prizePoolHtml}
+
+          <div class="pg-role-cta">
+            <span>${this.escape(isFreeChamp ? this.tr('ui.premiere.pickClubFreeBtn', 'Klubni bepul tanlash') : this.tr('ui.paymentGate.continueBtn', 'Davom etish'))}</span>
+            <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><polyline points="12 5 19 12 12 19"/></svg>
+          </div>
+        </button>
+      `;
+    }
 
     return `
       <div class="pg-heading-block">
@@ -243,59 +502,7 @@ const PaymentGateView = {
       ` : ''}
 
       <div class="pg-role-cards">
-        <!-- Card 1: Play in Tournament -->
-        <button
-          type="button"
-          class="pg-role-card pg-role-play ${regClosed ? 'is-disabled' : ''}"
-          id="pgChoosePlayBtn"
-          onclick="PaymentGateView.selectPlayRole()"
-        >
-          <div class="pg-role-top">
-            <div class="pg-role-icon pg-icon-cyan">
-              <svg class="i" viewBox="0 0 24 24">
-                <circle cx="12" cy="12" r="9"/>
-                <polygon points="10 8 16 12 10 16 10 8"/>
-              </svg>
-            </div>
-            <span class="pg-badge pg-badge-cyan">${this.escape(uzsTxt)} / ${this.escape(kgsTxt)}</span>
-          </div>
-          <div class="pg-role-content">
-            <h3>${this.escape(this.tr('ui.paymentGate.playTitle', "Turnirda o'ynayman"))}</h3>
-            <p>${this.escape(regClosed
-              ? this.tr('ui.paymentGate.playRegClosed', "Hozircha ro'yxatdan o'tish admin tomonidan vaqtincha yopilgan.")
-              : (isFull
-                ? this.tr('ui.paymentGate.playFull', "Asosiy joylar to'lgan — to'lov tasdiqlangach kutish ro'yxatiga qo'shilasiz.")
-                : this.tr('ui.paymentGate.playDesc', "Bir martalik kirish to'lovi orqali rasmiy mavsum, jadval va sovrinli o'yinlarga qo'shiling."))
-            )}</p>
-          </div>
-
-          <!-- Compact Gold Prize Pool Showcase (2 150 000 so'm) -->
-          <div class="pg-prize-box" id="pgPrizePoolBox">
-            <div class="pg-prize-pill">
-              ${UI.icon('trophy', 13)}
-              <span>${this.escape(this.tr('ui.paymentGate.prizePoolTitle', "SOVRIN FONDI: 2 150 000 SO'M"))}</span>
-            </div>
-            <div class="pg-prize-list">
-              <div class="pg-prize-row">
-                <span class="pg-prize-ic is-gold">${UI.icon('award', 13)}</span>
-                <span>${this.escape(this.tr('ui.paymentGate.prizeLine1', "Ligada 1–8 o'rinlar pul yutadi (1-o'rin: 110 000 so'm)"))}</span>
-              </div>
-              <div class="pg-prize-row">
-                <span class="pg-prize-ic is-cyan">${UI.icon('trophy', 13)}</span>
-                <span>${this.escape(this.tr('ui.paymentGate.prizeLine2', "ChL: 300 000 so'm • Chellenj: 140 000 so'm"))}</span>
-              </div>
-              <div class="pg-prize-row">
-                <span class="pg-prize-ic is-fire">${UI.icon('flame', 13)}</span>
-                <span>${this.escape(this.tr('ui.paymentGate.prizeLine3', "Bitta o'yinchi 410 000 so'mgacha + bepul VIP yutishi mumkin"))}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="pg-role-cta">
-            <span>${this.escape(this.tr('ui.paymentGate.continueBtn', 'Davom etish'))}</span>
-            <svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/><polyline points="12 5 19 12 12 19"/></svg>
-          </div>
-        </button>
+        ${playCardHtml}
 
         <!-- Card 2: Free Spectator -->
         <button
@@ -615,10 +822,21 @@ const PaymentGateView = {
   },
 
   selectPlayRole() {
+    if (this.state.premiere && this.state.premiere.enabled && !this.state.premiere.canRegister) {
+      UI.toast(this.tr('ui.premiere.lockedToast', 'Yangi mavsum hali ochilmadi. Ochilish vaqtini kuting!'), 'warning');
+      return;
+    }
     if (this.state.league && this.state.league.registration_open === false) {
       UI.toast(this.tr('ui.paymentGate.regClosedToast', "Hozircha ro'yxatdan o'tish admin tomonidan yopilgan."), 'warning');
       return;
     }
+    if (this.state.premiere && this.state.premiere.isFreeChampion && this.state.premiere.canRegister && window.RegisterModal) {
+      try { window.UISound?.tap(); } catch (e) {}
+      this.unmount();
+      RegisterModal.show(this.state.leagueCode || 'A');
+      return;
+    }
+    try { window.UISound?.tap(); } catch (e) {}
     this.goToStep(2);
   },
 

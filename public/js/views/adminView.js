@@ -65,6 +65,15 @@ const AdminView = {
       group_id: '',
       group_url: ''
     },
+    premiere: {
+      enabled: false,
+      rawEnabled: false,
+      title: '2-Mavsum (2027) Premyerasi',
+      openAt: '',
+      openAtInput: '',
+      vipOpenAt: '',
+      phase: 'open'
+    },
     waitingRoom: {
       limit: 50,
       count: 0,
@@ -220,7 +229,8 @@ const AdminView = {
       'adminVipModal',
       'adminAwardTitleModal',
       'adminCupMatchModal',
-      'adminAiKnowledgeModal'
+      'adminAiKnowledgeModal',
+      'adminCompleteSeasonBlockedModal'
     ].forEach(id => {
       const m = document.getElementById(id);
       if (m) m.remove();
@@ -260,6 +270,9 @@ const AdminView = {
         this.state.clubCategories = overview.clubCategories;
       }
       this.state.rulesText = overview.rules_text || overview.league?.rules || '';
+      if (overview.premiere) {
+        this.state.premiere = overview.premiere;
+      }
       if (overview.notificationSettings) {
         this.state.notificationSettings = {
           reminders_enabled: overview.notificationSettings.reminders_enabled !== false,
@@ -2781,7 +2794,12 @@ const AdminView = {
               ${UI.icon('play', 14)}
               <span>Keyingi turni ochish (${nextRoundNum}-tur)</span>
             </button>
-          ` : ''}
+          ` : `
+            <button type="button" class="pill on" id="btnCompleteSeasonFromRounds" style="width:100%;min-height:42px;background:linear-gradient(90deg, #10b981, #19c9ff);" onclick="AdminView.completeSeason()">
+              ${UI.icon('flag', 14)}
+              <span>Mavsumni yakunlash (Arxivlash)</span>
+            </button>
+          `}
         </div>
       ` : ''}
 
@@ -3733,8 +3751,84 @@ const AdminView = {
       group_id: '',
       group_url: ''
     };
+    const pr = this.state.premiere || {
+      enabled: false,
+      rawEnabled: false,
+      title: '2-Mavsum (2027) Premyerasi',
+      openAtInput: '',
+      phase: 'open'
+    };
+    const premiereBadge = !pr.enabled
+      ? { cls: 'badge-muted', txt: "O'CHIK" }
+      : (pr.phase === 'vip_early'
+        ? { cls: 'badge-warn', txt: 'VIP ERTA KIRISH' }
+        : (pr.phase === 'countdown'
+          ? { cls: 'badge-cyan', txt: 'SANOQ FAOL' }
+          : { cls: 'badge-win', txt: 'OCHIQ' }));
+    const vipPreviewTxt = this.formatPremiereVipPreview(pr.openAtInput);
 
     panel.innerHTML = `
+      <!-- Season Launch Premiere Countdown & VIP 24h Early Access Card -->
+      <div class="admin-card" id="adminPremiereSettingsCard">
+        <div class="admin-card-head">
+          <div>
+            <span class="admin-eyebrow">SERVER VAQTI • VIP 24 SOAT ERTA</span>
+            <h3 style="display:flex;align-items:center;gap:7px;">
+              ${UI.icon('sparkles', 16)}
+              <span>Yangi mavsum premyerasi</span>
+            </h3>
+          </div>
+          <span class="admin-badge ${premiereBadge.cls}">${premiereBadge.txt}</span>
+        </div>
+
+        <form onsubmit="AdminView.savePremiereSettings(event, true)">
+          <div class="form-group">
+            <label class="form-label" for="setPremiereTitle">Premyera sarlavhasi</label>
+            <input
+              type="text"
+              id="setPremiereTitle"
+              class="form-control"
+              value="${this.escape(pr.title || '2-Mavsum (2027) Premyerasi')}"
+              placeholder="2-Mavsum (2027) Premyerasi"
+              maxlength="90"
+            />
+          </div>
+
+          <div class="form-group" style="margin-bottom:8px;">
+            <label class="form-label" for="setPremiereOpenAt">Umumiy ochilish vaqti (Toshkent, UTC+5)</label>
+            <input
+              type="datetime-local"
+              id="setPremiereOpenAt"
+              class="form-control"
+              value="${this.escape(pr.openAtInput || '')}"
+              oninput="AdminView.updatePremiereVipPreview()"
+            />
+          </div>
+
+          <div class="admin-premiere-vip-preview" id="premiereVipPreviewRow">
+            ${UI.icon('crown', 14)}
+            <span id="premiereVipPreviewText">${this.escape(vipPreviewTxt)}</span>
+          </div>
+
+          <div class="admin-premiere-actions">
+            <button type="submit" id="btnSavePremiereEnable" class="pill on" style="width:100%;min-height:41px;">
+              ${UI.icon('clock', 14)}
+              <span>Premyerani saqlash / yoqish</span>
+            </button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+              <button type="button" id="btnPremiereOpenNow" class="pill" style="min-height:38px;color:var(--win);border-color:rgba(45,224,138,0.35);font-size:12px;" onclick="AdminView.openPremiereNow()">
+                ${UI.icon('unlock', 13)}
+                <span>Hoziroq ochish</span>
+              </button>
+              <button type="button" id="btnPremiereDisable" class="pill" style="min-height:38px;color:var(--text-secondary);font-size:12px;" onclick="AdminView.disablePremiere()">
+                ${UI.icon('x', 13)}
+                <span>O'chirish</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+
       <!-- Mandatory Subscription Settings Card (Channel + Group) -->
       <div class="admin-card" id="adminSubscriptionSettingsCard">
         <div class="admin-card-head">
@@ -4154,19 +4248,151 @@ const AdminView = {
     }
   },
 
-  async completeSeason() {
+  formatPremiereVipPreview(localInputVal) {
+    const raw = String(localInputVal || '').trim();
+    if (!raw) return 'VIP erta kirish: ochilish sanasi kiritilmagan (24 soat oldin avtomatik ochiladi)';
+    const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+    if (!m) return 'VIP erta kirish: aniq sanani tanlang';
+    const iso = `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:00+05:00`;
+    const publicMs = Date.parse(iso);
+    if (!Number.isFinite(publicMs)) return 'VIP erta kirish: aniq sanani tanlang';
+    const vipMs = publicMs - 24 * 60 * 60 * 1000;
+    const d = new Date(vipMs + 5 * 60 * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    const formatted = `${pad(d.getUTCDate())}.${pad(d.getUTCMonth() + 1)}.${d.getUTCFullYear()} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} (Toshkent)`;
+    return `VIP erta kirish: ${formatted}`;
+  },
+
+  updatePremiereVipPreview() {
+    const inp = document.getElementById('setPremiereOpenAt');
+    const out = document.getElementById('premiereVipPreviewText');
+    if (out) {
+      out.textContent = this.formatPremiereVipPreview(inp ? inp.value : '');
+    }
+  },
+
+  async savePremiereSettings(e, enable = true) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const title = (document.getElementById('setPremiereTitle')?.value || '').trim();
+    const openAt = (document.getElementById('setPremiereOpenAt')?.value || '').trim();
+    if (enable && !openAt) {
+      UI.toast('Ochilish sanasi va vaqtini tanlang!', 'warning');
+      return;
+    }
+    const btn = document.getElementById('btnSavePremiereEnable');
+    if (btn) btn.disabled = true;
+    try {
+      const res = await API.adminSavePremiere({
+        enabled: Boolean(enable),
+        open_at: openAt,
+        title: title || '2-Mavsum (2027) Premyerasi'
+      });
+      if (res.premiere) this.state.premiere = res.premiere;
+      try { window.UISound?.success(); } catch (err) {}
+      UI.toast(res.message || 'Premyera sozlamalari saqlandi', 'success');
+      await this.loadAdminData(true, { forceRefresh: true });
+    } catch (err) {
+      UI.toast(err.message || 'Premyerani saqlashda xatolik', 'error');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  },
+
+  async openPremiereNow() {
     const ok = await UI.confirm(
-      "Mavsumni rasman yakunlamoqchimisiz? Final jadval va barcha o‘yinlar arxivga saqlanadi.",
-      { title: 'Mavsumni yakunlash', confirmText: 'Yakunlash' }
+      "Yangi mavsumni hoziroq barcha o'yinchilar uchun ochmoqchimisiz?",
+      { title: 'Hoziroq ochish', confirmText: 'Ochish' }
     );
     if (!ok) return;
     try {
-      const res = await API.adminCompleteSeason(this.state.activeLeagueCode);
-      try { window.TelegramService?.haptic('success'); } catch (e) { }
-      UI.toast(res.message || 'Mavsum yakunlandi va arxivga saqlandi!', 'success', 4500);
-      await this.loadAdminData(true);
+      const title = (document.getElementById('setPremiereTitle')?.value || this.state.premiere?.title || '').trim();
+      const res = await API.adminSavePremiere({ openNow: true, title });
+      if (res.premiere) this.state.premiere = res.premiere;
+      try { window.UISound?.success(); } catch (e) {}
+      UI.toast(res.message || 'Yangi mavsum hoziroq ochildi!', 'success');
+      await this.loadAdminData(true, { forceRefresh: true });
     } catch (err) {
       UI.toast(err.message || 'Xatolik yuz berdi', 'error');
+    }
+  },
+
+  async disablePremiere() {
+    try {
+      const title = (document.getElementById('setPremiereTitle')?.value || this.state.premiere?.title || '').trim();
+      const openAt = (document.getElementById('setPremiereOpenAt')?.value || '').trim();
+      const res = await API.adminSavePremiere({ enabled: false, open_at: openAt, title });
+      if (res.premiere) this.state.premiere = res.premiere;
+      UI.toast(res.message || "Premyera rejimi o'chirildi.", 'info');
+      await this.loadAdminData(true, { forceRefresh: true });
+    } catch (err) {
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error');
+    }
+  },
+
+  async completeSeason(force = false) {
+    const code = this.state.activeLeagueCode || 'A';
+    if (!force) {
+      const ok = await UI.confirm(
+        `${code} Liga mavsumini rasman yakunlamoqchimisiz? Final jadval, g'olib nishoni va barcha o'yinlar arxivga saqlanadi.`,
+        { title: 'Mavsumni yakunlash', confirmText: 'Yakunlash' }
+      );
+      if (!ok) return;
+    }
+    try {
+      const res = await API.adminCompleteSeason(code, force);
+      this.closeAdminModal('adminCompleteSeasonBlockedModal');
+      try { window.UISound?.success(); } catch (e) { }
+      UI.toast(res.message || 'Mavsum yakunlandi va arxivga saqlandi!', 'success', 4500);
+      await this.loadAdminData(true, { forceRefresh: true });
+    } catch (err) {
+      const blocking = err?.data?.blockingMatches;
+      if (Array.isArray(blocking) && blocking.length > 0 && !force) {
+        this.openCompleteSeasonBlockedModal(code, blocking, err.message);
+        return;
+      }
+      UI.toast(err.message || 'Xatolik yuz berdi', 'error', 4200);
+    }
+  },
+
+  openCompleteSeasonBlockedModal(leagueCode, blockingMatches, message = '') {
+    const listHtml = blockingMatches.map(bm => `
+      <div class="admin-blocking-item">
+        <span class="admin-blocking-dot" aria-hidden="true"></span>
+        <span>${this.escape(bm.label || `${bm.round}-tur: ${bm.home_club} vs ${bm.away_club} — tasdiqlanmagan`)}</span>
+      </div>
+    `).join('');
+
+    UI.modal('adminCompleteSeasonBlockedModal', `
+      <div class="pp-modal-head">
+        <span class="admin-badge badge-warn">${UI.icon('alert-triangle', 13)} <span>${this.escape(leagueCode)} LIGA • ${blockingMatches.length} TA O'YIN</span></span>
+        <button type="button" class="pp-close-btn" onclick="UI.closeModal('adminCompleteSeasonBlockedModal')" aria-label="Yopish">${UI.icon('x', 15)}</button>
+      </div>
+      <h3 style="text-align:left;margin:6px 0 6px;">Yakunlanmagan o'yinlar topildi</h3>
+      <p style="text-align:left;margin:0 0 10px;font-size:12.5px;color:var(--text-secondary);line-height:1.45;">
+        ${this.escape(message || `${leagueCode} Ligada quyidagi faol o'yinlar hali tasdiqlanmagan. Ularni yopishingiz yoki mavsumni baribir majburiy yakunlashingiz mumkin.`)}
+      </p>
+      <div class="admin-blocking-list" id="adminBlockingMatchesList">
+        ${listHtml}
+      </div>
+      <div class="ui-dialog-actions" style="margin-top:14px;flex-direction:column;gap:8px;">
+        <button type="button" id="btnForceCompleteSeason" class="pill on" style="width:100%;min-height:42px;background:linear-gradient(90deg, #f59e0b, #ef4444);" onclick="AdminView.forceCompleteSeason()">
+          ${UI.icon('zap', 14)}
+          <span>Baribir majburiy yakunlash</span>
+        </button>
+        <button type="button" class="pill" style="width:100%;min-height:38px;" onclick="UI.closeModal('adminCompleteSeasonBlockedModal')">
+          Yopish
+        </button>
+      </div>
+    `, { maxWidth: '450px' });
+  },
+
+  async forceCompleteSeason() {
+    const btn = document.getElementById('btnForceCompleteSeason');
+    if (btn) btn.disabled = true;
+    try {
+      await this.completeSeason(true);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   },
 

@@ -51,6 +51,7 @@ const {
   vacateLeagueSlot
 } = require('../services/slotService');
 const { scheduleNeonSync } = require('../services/neonSync');
+const { getPremiereConfig, savePremiereConfig } = require('../services/premiereService');
 
 // 1. Web Admin Login Endpoint (Password Authentication)
 router.post('/login', (req, res) => {
@@ -339,6 +340,7 @@ router.get('/overview', (req, res) => {
       },
       notificationSettings: db.getNotificationSettings(),
       subscriptionSettings: getSubscriptionSettings(),
+      premiere: getPremiereConfig(),
       waitingRoom: {
         limit: waitingRoomLimit,
         count: waitingRoomRows.length,
@@ -2652,59 +2654,152 @@ router.post('/advance-round', (req, res) => {
   }
 });
 
-// 8. Complete season & archive
+// 7.5 Save Season Launch Premiere settings (Admin only, server-time gate + VIP 24h early access)
+router.post('/premiere', (req, res) => {
+  try {
+    const body = req.body || {};
+    const updated = savePremiereConfig({
+      enabled: body.enabled,
+      open_at: body.open_at !== undefined ? body.open_at : body.openAt,
+      title: body.title,
+      openNow: Boolean(body.openNow || body.open_now),
+      resetNotifications: Boolean(body.resetNotifications)
+    });
+
+    const msg = (body.openNow || body.open_now)
+      ? 'Yangi mavsum hoziroq barcha uchun ochildi!'
+      : (updated.enabled
+        ? 'Premyera vaqti saqlandi va yoqildi!'
+        : "Premyera rejimi o'chirildi.");
+
+    res.json({
+      success: true,
+      premiere: updated,
+      message: msg
+    });
+  } catch (err) {
+    console.error('Premyera sozlamalarini saqlashda xatolik:', err);
+    res.status(err.statusCode || 500).json({
+      success: false,
+      message: err.message || 'Premyera sozlamalarini saqlashda xatolik yuz berdi.'
+    });
+  }
+});
+
+// 8. Complete season & archive (ignores withdrawn/vacant matches, returns blockingMatches, supports force=true)
 router.post('/complete-season', (req, res) => {
   try {
-    let league = (req.body?.league_code || req.body?.league_id)
-      ? resolveLeague(req.body.league_code || req.body.league_id)
+    const requestedLeague = req.body?.league_code || req.body?.league_id || null;
+    let league = requestedLeague
+      ? resolveLeague(requestedLeague)
       : db.prepare("SELECT * FROM leagues WHERE status != 'completed' ORDER BY id DESC LIMIT 1").get();
-    if (league && league.status === 'completed') league = null;
 
-    // Idempotent check: if already completed, don't error or create duplicate archive
+    const code = league ? (league.code || 'A').toUpperCase() : String(requestedLeague || 'A').toUpperCase();
+    if (league && league.status === 'completed') {
+      return res.json({
+        success: true,
+        alreadyCompleted: true,
+        leagueId: league.id,
+        leagueCode: code,
+        message: `${code} Liga (${league.season}) allaqachon yakunlangan va arxivga saqlangan.`
+      });
+    }
+
     if (!league) {
       const latest = db.prepare("SELECT * FROM leagues ORDER BY id DESC LIMIT 1").get();
       return res.json({
         success: true,
         alreadyCompleted: true,
-        message: latest ? `${latest.season} allaqachon yakunlangan va arxivga saqlangan.` : 'Hech qanday liga topilmadi.'
+        message: latest ? `${latest.season} allaqachon yakunlangan va arxivga saqlangan.` : 'Hech qanday faol liga topilmadi.'
       });
     }
 
-    // Check if an archive already exists for this league to prevent duplicates
-    const existingArchive = db.prepare("SELECT id FROM season_archives WHERE league_id = ?").get(league.id);
+    const force = req.body?.force === true || req.body?.force === '1' || req.body?.force === 1;
+
+    // Check ONLY matches where BOTH participants are strictly 'active' and match is not finished/confirmed/cancelled.
+    // Matches against 'withdrawn', 'vacant', 'removed', or 'archived' participants NEVER block season completion.
+    const rawBlocking = db.prepare(`
+      SELECT
+        m.id, m.round, m.status, m.home_score, m.away_score,
+        h.club_name as home_club, h.player_name as home_name,
+        a.club_name as away_club, a.player_name as away_name
+      FROM matches m
+      JOIN participants h ON m.home_participant_id = h.id
+      JOIN participants a ON m.away_participant_id = a.id
+      WHERE m.league_id = ?
+        AND h.status = 'active'
+        AND a.status = 'active'
+        AND LOWER(COALESCE(m.status, 'scheduled')) NOT IN ('finished', 'confirmed', 'cancelled')
+      ORDER BY m.round ASC, m.id ASC
+    `).all(league.id);
+
+    const statusMap = {
+      scheduled: "o'ynalmagan",
+      submitted: 'tasdiqlanmagan',
+      disputed: 'bahsli',
+      postponed: 'qoldirilgan'
+    };
+
+    const blockingMatches = rawBlocking.map((bm) => {
+      const homeLabel = bm.home_club || bm.home_name || 'Mezbon';
+      const awayLabel = bm.away_club || bm.away_name || 'Mehmon';
+      const stTxt = statusMap[String(bm.status || '').toLowerCase()] || 'tasdiqlanmagan';
+      return {
+        id: bm.id,
+        round: bm.round,
+        status: bm.status,
+        home_club: homeLabel,
+        away_club: awayLabel,
+        label: `${bm.round}-tur: ${homeLabel} vs ${awayLabel} — ${stTxt}`
+      };
+    });
+
+    if (blockingMatches.length > 0 && !force) {
+      return res.status(400).json({
+        success: false,
+        code: 'BLOCKING_MATCHES',
+        canForce: true,
+        leagueId: league.id,
+        leagueCode: code,
+        blockingCount: blockingMatches.length,
+        blockingMatches,
+        message: `${code} Ligada ${blockingMatches.length} ta yakunlanmagan/tasdiqlanmagan o'yin qolgan. Avval ularni yoping yoki majburiy yakunlang.`
+      });
+    }
+
+    // Compute standings snapshot before archiving participants
+    const standingsParticipants = db.prepare(
+      "SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')"
+    ).all(league.id);
+
+    const detailedMatches = db.prepare(`
+      SELECT 
+        m.*,
+        h.player_name as home_name, h.club_name as home_club, h.telegram_id as home_tg,
+        a.player_name as away_name, a.club_name as away_club, a.telegram_id as away_tg
+      FROM matches m
+      LEFT JOIN participants h ON m.home_participant_id = h.id
+      LEFT JOIN participants a ON m.away_participant_id = a.id
+      WHERE m.league_id = ?
+      ORDER BY m.round ASC, m.id ASC
+    `).all(league.id);
+
+    const finalStandings = calculateStandings(standingsParticipants, detailedMatches);
+    const activeStandings = finalStandings.filter(s => s.status !== 'withdrawn');
+    const winner = activeStandings[0] || finalStandings[0] || null;
+    const topScorer = [...activeStandings].sort((a, b) => (b.goals_for || 0) - (a.goals_for || 0))[0] || null;
+    const playedPlayers = activeStandings.filter(s => (s.played || 0) > 0);
+    const bestDefense = [...playedPlayers].sort((a, b) => (a.goals_against || 0) - (b.goals_against || 0))[0] || null;
+
+    // 1. Store permanently into season_archives (idempotent)
+    const existingArchive = db.prepare('SELECT id FROM season_archives WHERE league_id = ?').get(league.id);
     if (!existingArchive) {
-      // 1. Gather all active participants
-      const participants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status = 'active'").all(league.id);
-
-      // 2. Gather all matches with player names and screenshots
-      const matches = db.prepare(`
-        SELECT 
-          m.*,
-          h.player_name as home_name, h.club_name as home_club, h.telegram_id as home_tg,
-          a.player_name as away_name, a.club_name as away_club, a.telegram_id as away_tg
-        FROM matches m
-        LEFT JOIN participants h ON m.home_participant_id = h.id
-        LEFT JOIN participants a ON m.away_participant_id = a.id
-        WHERE m.league_id = ?
-        ORDER BY m.round ASC, m.id ASC
-      `).all(league.id);
-
-      // 3. Calculate final standings and tie-breakers
-      const standings = calculateStandings(participants, matches);
-
-      // 4. Determine awards & winner
-      const winner = standings[0] || null;
-      const topScorer = [...standings].sort((a, b) => (b.goals_for || 0) - (a.goals_for || 0))[0] || null;
-      const playedPlayers = standings.filter(s => (s.played || 0) > 0);
-      const bestDefense = [...playedPlayers].sort((a, b) => (a.goals_against || 0) - (b.goals_against || 0))[0] || null;
-
       const awards = {
         winner: winner ? { player: winner.player_name, club: winner.club_name, points: winner.points } : null,
         topScorer: topScorer && topScorer.goals_for > 0 ? { player: topScorer.player_name, club: topScorer.club_name, goals: topScorer.goals_for } : null,
         bestDefense: bestDefense ? { player: bestDefense.player_name, club: bestDefense.club_name, conceded: bestDefense.goals_against } : null
       };
 
-      // 5. Store permanently into season_archives
       db.prepare(`
         INSERT INTO season_archives (
           league_id, league_name, season, total_rounds,
@@ -2717,39 +2812,56 @@ router.post('/complete-season', (req, res) => {
         league.total_rounds,
         winner ? winner.player_name : null,
         winner ? winner.club_name : null,
-        JSON.stringify(standings),
-        JSON.stringify(matches),
+        JSON.stringify(finalStandings),
+        JSON.stringify(detailedMatches),
         JSON.stringify(awards)
       );
 
-      console.log(`📦 [SEASON ARCHIVED] ${league.season} (Liga #${league.id}) natijalari muvaffaqiyatli arxivlandi.`);
+      console.log(`📦 [SEASON ARCHIVED] ${code} Liga • ${league.season} (Liga #${league.id}) natijalari muvaffaqiyatli arxivlandi.`);
     }
 
-    // Compute standings snapshot before archiving participants so 4F Season Completed DMs fire accurately
-    const finalParticipants = db.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active', 'withdrawn')").all(league.id);
-    const finalMatches = db.prepare('SELECT * FROM matches WHERE league_id = ?').all(league.id);
-    const finalStandings = calculateStandings(finalParticipants, finalMatches);
+    // 2. Award rotating reigning title for this league (league_A/B/C/D) BEFORE archiving participants
+    const winnerParticipantId = winner ? (winner.participant_id || winner.id) : null;
+    let titleAwarded = null;
+    if (winnerParticipantId && ['A', 'B', 'C', 'D'].includes(code)) {
+      try {
+        titleAwarded = awardReigningTitle({
+          titleKey: `league_${code}`,
+          participantId: winnerParticipantId,
+          seasonLabel: league.season || ''
+        });
+      } catch (titleErr) {
+        console.warn(`⚠️ [ReigningTitle] league_${code} taqdirlash xatoligi:`, titleErr.message);
+      }
+    }
 
-    // Mark league as completed and archive active participants so global clubs unlock for new seasons
-    db.prepare("UPDATE leagues SET status = 'completed', updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(league.id);
+    // 3. Mark league as completed and archive active participants so global clubs unlock for new seasons
+    db.prepare("UPDATE leagues SET status = 'completed', round_completed = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?").run(league.id);
     db.prepare("UPDATE participants SET status = 'archived' WHERE league_id = ? AND status = 'active'").run(league.id);
+
     try {
       syncCompletedLeaguesToBrackets();
     } catch (syncErr) {
       console.warn('⚠️ [PlayoffSync] complete-season sync xatoligi:', syncErr.message);
     }
+
+    scheduleNeonSync('complete_season');
     notifySeasonCompleted(league.id, finalStandings).catch(() => { });
-    broadcast({ type: 'season_completed', leagueId: league.id });
-    broadcast({ type: 'standings_updated', leagueId: league.id });
+    broadcast({ type: 'season_completed', leagueId: league.id, leagueCode: code });
+    broadcast({ type: 'standings_updated', leagueId: league.id, leagueCode: code });
 
     res.json({
       success: true,
-      message: `${league.season} rasman yakunlandi va barcha natijalar arxivga saqlandi!`,
-      leagueId: league.id
+      forced: force,
+      leagueId: league.id,
+      leagueCode: code,
+      winner: winner ? { player_name: winner.player_name, club_name: winner.club_name, points: winner.points } : null,
+      titleAwarded: titleAwarded ? titleAwarded.title : null,
+      message: `${code} Liga (${league.season}) rasman yakunlandi va barcha natijalar arxivga saqlandi!`
     });
   } catch (err) {
     console.error('Mavsumni yakunlashda xatolik:', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(500).json({ success: false, error: err.message, message: err.message });
   }
 });
 

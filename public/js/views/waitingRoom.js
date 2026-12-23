@@ -181,6 +181,13 @@ const WaitingRoomView = {
     const seatsLeft = Math.max(0, limit - count);
     const pct = Math.min(100, Math.round((count / Math.max(limit, 1)) * 100));
     const my = st.myEntry || null;
+    const paidEntryEnabled = Boolean(st.paidEntryEnabled || window.App?.paidEntryEnabled);
+    const paidNoticeHtml = paidEntryEnabled ? `
+      <div class="waitlist-paid-notice" id="waitlistPaidNotice">
+        ${UI.icon('info', 16)}
+        <span>${this.escape(this.t('ui.waitlist.paidNotice', {}, "Navbatga yozilish bepul. Joy bo'shab ligaga qabul qilinganda 25 000 so'm kirish to'lovi qilinadi va o'sha paytda bo'sh klublardan tanlaysiz."))}</span>
+      </div>
+    ` : '';
 
     UI.modal('waitingRoomModal', `
       <div class="pp-modal-head">
@@ -203,10 +210,11 @@ const WaitingRoomView = {
         </div>
       </div>
 
+      ${paidNoticeHtml}
+
       ${my ? `
         <div class="waitlist-enrolled-box">
           <div class="waitlist-pos-badge">${UI.icon('check-circle', 18)} <strong>${this.escape(this.t('ui.waitlist.yourPosition', { pos: my.position }, `Sizning navbatingiz: #${my.position}`))}</strong></div>
-          ${my.favorite_club ? `<div class="waitlist-fav-note">${this.escape(this.t('ui.waitlist.favClubLabel', {}, 'Sevimli klub'))}: <b>${this.escape(my.favorite_club)}</b></div>` : ''}
           <p>${this.escape(this.t('ui.waitlist.enrolledDesc'))}</p>
           <button type="button" class="pill" id="btnLeaveWaitlist" style="width:100%;color:var(--loss);border-color:rgba(255,77,109,0.35);" onclick="WaitingRoomView.leaveQueue(${my.position})">
             ${UI.icon('x', 14)}
@@ -218,23 +226,12 @@ const WaitingRoomView = {
           <div class="admin-next-round-warn-head">${UI.icon('alert-triangle', 15)} <strong>${this.escape(this.t('ui.waitlist.fullBanner', { limit }))}</strong></div>
         </div>
       ` : `
-        <form onsubmit="WaitingRoomView.joinQueue(event)" style="text-align:left;margin-top:12px;">
-          <div class="form-group">
-            <label class="form-label" for="waitlistFavClubInput">${this.escape(this.t('ui.waitlist.favClubLabel', {}, 'Sevimli klubingiz (ixtiyoriy)'))}</label>
-            <input
-              type="text"
-              id="waitlistFavClubInput"
-              class="form-control"
-              maxlength="60"
-              placeholder="${this.escape(this.t('ui.waitlist.favClubPlaceholder', {}, 'Masalan: Real Madrid, Paxtakor...'))}"
-              autocomplete="off"
-            />
-          </div>
-          <button type="submit" class="pill on" id="btnJoinWaitlist" style="width:100%;min-height:44px;">
+        <div style="text-align:left;margin-top:12px;">
+          <button type="button" class="pill on" id="btnJoinWaitlist" style="width:100%;min-height:44px;" onclick="WaitingRoomView.joinQueue()">
             ${UI.icon('plus', 15)}
             <span>${this.escape(this.t('ui.waitlist.joinBtn', {}, 'Navbatga yozilish'))}</span>
           </button>
-        </form>
+        </div>
       `)}
 
       <button type="button" class="pill" style="width:100%;margin-top:10px;" onclick="UI.closeModal('waitingRoomModal')">
@@ -244,19 +241,18 @@ const WaitingRoomView = {
   },
 
   async joinQueue(e) {
-    e.preventDefault();
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
     if (this._busy) return;
     this._busy = true;
-    const fav = (document.getElementById('waitlistFavClubInput')?.value || '').trim();
     const btn = document.getElementById('btnJoinWaitlist');
     if (btn) {
       btn.disabled = true;
       btn.textContent = this.t('ui.waitlist.joiningBtn', {}, 'Yozilmoqda...');
     }
     try {
-      const res = await API.joinWaitlist(fav);
+      const res = await API.joinWaitlist('');
       this.state = res;
-      try { window.TelegramService?.haptic('success'); } catch (e2) {}
+      try { window.UISound?.success(); } catch (e2) {}
       UI.toast(this.t('ui.waitlist.joinedToast', { pos: res.position || res.myEntry?.position || 1 }, res.message), 'success', 4000);
       this.renderModalBody(res);
       if (window.StandingsView && App.currentView === 'standings') StandingsView.loadData();

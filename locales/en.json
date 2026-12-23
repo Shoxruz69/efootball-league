@@ -633,7 +633,28 @@
       "joinedToast": "You joined the Waiting Room at spot #{pos}!",
       "leftToast": "You left the Waiting Room.",
       "loadError": "Could not load Waiting Room data.",
-      "joinError": "Failed to join queue"
+      "joinError": "Failed to join queue",
+      "paidNotice": "Joining the queue is free. When a spot opens and you are accepted into a league, the 25 000 UZS entry fee applies and you will pick from available clubs at that time."
+    },
+    "premiere": {
+      "defaultTitle": "New Season Premiere",
+      "comingSoon": "COMING SOON",
+      "vipPickingNow": "VIP players are currently picking clubs — public opening in:",
+      "vipEarlyCountdown": "VIP early access opens in:",
+      "publicCountdown": "New season opens in:",
+      "days": "DAYS",
+      "hours": "HRS",
+      "mins": "MIN",
+      "secs": "SEC",
+      "autoUnlockHint": "Club selection and registration unlock automatically when the countdown reaches zero.",
+      "lockedToast": "The new season is not open yet. Please wait for the launch time!",
+      "vipEarlyActiveTitle": "VIP EARLY ACCESS ACTIVE — 24H EARLY PICK",
+      "vipEarlyActiveSub": "Enter ahead of everyone else and reserve your favorite club with the standard entry fee.",
+      "champFreeTitle": "REIGNING CHAMPION — FREE ENTRY",
+      "champFreeSub": "Your reigning champion badge grants free (0 UZS) direct club selection.",
+      "freeChampionBadge": "FREE (Champion)",
+      "champFreeCardDesc": "As a reigning champion, pick your league and club directly with zero entry fee.",
+      "pickClubFreeBtn": "Pick club for free"
     },
     "poster": {
       "sendHdBtn": "Send to Bot (HD)",

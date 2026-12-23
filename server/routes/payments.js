@@ -11,6 +11,7 @@ const { getPaymentConfig } = require('../services/paymentService');
 const { notifyAdminsOfPaymentRequest, escapeHtml } = require('../services/botNotifier');
 const { archiveMediaToTelegram } = require('../services/telegramMedia');
 const { resolveLeague, listActiveDivisions, findGlobalClubHolder } = require('../services/leagueHelper');
+const { getPremiereState } = require('../services/premiereService');
 const { getClubById } = require('../../data/clubs');
 
 const MAX_RECEIPT_SIZE = 5 * 1024 * 1024; // 5MB
@@ -144,6 +145,8 @@ router.get('/info', requireAuth, (req, res) => {
       status = latestPayment.status;
     }
 
+    const premiere = getPremiereState(telegramId, { isAdmin: Boolean(req.isAdmin) });
+
     res.json({
       success: true,
       divisions: listActiveDivisions(),
@@ -164,7 +167,9 @@ router.get('/info', requireAuth, (req, res) => {
       reject_reason: status === 'rejected' ? (latestPayment?.reject_reason || null) : null,
       payment: latestPayment || null,
       isRegistered: Boolean(participant),
-      participant: participant || null
+      participant: participant || null,
+      premiere,
+      isFreeChampion: premiere.isFreeChampion
     });
   } catch (err) {
     console.error("To'lov ma'lumotlarini olishda xatolik:", err);
@@ -206,6 +211,21 @@ router.post('/submit', requireAuth, handleReceiptUpload, async (req, res) => {
       return res.status(403).json({
         success: false,
         message: "Hozircha ro'yxatdan o'tish admin tomonidan yopilgan."
+      });
+    }
+
+    // Strict server-time Premiere gate (VIP opens 24h early & still pays entry fee; non-VIP blocked until public open)
+    const premiere = getPremiereState(telegramId, { isAdmin: Boolean(req.isAdmin) });
+    if (premiere.enabled && !premiere.canRegister) {
+      unlinkSafely(uploadedPath);
+      return res.status(403).json({
+        success: false,
+        code: 'PREMIERE_LOCKED',
+        phase: premiere.phase,
+        serverNowMs: premiere.serverNowMs,
+        vipOpenMs: premiere.vipOpenMs,
+        publicOpenMs: premiere.publicOpenMs,
+        message: 'Yangi mavsum hali ochilmadi. Ochilish vaqtini kuting!'
       });
     }
 

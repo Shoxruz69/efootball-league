@@ -2029,7 +2029,7 @@ async function runTests() {
     const bracketJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'playoffBracket.js'), 'utf8');
     assert(standingsJs.includes("App.openPlayoffs('UCL')") && standingsJs.includes("App.openPlayoffs('CHALLENGE')"), 'ChL/Chellenj bannerlari to‘g‘ridan-to‘g‘ri Pley-off setkasini ochishi shart');
     assert(bracketJs.includes('btnBracketCompactRules') && bracketJs.includes('openCompactRulesModal'), 'Setka ichida ixcham ⓘ Qoidalar tugmasi va 4 blokli modal bo‘lishi shart');
-    assert(indexHtml.includes('css/motion.css?v=20261221_37') && indexHtml.includes('js/sound.js?v=20261221_37') && indexHtml.includes('js/motion.js?v=20261221_37'), 'index.html sound.js va motion.css/js ni v37 cache-buster bilan ulashi shart');
+    assert(indexHtml.includes('css/motion.css?v=20261221_38') && indexHtml.includes('js/sound.js?v=20261221_38') && indexHtml.includes('js/motion.js?v=20261221_38'), 'index.html sound.js va motion.css/js ni v38 cache-buster bilan ulashi shart');
     assert(uiJs.includes('decoding="async"') && uiJs.includes('loading="lazy"') && uiJs.includes('withButtonLock') && uiJs.includes('scoreBoardPillHtml') && uiJs.includes('compressImage'), 'ui.js lazy+async rasmlar, withButtonLock, scoreBoardPillHtml va compressImage ga ega bo‘lishi shart');
     assert(serverIndexJs.includes("maxAge: '7d'") && serverIndexJs.includes("max-age=604800"), 'server/index.js statik klub rasmlari uchun 7 kunlik kesh o‘rnatishi shart');
     console.log('✅ Test 38: 0 HapticFeedback, 0 blur, directional slide, direct Playoffs + compact Qoidalar, TV-Broadcast scoreboard va 7d kesh tasdiqlandi');
@@ -2090,6 +2090,203 @@ async function runTests() {
     assert.strictEqual(flakyHits, 2, '503 xatoda GET 1 marta jimjit retry qilishi shart');
     assert.strictEqual(retryRes.recovered, true, '2-urinish muvaffaqiyatli qaytishi shart');
     console.log('✅ Test 39: UI.compressImage, JPEG poster, Express gzip, 15s/45s timeout + 503 retry, 4-daq keepAlive va 2 150 000 sovrin fondi tasdiqlandi');
+
+    // ====================================================================
+    // TEST 40: PREMIERE COUNTDOWN + VIP 24H EARLY + FREE CHAMPION + WAITING ROOM + D LIGA COMPLETE-SEASON
+    // ====================================================================
+    console.log('\n▶ Test 40: Premyera 3 bosqichi (server vaqti), VIP 24h erta kirish, Kutuv zali va D Liga complete-season tekshirilmoqda...');
+    const premiereSvc = require('../server/services/premiereService');
+
+    // Prepare isolated memory DB tables needed for premiere + complete-season test
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS system_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT,
+        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS reigning_titles (
+        title_key TEXT PRIMARY KEY,
+        telegram_id TEXT NOT NULL,
+        participant_id INTEGER,
+        club_name TEXT,
+        player_name TEXT,
+        season_label TEXT,
+        awarded_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS bot_users (
+        telegram_id TEXT PRIMARY KEY,
+        username TEXT,
+        first_name TEXT,
+        is_blocked INTEGER DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        last_seen_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE IF NOT EXISTS season_archives (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        league_id INTEGER NOT NULL,
+        league_name TEXT,
+        season TEXT,
+        total_rounds INTEGER,
+        winner_name TEXT,
+        winner_club TEXT,
+        standings_json TEXT,
+        matches_json TEXT,
+        awards_json TEXT,
+        archived_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    // Add missing columns to memory participants/leagues if needed
+    const ensureCol = (tbl, col, def) => {
+      try { db.exec(`ALTER TABLE ${tbl} ADD COLUMN ${col} ${def}`); } catch (e) {}
+    };
+    ensureCol('participants', 'vip_type', "TEXT DEFAULT 'none'");
+    ensureCol('participants', 'vip_expires_at', 'TEXT');
+    ensureCol('participants', 'ucl_direct_qualified', 'INTEGER DEFAULT 0');
+    ensureCol('leagues', 'code', "TEXT DEFAULT 'A'");
+    ensureCol('leagues', 'round_completed', 'INTEGER DEFAULT 0');
+
+    // Configure Premiere launch: 2027-01-10T20:00:00+05:00
+    const openIso = '2027-01-10T20:00:00+05:00';
+    const openMs = Date.parse(openIso);
+    const savedPr = premiereSvc.savePremiereConfig(
+      { enabled: true, open_at: '2027-01-10T20:00', title: '2-Mavsum (2027) Premyerasi' },
+      { dbRef: db, skipSync: true }
+    );
+    assert.strictEqual(savedPr.enabled, true, 'Premyera yoqilgan bo‘lishi shart');
+    assert.strictEqual(savedPr.publicOpenMs, openMs, 'Asia/Tashkent (+05:00) aniq UTC ms ga o‘girilishi shart');
+    assert.strictEqual(savedPr.vipOpenMs, openMs - 24 * 60 * 60 * 1000, 'VIP ochilish vaqti aniq 24 soat oldin bo‘lishi shart');
+
+    // Seed 3 test users: Regular, VIP non-champion, Reigning Champion
+    const lgA = db.prepare('SELECT id FROM leagues ORDER BY id ASC LIMIT 1').get();
+    db.prepare(`
+      INSERT OR REPLACE INTO participants (league_id, telegram_id, player_name, club_name, status, vip_type, vip_expires_at)
+      VALUES (?, '90001', '@vip_only', 'Arsenal', 'active', 'permanent', '2027-06-01T00:00:00Z')
+    `).run(lgA.id);
+    db.prepare(`
+      INSERT OR REPLACE INTO participants (league_id, telegram_id, player_name, club_name, status, vip_type, vip_expires_at)
+      VALUES (?, '90002', '@reg_player', 'Milan', 'active', 'none', NULL)
+    `).run(lgA.id);
+    db.prepare(`
+      INSERT OR REPLACE INTO reigning_titles (title_key, telegram_id, participant_id, club_name, player_name, season_label)
+      VALUES ('league_A', '90003', NULL, 'Liverpool', '@champ_user', '1-Mavsum (2026)')
+    `).run();
+    db.prepare("INSERT OR REPLACE INTO bot_users (telegram_id, username, first_name, is_blocked) VALUES ('90001', 'vip_only', 'Vip', 0)").run();
+    db.prepare("INSERT OR REPLACE INTO bot_users (telegram_id, username, first_name, is_blocked) VALUES ('90002', 'reg_player', 'Reg', 0)").run();
+
+    // Phase 1: Countdown (30h before public open -> 6h before VIP open)
+    const tCountdown = openMs - 30 * 3600 * 1000;
+    const p1Reg = premiereSvc.getPremiereState('90002', { nowMs: tCountdown, dbRef: db });
+    const p1Vip = premiereSvc.getPremiereState('90001', { nowMs: tCountdown, dbRef: db });
+    const p1Adm = premiereSvc.getPremiereState('6876312568', { isAdmin: true, nowMs: tCountdown, dbRef: db });
+    assert.strictEqual(p1Reg.phase, 'countdown');
+    assert.strictEqual(p1Reg.canRegister, false, 'Countdown bosqichida oddiy o‘yinchi bloklanishi shart');
+    assert.strictEqual(p1Vip.canRegister, false, 'Countdown bosqichida (24h dan oldin) VIP ham bloklanishi shart');
+    assert.strictEqual(p1Adm.canRegister, true, 'Admin har doim o‘ta olishi shart');
+
+    // Phase 2: VIP Early (12h before public open -> inside 24h VIP early window)
+    const tVipEarly = openMs - 12 * 3600 * 1000;
+    const p2Reg = premiereSvc.getPremiereState('90002', { nowMs: tVipEarly, dbRef: db });
+    const p2Vip = premiereSvc.getPremiereState('90001', { nowMs: tVipEarly, dbRef: db });
+    const p2Champ = premiereSvc.getPremiereState('90003', { nowMs: tVipEarly, dbRef: db });
+    assert.strictEqual(p2Reg.phase, 'vip_early');
+    assert.strictEqual(p2Reg.canRegister, false, 'VIP erta kirish vaqtida oddiy o‘yinchi hali bloklangan bo‘lishi shart');
+    assert.strictEqual(p2Vip.canRegister, true, 'VIP o‘yinchi 24 soat oldin ochilishi shart');
+    assert.strictEqual(p2Vip.isVip, true);
+    assert.strictEqual(p2Vip.isFreeChampion, false, 'Oddiy VIP chempion emas — kirish to‘lovini to‘laydi');
+    assert.strictEqual(p2Champ.canRegister, true, 'Amaldagi chempion erta kirishda ochilishi shart');
+    assert.strictEqual(p2Champ.isReigningChampion, true);
+    assert.strictEqual(p2Champ.isFreeChampion, true, 'Amaldagi chempion bepul kirish (isFreeChampion=true) olishi shart');
+
+    // Phase 3: Public Open (1 minute after launch)
+    const tOpen = openMs + 60 * 1000;
+    const p3Reg = premiereSvc.getPremiereState('90002', { nowMs: tOpen, dbRef: db });
+    assert.strictEqual(p3Reg.phase, 'open');
+    assert.strictEqual(p3Reg.canRegister, true, 'Ochilish vaqtidan keyin barcha uchun ochiq bo‘lishi shart');
+
+    // Bot watcher one-time notifications (VIP early + Public open, no duplicates, zero VIP prices)
+    const sentPremiereMsgs = [];
+    const mockPremiereBot = {
+      telegram: {
+        sendMessage: async (chatId, text, opts) => {
+          sentPremiereMsgs.push({ chatId: String(chatId), text, opts });
+          return { message_id: sentPremiereMsgs.length };
+        }
+      }
+    };
+    const rVip1 = await premiereSvc.checkAndDispatchPremiereNotifications(mockPremiereBot, { nowMs: tVipEarly, dbRef: db, delayMs: 0, skipSync: true });
+    assert.strictEqual(rVip1.action, 'vip_notified');
+    assert(sentPremiereMsgs.some(m => m.chatId === '90001' && m.text.includes('VIP ERTA KIRISH OCHILDI')), 'VIP ga erta kirish SMS i borishi shart');
+    assert(!sentPremiereMsgs.some(m => m.chatId === '90002'), 'VIP erta kirish SMS i oddiy o‘yinchiga ketmasligi shart');
+    const rVip2 = await premiereSvc.checkAndDispatchPremiereNotifications(mockPremiereBot, { nowMs: tVipEarly + 60000, dbRef: db, delayMs: 0, skipSync: true });
+    assert.strictEqual(rVip2.action, 'idle', 'VIP xabari 2-marta takror yuborilmasligi shart');
+
+    const rPub1 = await premiereSvc.checkAndDispatchPremiereNotifications(mockPremiereBot, { nowMs: tOpen, dbRef: db, delayMs: 0, skipSync: true });
+    assert.strictEqual(rPub1.action, 'public_notified');
+    assert(sentPremiereMsgs.some(m => m.chatId === '90002' && m.text.includes('YANGI MAVSUM OCHILDI')), 'Umumiy ochilish SMS i barcha bot_users ga borishi shart');
+    for (const m of sentPremiereMsgs) {
+      assert(!/10\s*000|20\s*000/.test(m.text), 'Premyera SMS larida VIP narxlari umuman bo‘lmasligi shart');
+    }
+    const rPub2 = await premiereSvc.checkAndDispatchPremiereNotifications(mockPremiereBot, { nowMs: tOpen + 60000, dbRef: db, delayMs: 0, skipSync: true });
+    assert.strictEqual(rPub2.action, 'idle', 'Umumiy ochilish SMS i takror yuborilmasligi shart');
+
+    // Waiting Room UI & Locale Verification
+    const waitingRoomJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'waitingRoom.js'), 'utf8');
+    const waitlistRouteJs = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'waitlist.js'), 'utf8');
+    const uzLoc = JSON.parse(fsMod.readFileSync(path.join(__dirname, '..', 'locales', 'uz.json'), 'utf8'));
+    const enLoc = JSON.parse(fsMod.readFileSync(path.join(__dirname, '..', 'locales', 'en.json'), 'utf8'));
+    const ptLoc = JSON.parse(fsMod.readFileSync(path.join(__dirname, '..', 'locales', 'pt.json'), 'utf8'));
+
+    assert(!waitingRoomJs.includes('waitlistFavClubInput'), 'Kutuv zalidan sevimli klub inputi to‘liq olib tashlangan bo‘lishi shart');
+    assert(waitingRoomJs.includes('waitlistPaidNotice') && waitingRoomJs.includes('ui.waitlist.paidNotice'), 'Kutuv zalida pullik mavsum eslatmasi bo‘lishi shart');
+    assert(waitlistRouteJs.includes('paidEntryEnabled'), 'GET /api/waitlist/status paidEntryEnabled ni qaytarishi shart');
+    assert(uzLoc.ui.waitlist.paidNotice && uzLoc.ui.waitlist.paidNotice.includes('25 000'), 'UZ Kutuv zali eslatmasida bepul navbat + 25 000 so‘m qoidasi bo‘lishi shart');
+    assert(enLoc.ui.waitlist.paidNotice && ptLoc.ui.waitlist.paidNotice, 'EN va PT Kutuv zali eslatmalari mavjud bo‘lishi shart');
+    assert(uzLoc.ui.premiere && enLoc.ui.premiere && ptLoc.ui.premiere, '3 tilda ham ui.premiere kalitlari mavjud bo‘lishi shart');
+
+    // PaymentGate, RegisterModal & AdminView Premiere + Complete-Season UI checks
+    const regJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'register.js'), 'utf8');
+    assert(payGateJs.includes('pgPremiereCountdownCard') && payGateJs.includes('pgVipEarlyBanner') && payGateJs.includes('pgChampFreeBanner'), 'PaymentGate Premyera sanoq, VIP erta va Chempion bepul bannerlariga ega bo‘lishi shart');
+    assert(regJs.includes('regPremiereCountdownCard'), 'RegisterModal ham Premyera sanoq darvozasiga ega bo‘lishi shart');
+    assert(adminJs.includes('adminPremiereSettingsCard') && adminJs.includes('btnCompleteSeasonFromRounds') && adminJs.includes('openCompleteSeasonBlockedModal') && adminJs.includes('btnForceCompleteSeason'), 'AdminView Premyera sozlamasi, Turlarda yakunlash tugmasi va Majburiy yakunlash modaliga ega bo‘lishi shart');
+
+    // Complete-Season SQL & route contract check (withdrawn ignored, active unconfirmed blocks with blockingMatches, force=true succeeds)
+    const payRouteJs = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'payments.js'), 'utf8');
+    const partRouteJs = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'participants.js'), 'utf8');
+    assert(payRouteJs.includes('PREMIERE_LOCKED') && partRouteJs.includes('PREMIERE_LOCKED'), 'Backend payments.js va participants.js da server-vaqt PREMIERE_LOCKED 403 himoyasi bo‘lishi shart');
+    assert(partRouteJs.includes('!premiere.isFreeChampion'), 'Amaldagi chempionlar pullik darvozadan bepul o‘ta olishi shart');
+    assert(adminRouteJs.includes("h.status = 'active'") && adminRouteJs.includes("a.status = 'active'") && adminRouteJs.includes('blockingMatches') && adminRouteJs.includes("scheduleNeonSync('complete_season')") && adminRouteJs.includes('awardReigningTitle'), 'complete-season faqat active-vs-active o‘yinlarni tekshirishi, blockingMatches qaytarishi, force+reigning_titles+Neon sync bajarishi shart');
+
+    // Verify exact blocking SQL query behavior against D Liga (withdrawn match ignored, active submitted match caught)
+    const dLgInfo = db.prepare(`
+      INSERT INTO leagues (name, season, participant_limit, unique_clubs, status, current_round, total_rounds, code)
+      VALUES ('D Liga', '1-Mavsum (2026)', 10, 1, 'active', 9, 9, 'D')
+    `).run();
+    const dLgId = dLgInfo.lastInsertRowid;
+    const pD1 = db.prepare("INSERT INTO participants (league_id, telegram_id, player_name, club_name, status) VALUES (?, '91001', '@d1', 'Neftchi', 'active')").run(dLgId).lastInsertRowid;
+    const pD2 = db.prepare("INSERT INTO participants (league_id, telegram_id, player_name, club_name, status) VALUES (?, '91002', '@d2', 'Paxtakor', 'active')").run(dLgId).lastInsertRowid;
+    const pD3 = db.prepare("INSERT INTO participants (league_id, telegram_id, player_name, club_name, status) VALUES (?, '91003', '@d3', 'Chetlatilgan', 'withdrawn')").run(dLgId).lastInsertRowid;
+    // Match vs withdrawn (scheduled -> MUST NOT block!)
+    db.prepare("INSERT INTO matches (league_id, round, home_participant_id, away_participant_id, status) VALUES (?, 9, ?, ?, 'scheduled')").run(dLgId, pD1, pD3);
+    // Match active vs active (submitted -> MUST block!)
+    db.prepare("INSERT INTO matches (league_id, round, home_participant_id, away_participant_id, home_score, away_score, status) VALUES (?, 9, ?, ?, 2, 1, 'submitted')").run(dLgId, pD1, pD2);
+    // Match active vs active (finished -> MUST NOT block!)
+    db.prepare("INSERT INTO matches (league_id, round, home_participant_id, away_participant_id, home_score, away_score, status) VALUES (?, 8, ?, ?, 3, 0, 'finished')").run(dLgId, pD2, pD1);
+
+    const dBlocking = db.prepare(`
+      SELECT m.id, m.round, m.status, h.club_name as home_club, a.club_name as away_club
+      FROM matches m
+      JOIN participants h ON m.home_participant_id = h.id
+      JOIN participants a ON m.away_participant_id = a.id
+      WHERE m.league_id = ?
+        AND h.status = 'active'
+        AND a.status = 'active'
+        AND LOWER(COALESCE(m.status, 'scheduled')) NOT IN ('finished', 'confirmed', 'cancelled')
+    `).all(dLgId);
+    assert.strictEqual(dBlocking.length, 1, 'D Liga da withdrawn o‘yin e’tiborsiz qolib, faqat 1 ta active tasdiqlanmagan o‘yin bloklashi shart');
+    assert.strictEqual(dBlocking[0].home_club, 'Neftchi');
+    assert.strictEqual(dBlocking[0].away_club, 'Paxtakor');
+    console.log('✅ Test 40: Premyera (countdown/vip_early/open + 1-martalik bot xabari), VIP 24h + chempion bepul kirish, Kutuv zali (0 klub input + 25 000 eslatma) va D Liga complete-season tasdiqlandi');
   }
 
   console.log('\n==========================================');

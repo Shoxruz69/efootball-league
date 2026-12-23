@@ -633,7 +633,28 @@
       "joinedToast": "Siz kutuv zaliga #{pos}-o'ringa yozildingiz!",
       "leftToast": "Kutuv zalidan chiqdingiz.",
       "loadError": "Kutuv zali ma'lumotlarini yuklab bo'lmadi.",
-      "joinError": "Navbatga yozilishda xatolik"
+      "joinError": "Navbatga yozilishda xatolik",
+      "paidNotice": "Navbatga yozilish bepul. Joy bo'shab ligaga qabul qilinganda 25 000 so'm kirish to'lovi qilinadi va o'sha paytda bo'sh klublardan tanlaysiz."
+    },
+    "premiere": {
+      "defaultTitle": "Yangi Mavsum Premyerasi",
+      "comingSoon": "TEZ KUNDA",
+      "vipPickingNow": "VIP o'yinchilar hozir klub tanlashmoqda — umumiy ochilishgacha:",
+      "vipEarlyCountdown": "VIP erta kirish ochilishigacha:",
+      "publicCountdown": "Yangi mavsum ochilishigacha:",
+      "days": "KUN",
+      "hours": "SOAT",
+      "mins": "DAQ",
+      "secs": "SON",
+      "autoUnlockHint": "Sanoq tugashi bilan klub tanlash va ro'yxatdan o'tish avtomatik ochiladi.",
+      "lockedToast": "Yangi mavsum hali ochilmadi. Ochilish vaqtini kuting!",
+      "vipEarlyActiveTitle": "VIP ERTA KIRISH FAOL — 24 SOAT OLDIN TANLASH",
+      "vipEarlyActiveSub": "Hammadan oldin kirib sevimli klubingizni kirish to'lovi bilan band qiling.",
+      "champFreeTitle": "AMALDAGI CHEMPION — BEPUL KIRISH",
+      "champFreeSub": "Chempionlik nishoningiz tufayli to'lovsiz (0 so'm) to'g'ridan-to'g'ri klub tanlaysiz.",
+      "freeChampionBadge": "BEPUL (Chempion)",
+      "champFreeCardDesc": "Amaldagi chempion sifatida kirish to'lovisiz (0 so'm) to'g'ridan-to'g'ri liga va klub tanlang.",
+      "pickClubFreeBtn": "Klubni bepul tanlash"
     },
     "poster": {
       "sendHdBtn": "Botga yuborish (HD)",

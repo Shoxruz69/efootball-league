@@ -559,6 +559,9 @@ const App = {
 
     const wasRendered = this._hasRenderedView;
     const prevView = this.currentView;
+    if (prevView === 'payment_gate' && window.PaymentGateView?.unmount) {
+      PaymentGateView.unmount();
+    }
     const prevIdx = this.VIEW_ORDER[prevView] ?? 0;
     const nextIdx = this.VIEW_ORDER[viewName] ?? 0;
 
@@ -819,10 +822,14 @@ const App = {
       t === 'league_updated' ||
       t === 'season_completed' ||
       t === 'new_season_started' ||
-      t === 'payment_updated'
+      t === 'payment_updated' ||
+      t === 'premiere_updated'
     ) {
-      if (t === 'payment_updated' && this.currentView === 'payment_gate' && window.PaymentGateView) {
-        PaymentGateView.loadInfo({ forceStep: false });
+      if ((t === 'payment_updated' || t === 'premiere_updated') && this.currentView === 'payment_gate' && window.PaymentGateView) {
+        PaymentGateView.loadInfo({ forceRefresh: true, forceStep: false });
+      }
+      if (t === 'premiere_updated' && document.getElementById('registerModal') && window.RegisterModal) {
+        RegisterModal.loadDivisions(true);
       }
       if (this.currentView === 'standings') StandingsView.loadData();
       if (this.currentView === 'profile') ProfileView.loadProfile();
