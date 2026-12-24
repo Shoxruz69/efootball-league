@@ -155,7 +155,17 @@ const TABLES_CONFIG = [
   {
     name: 'support_tickets',
     pk: 'id',
-    cols: ['id', 'telegram_id', 'username', 'player_name', 'club_name', 'league_code', 'user_message', 'ai_summary', 'admin_msg_id', 'admin_msg_ids_json', 'status', 'created_at']
+    cols: [
+      'id', 'telegram_id', 'username', 'player_name', 'club_name', 'league_code',
+      'user_message', 'ai_summary', 'admin_msg_id', 'admin_msg_ids_json',
+      'media_file_id', 'media_type', 'detected_lang', 'translated_uz',
+      'status', 'created_at'
+    ]
+  },
+  {
+    name: 'support_chat_logs',
+    pk: 'id',
+    cols: ['id', 'telegram_id', 'username', 'player_name', 'role', 'message_type', 'text', 'translated_uz', 'media_file_id', 'created_at']
   },
   {
     name: 'system_error_logs',
@@ -520,7 +530,24 @@ const PG_SCHEMA_SQL = `
     ai_summary TEXT DEFAULT '',
     admin_msg_id INTEGER,
     admin_msg_ids_json TEXT DEFAULT '[]',
+    media_file_id TEXT DEFAULT '',
+    media_type TEXT DEFAULT '',
+    detected_lang TEXT DEFAULT 'uz',
+    translated_uz TEXT DEFAULT '',
     status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS support_chat_logs (
+    id INTEGER PRIMARY KEY,
+    telegram_id TEXT NOT NULL,
+    username TEXT DEFAULT '',
+    player_name TEXT DEFAULT '',
+    role TEXT NOT NULL,
+    message_type TEXT DEFAULT 'text',
+    text TEXT DEFAULT '',
+    translated_uz TEXT DEFAULT '',
+    media_file_id TEXT DEFAULT '',
     created_at TEXT
   );
 
@@ -589,6 +616,10 @@ const PG_SCHEMA_SQL = `
   ALTER TABLE playoff_sent_messages ADD COLUMN IF NOT EXISTS match_key TEXT DEFAULT '';
   ALTER TABLE ai_daily_reports ADD COLUMN IF NOT EXISTS admin_msg_ids_json TEXT DEFAULT '[]';
   ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS admin_msg_ids_json TEXT DEFAULT '[]';
+  ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS media_file_id TEXT DEFAULT '';
+  ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS media_type TEXT DEFAULT '';
+  ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS detected_lang TEXT DEFAULT 'uz';
+  ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS translated_uz TEXT DEFAULT '';
 
   ALTER TABLE leagues ADD COLUMN IF NOT EXISTS round_completed INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE participants ADD COLUMN IF NOT EXISTS penalty_points INTEGER NOT NULL DEFAULT 0;

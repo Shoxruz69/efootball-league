@@ -1188,6 +1188,413 @@ async function runNightlyRefereeAndInactiveChecks(nowDate = new Date(), options 
   }
 }
 
+/**
+ * Detect if a message specifically asks for ChL (`UCL`) or Challenge (`CHALLENGE`) playoff analysis.
+ */
+function detectPlayoffAnalysisIntent(text = '') {
+  const s = String(text || '').toLowerCase();
+  if (!s) return false;
+  const mentionsPlayoff = /\b(chl(?:ni|da|ga|ning)?|chempionlar\s*liga(?:si|sini|da)?|ucl|chellenj(?:\s*liga)?(?:ni|da|ga|ning)?|challenge|pley-?off(?:ni|da|ga|ning)?|1\/8|1\/4|1\/2|chorak\s*final|yarim\s*final|nimchorak|setka(?:ni|si)?)\b/i.test(s);
+  const asksAnalysis = /\b(analiz|tahlil|taxmin|favorit|kim\s*yutadi|kim\s*chiqadi|qaysi\s*jamoa|juftlik|o['’`]?yinlar|holat|statistika|prognoz|imkoniyat|ehtimol|predict|analysis|analyze|an[aá]lise|analisar)\b/i.test(s);
+  return mentionsPlayoff && asksAnalysis;
+}
+
+/**
+ * Compute full league standings + form + DNA lookup map indexed by participant_id
+ * (including completed leagues such as B Liga, so every playoff team has real stats).
+ */
+function buildParticipantStatsLookup(database, participantIds = []) {
+  const uniqueIds = Array.from(new Set(participantIds.map(Number).filter(n => Number.isFinite(n) && n > 0)));
+  const statsByPid = new Map();
+  if (uniqueIds.length === 0) return statsByPid;
+
+  const placeholders = uniqueIds.map(() => '?').join(',');
+  const partRows = database.prepare(`
+    SELECT p.id, p.league_id, l.code as league_code, l.name as league_name, l.status as league_status
+    FROM participants p
+    JOIN leagues l ON p.league_id = l.id
+    WHERE p.id IN (${placeholders})
+  `).all(...uniqueIds);
+
+  const leagueIds = Array.from(new Set(partRows.map(r => Number(r.league_id)).filter(n => Number.isFinite(n) && n > 0)));
+  for (const lid of leagueIds) {
+    try {
+      const league = database.prepare('SELECT id, code, name, status FROM leagues WHERE id = ?').get(lid);
+      const parts = database.prepare("SELECT * FROM participants WHERE league_id = ? AND status IN ('active','withdrawn','vacant','archived')").all(lid);
+      const finishedMatches = database.prepare("SELECT * FROM matches WHERE league_id = ? AND status = 'finished'").all(lid);
+      const standings = calculateStandings(parts, finishedMatches);
+      const totalTeams = Math.max(1, standings.length);
+
+      for (const row of standings) {
+        const pid = Number(row.participant_id || row.id);
+        const played = Math.max(0, Number(row.played) || 0);
+        const gf = Math.max(0, Number(row.goals_for) || 0);
+        const ga = Math.max(0, Number(row.goals_against) || 0);
+        const avgGF = played > 0 ? Number((gf / played).toFixed(2)) : 1.5;
+        const avgGA = played > 0 ? Number((ga / played).toFixed(2)) : 1.5;
+        const winRate = played > 0 ? Math.round(((Number(row.won) || 0) / played) * 100) : 50;
+        const recent = computeRecentForm(pid, finishedMatches);
+        const dna = computePlayerDna({
+          played,
+          avgGF,
+          avgGA,
+          winRate,
+          drawn: Number(row.drawn) || 0,
+          rank: Number(row.rank) || totalTeams,
+          formScore: recent.formScore
+        }, totalTeams);
+
+        statsByPid.set(pid, {
+          participantId: pid,
+          leagueId: lid,
+          leagueCode: String(league?.code || 'A').toUpperCase(),
+          leagueName: league?.name || `${String(league?.code || 'A').toUpperCase()} Liga`,
+          leagueStatus: league?.status || 'active',
+          clubName: row.club_name || row.player_name || 'Jamoa',
+          playerName: row.player_name || '',
+          username: row.username ? String(row.username).replace(/^@+/, '') : '',
+          rank: Number(row.rank) || 0,
+          totalTeams,
+          points: Number(row.points) || 0,
+          played,
+          won: Number(row.won) || 0,
+          drawn: Number(row.drawn) || 0,
+          lost: Number(row.lost) || 0,
+          gf,
+          ga,
+          gd: Number(row.goal_diff) || (gf - ga),
+          avgGF,
+          avgGA,
+          winRate,
+          form: recent.form,
+          formStr: recent.formStr,
+          formScore: recent.formScore,
+          dna
+        });
+      }
+    } catch (e) {}
+  }
+
+  return statsByPid;
+}
+
+/**
+ * Poisson + form-weighted projection for a cross-league playoff tie (UCL / CHALLENGE).
+ */
+function projectPlayoffTie(homeStats, awayStats) {
+  const hAvgGF = homeStats ? homeStats.avgGF : 1.6;
+  const hAvgGA = homeStats ? homeStats.avgGA : 1.4;
+  const aAvgGF = awayStats ? awayStats.avgGF : 1.6;
+  const aAvgGA = awayStats ? awayStats.avgGA : 1.4;
+  const hForm = homeStats ? homeStats.formScore : 0.5;
+  const aForm = awayStats ? awayStats.formScore : 0.5;
+  const hRank = homeStats && homeStats.rank > 0 ? homeStats.rank : 4;
+  const aRank = awayStats && awayStats.rank > 0 ? awayStats.rank : 4;
+
+  const rankDelta = clamp((aRank - hRank) * 0.05, -0.35, 0.35);
+  const lambdaH = clamp((hAvgGF * 0.56 + aAvgGA * 0.44) * (0.86 + hForm * 0.28) + rankDelta, 0.45, 5.2);
+  const lambdaA = clamp((aAvgGF * 0.56 + hAvgGA * 0.44) * (0.86 + aForm * 0.28) - rankDelta, 0.45, 5.2);
+
+  let pHome = 0;
+  let pDraw = 0;
+  let pAway = 0;
+  let bestScore = { home: 2, away: 1, prob: -1 };
+
+  for (let hg = 0; hg <= 7; hg++) {
+    const ph = poissonPmf(hg, lambdaH);
+    for (let ag = 0; ag <= 7; ag++) {
+      const p = ph * poissonPmf(ag, lambdaA);
+      if (hg > ag) pHome += p;
+      else if (hg < ag) pAway += p;
+      else pDraw += p;
+      if (p > bestScore.prob) {
+        bestScore = { home: hg, away: ag, prob: p };
+      }
+    }
+  }
+
+  const [homeWinPct, drawPct, awayWinPct] = apportionTo100([pHome, pDraw, pAway]);
+  // Knockout tie-breaker: if draw is most probable, nudge winner by higher Poisson lambda (15 min + extra/pen)
+  let predH = bestScore.home;
+  let predA = bestScore.away;
+  if (predH === predA && Math.abs(homeWinPct - awayWinPct) >= 8) {
+    if (homeWinPct > awayWinPct) predH += 1;
+    else predA += 1;
+  }
+
+  const homeName = homeStats?.clubName || 'Mezbon';
+  const awayName = awayStats?.clubName || 'Mehmon';
+  let favorite = 'Teng imkoniyat (50/50)';
+  if (homeWinPct >= awayWinPct + 6) favorite = homeName;
+  else if (awayWinPct >= homeWinPct + 6) favorite = awayName;
+
+  return {
+    homeWinPct,
+    drawPct,
+    awayWinPct,
+    predictedScore: { home: predH, away: predA, formatted: `${predH}:${predA}` },
+    favorite
+  };
+}
+
+/**
+ * Shared Playoff Analysis Context Helper (`getPlayoffAnalysisContext`)
+ * Used by BOTH `supportAiService.js` and `adminBossAiService.js` / `adminAiService.js`.
+ *
+ * Reads `playoff_brackets` (`UCL` & `CHALLENGE`), all stages (`R16`, `QF`, `SF`, `FINAL`),
+ * attaches real league standings/form/GF/GA/DNA for every real participant, and computes
+ * Poisson win probabilities & predicted scores for every live pairing.
+ */
+function getPlayoffAnalysisContext(options = {}) {
+  const database = options.dbRef || db;
+  const STAGE_ORDER = ['R16', 'QF', 'SF', 'FINAL'];
+  const STAGE_LABELS = {
+    R16: '1/8 Final',
+    QF: '1/4 Final (Chorak Final)',
+    SF: '1/2 Final (Yarim Final)',
+    FINAL: 'FINAL'
+  };
+  const TYPE_LABELS = {
+    UCL: 'Chempionlar Ligasi (ChL / UCL)',
+    CHALLENGE: 'Chellenj Liga (CHALLENGE)'
+  };
+
+  let rows = [];
+  try {
+    rows = database.prepare("SELECT * FROM playoff_brackets WHERE UPPER(type) IN ('UCL', 'CHALLENGE') ORDER BY CASE WHEN UPPER(type) = 'UCL' THEN 0 ELSE 1 END").all();
+  } catch (e) {
+    rows = [];
+  }
+
+  // First pass: collect all participant IDs across both brackets
+  const parsedRows = [];
+  const allPids = [];
+  for (const row of rows) {
+    const type = String(row.type || '').toUpperCase();
+    let bracketData = null;
+    let champion = null;
+    try { bracketData = JSON.parse(row.bracket_json || '{}'); } catch (e) { bracketData = {}; }
+    try { champion = row.champion_json ? JSON.parse(row.champion_json) : null; } catch (e) { champion = null; }
+    const matchesObj = bracketData?.matches && typeof bracketData.matches === 'object' ? bracketData.matches : {};
+    for (const m of Object.values(matchesObj)) {
+      if (m?.home && !m.home.is_tbd && m.home.participant_id) allPids.push(Number(m.home.participant_id));
+      if (m?.away && !m.away.is_tbd && m.away.participant_id) allPids.push(Number(m.away.participant_id));
+    }
+    parsedRows.push({ row, type, bracketData, champion, matchesObj });
+  }
+
+  const statsLookup = buildParticipantStatsLookup(database, allPids);
+  const brackets = {};
+  const contextLines = [];
+
+  for (const item of parsedRows) {
+    const { row, type, champion, matchesObj } = item;
+    const stages = { R16: [], QF: [], SF: [], FINAL: [] };
+    let totalPairings = 0;
+
+    for (const m of Object.values(matchesObj)) {
+      if (!m || !m.stage || !stages[m.stage]) continue;
+      // Include matches that have at least one team/TBD slot or are finished/ready/waiting
+      if (!m.home && !m.away && m.status !== 'finished') continue;
+
+      const enrichSlot = (slot) => {
+        if (!slot) return null;
+        if (slot.is_tbd) {
+          return {
+            isTbd: true,
+            clubName: slot.club_name || `${slot.league_code || '?'} Liga ${slot.seed_rank || '?'}-o'rin`,
+            playerName: 'Kutilmoqda',
+            leagueCode: slot.league_code || '',
+            stats: null
+          };
+        }
+        const pid = Number(slot.participant_id);
+        const st = Number.isFinite(pid) ? (statsLookup.get(pid) || null) : null;
+        return {
+          isTbd: false,
+          participantId: pid || null,
+          clubName: slot.club_name || st?.clubName || slot.player_name || 'Jamoa',
+          playerName: slot.player_name || st?.playerName || '',
+          username: slot.username || st?.username || '',
+          leagueCode: slot.league_code || st?.leagueCode || '',
+          seedRank: slot.seed_rank || st?.rank || null,
+          stats: st
+        };
+      };
+
+      const home = enrichSlot(m.home);
+      const away = enrichSlot(m.away);
+      const bothReal = Boolean(home && away && !home.isTbd && !away.isTbd);
+      const projection = bothReal
+        ? projectPlayoffTie(
+            home.stats || { clubName: home.clubName, avgGF: 1.6, avgGA: 1.4, formScore: 0.5, rank: home.seedRank || 4 },
+            away.stats || { clubName: away.clubName, avgGF: 1.6, avgGA: 1.4, formScore: 0.5, rank: away.seedRank || 4 }
+          )
+        : null;
+
+      stages[m.stage].push({
+        id: m.id,
+        stage: m.stage,
+        stageLabel: STAGE_LABELS[m.stage] || m.stage,
+        label: m.label || m.id,
+        status: m.status || 'pending',
+        submissionStatus: m.submission_status || 'none',
+        homeScore: m.home_score !== undefined ? m.home_score : null,
+        awayScore: m.away_score !== undefined ? m.away_score : null,
+        penaltyWinner: m.penalty_winner || null,
+        winnerSide: m.winner_side || null,
+        winnerName: m.winner?.club_name || m.winner?.player_name || null,
+        home,
+        away,
+        projection
+      });
+      totalPairings++;
+    }
+
+    brackets[type] = {
+      type,
+      label: TYPE_LABELS[type] || type,
+      season: row.season || '1-Mavsum (2026)',
+      status: row.status || 'active',
+      champion: champion ? {
+        clubName: champion.club_name || champion.player_name || '',
+        playerName: champion.player_name || '',
+        username: champion.username || '',
+        leagueCode: champion.league_code || ''
+      } : null,
+      stages,
+      totalPairings
+    };
+
+    contextLines.push(
+      `=== ${TYPE_LABELS[type] || type} | Mavsum: ${brackets[type].season} | Holat: ${brackets[type].status.toUpperCase()}${brackets[type].champion ? ` | Chempion: ${brackets[type].champion.clubName}` : ''} ===`
+    );
+
+    const fmtTeamShort = (tm) => {
+      if (!tm) return 'Bo\'sh slot';
+      if (tm.isTbd) return `${tm.clubName} (TBD)`;
+      const u = tm.username ? `@${tm.username}` : tm.playerName;
+      if (tm.stats) {
+        const s = tm.stats;
+        const gdStr = s.gd >= 0 ? `+${s.gd}` : `${s.gd}`;
+        return `${tm.clubName} (${u}, ${s.leagueName} #${s.rank}, ${s.points} ochko, ${s.won}G'-${s.drawn}D-${s.lost}M, gollar ${s.gf}:${s.ga} [${gdStr}], forma: ${s.formStr}, DNK: ${s.dna.label})`;
+      }
+      return `${tm.clubName} (${u}, ${tm.leagueCode || '?'} Liga)`;
+    };
+
+    for (const stKey of STAGE_ORDER) {
+      const list = stages[stKey];
+      if (!list || list.length === 0) continue;
+      contextLines.push(`  [${STAGE_LABELS[stKey]}]:`);
+      for (const tie of list) {
+        const scorePart = tie.status === 'finished'
+          ? `YAKUNLANDI: ${tie.homeScore}:${tie.awayScore}${tie.penaltyWinner ? ` (pen: ${tie.penaltyWinner})` : ''} -> G'olib: ${tie.winnerName || '?'}`
+          : (tie.submissionStatus === 'awaiting_confirmation'
+            ? `TASDIQ KUTILMOQDA`
+            : (tie.submissionStatus === 'disputed' ? `BAHSLI (disputed)` : `HOLAT: ${tie.status}`));
+
+        let projPart = '';
+        if (tie.projection && tie.status !== 'finished') {
+          const pr = tie.projection;
+          projPart = ` | AI Poisson: ${tie.home.clubName} ${pr.homeWinPct}% / Durang ${pr.drawPct}% / ${tie.away.clubName} ${pr.awayWinPct}% | Taxminiy hisob: ${pr.predictedScore.formatted} | Favorit: ${pr.favorite}`;
+        }
+        contextLines.push(`    - ${tie.label}: ${fmtTeamShort(tie.home)} vs ${fmtTeamShort(tie.away)} | ${scorePart}${projPart}`);
+      }
+    }
+  }
+
+  const hasPlayoffs = Object.keys(brackets).length > 0;
+  const contextText = hasPlayoffs
+    ? [
+        `PLEY-OFF SETKALARI VA REAL STATISTIKA (CHEMPIONLAR LIGASI & CHELLENJ LIGA — 15 MINUT, EXTRA/PENALTI YOQILGAN):`,
+        `MUHIM: O'yinchi yoki admin ChL / Chellenj / pley-off tahlilini so'rasa, HECH QACHON "faqat liga o'yinlariga moslashtirilgan" dema! Quyidagi real liga statistikasi, forma va Poisson foizlari asosida har bir juftlikdagi favorit, kuchli/kuchsiz tomonlar va taxminiy hisobni chiqarib ber!`,
+        ...contextLines
+      ].join('\n')
+    : `PLEY-OFF SETKALARI: Hozircha ChL (UCL) yoki Chellenj Liga (CHALLENGE) setkasi shakllantirilmagan.`;
+
+  /**
+   * Build a clean Telegram HTML summary for deterministic fallback or direct display.
+   */
+  function formatHtml(typeFilter = 'ALL', stageFilter = null, queryText = '') {
+    const qLower = String(queryText || '').toLowerCase();
+    let targetTypes = Object.keys(brackets);
+    const upFilter = String(typeFilter || 'ALL').toUpperCase();
+    if (upFilter === 'UCL' || upFilter === 'CHL') targetTypes = targetTypes.filter(t => t === 'UCL');
+    else if (upFilter === 'CHALLENGE' || upFilter === 'CHELLENJ') targetTypes = targetTypes.filter(t => t === 'CHALLENGE');
+    else if (/\b(chellenj|challenge)\b/i.test(qLower) && !/\b(chl|chempionlar|ucl)\b/i.test(qLower)) {
+      targetTypes = targetTypes.filter(t => t === 'CHALLENGE');
+    } else if (/\b(chl|chempionlar\s*liga|ucl)\b/i.test(qLower) && !/\b(chellenj|challenge)\b/i.test(qLower)) {
+      targetTypes = targetTypes.filter(t => t === 'UCL');
+    }
+
+    if (targetTypes.length === 0) {
+      return `🏆 <b>Pley-off Tahlili</b>\n\nHozircha tanlangan pley-off (ChL / Chellenj) setkasi shakllantirilmagan.`;
+    }
+
+    let wantedStage = stageFilter ? String(stageFilter).toUpperCase() : null;
+    if (!wantedStage) {
+      if (/\b(1\/8|nimchorak)\b/i.test(qLower)) wantedStage = 'R16';
+      else if (/\b(1\/4|chorak\s*final)\b/i.test(qLower)) wantedStage = 'QF';
+      else if (/\b(1\/2|yarim\s*final)\b/i.test(qLower)) wantedStage = 'SF';
+      else if (/\bfinal\b/i.test(qLower) && !/1\/[248]|chorak|yarim/i.test(qLower)) wantedStage = 'FINAL';
+    }
+
+    const parts = [];
+    for (const tKey of targetTypes) {
+      const b = brackets[tKey];
+      if (!b) continue;
+      const emoji = tKey === 'UCL' ? '🏆' : '🛡️';
+      parts.push(`${emoji} <b>${escapeHtml(b.label)} — Pley-off Tahlili</b>`);
+      if (b.champion) {
+        parts.push(`👑 Amaldagi g'olib: <b>${escapeHtml(b.champion.clubName)}</b>`);
+      }
+
+      const stageKeys = wantedStage ? [wantedStage] : STAGE_ORDER;
+      let anyShown = false;
+      for (const sk of stageKeys) {
+        const list = b.stages[sk] || [];
+        const filtered = list.filter(tie => {
+          if (!tie.home && !tie.away) return false;
+          if (tie.home?.isTbd && tie.away?.isTbd) return false;
+          return true;
+        });
+        if (filtered.length === 0) continue;
+        anyShown = true;
+        parts.push(`\n📌 <b>${escapeHtml(STAGE_LABELS[sk])}</b>:`);
+        for (const tie of filtered) {
+          const hName = escapeHtml(tie.home?.clubName || 'TBD');
+          const aName = escapeHtml(tie.away?.clubName || 'TBD');
+          if (tie.status === 'finished') {
+            parts.push(`• <b>${hName} ${tie.homeScore}:${tie.awayScore} ${aName}</b> — ✅ G'olib: <b>${escapeHtml(tie.winnerName || '')}</b>`);
+          } else if (tie.projection) {
+            const pr = tie.projection;
+            const hMeta = tie.home.stats ? `${tie.home.stats.leagueCode}#${tie.home.stats.rank}, ${tie.home.stats.points}och, ${tie.home.stats.formStr}` : `${tie.home.leagueCode || '?'} Liga`;
+            const aMeta = tie.away.stats ? `${tie.away.stats.leagueCode}#${tie.away.stats.rank}, ${tie.away.stats.points}och, ${tie.away.stats.formStr}` : `${tie.away.leagueCode || '?'} Liga`;
+            parts.push(
+              `• <b>${hName}</b> (${escapeHtml(hMeta)}) vs <b>${aName}</b> (${escapeHtml(aMeta)})\n` +
+              `  📊 <b>${pr.homeWinPct}%</b> / ${pr.drawPct}% / <b>${pr.awayWinPct}%</b> • 🎯 Taxmin: <b>${pr.predictedScore.formatted}</b> • ⭐ Favorit: <b>${escapeHtml(pr.favorite)}</b>`
+            );
+          } else {
+            parts.push(`• <b>${hName}</b> vs <b>${aName}</b> — ⏳ <i>Raqib kutilmoqda</i>`);
+          }
+        }
+      }
+      if (!anyShown) {
+        parts.push(`<i>Hali tayyor juftliklar aniqlanmagan.</i>`);
+      }
+    }
+
+    return parts.join('\n').slice(0, 3900);
+  }
+
+  return {
+    hasPlayoffs,
+    brackets,
+    contextText,
+    formatHtml
+  };
+}
+
 module.exports = {
   apportionTo100,
   computeRecentForm,
@@ -1195,7 +1602,9 @@ module.exports = {
   analyzeMatchup,
   calculateQualificationPath,
   detectAnalyticsIntent,
+  detectPlayoffAnalysisIntent,
   buildAnalyticsContextForPlayer,
+  getPlayoffAnalysisContext,
   updateTrustScore,
   buildNightRefereeReport,
   checkInactivePlayersAndSuggestSwap,

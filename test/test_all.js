@@ -2484,6 +2484,230 @@ async function runTests() {
     console.log('✅ Test 41: B Liga (10/10) tiklash, ChL/Chellenj natija/SMS/Final avto-yakunlash, @Asadbee3333 season_passes, oldindan yozilish va to‘liq reset tasdiqlandi');
   }
 
+  // TEST 42: Admin Boss AI Absolute Priority, ChL/Challenge Playoff Analysis, Anti-Spam Tickets,
+  //          Voice/Photo Forwarding (`send_ticket_media`), Chat History (`support_chat_logs`),
+  //          and Two-Way Auto-Translator (`translateTextWithGemini`)
+  {
+    const fsMod = require('fs');
+    const path = require('path');
+    const realDbModule = require('../server/db');
+    const adminAiSvc = require('../server/services/adminAiService');
+    const supportAiSvc = require('../server/services/supportAiService');
+    const analyticsSvc = require('../server/services/aiAnalyticsService');
+
+    // Ensure test memory DB also has the new columns & support_chat_logs table
+    try { db.exec("ALTER TABLE support_tickets ADD COLUMN media_file_id TEXT DEFAULT ''"); } catch (e) {}
+    try { db.exec("ALTER TABLE support_tickets ADD COLUMN media_type TEXT DEFAULT ''"); } catch (e) {}
+    try { db.exec("ALTER TABLE support_tickets ADD COLUMN detected_lang TEXT DEFAULT 'uz'"); } catch (e) {}
+    try { db.exec("ALTER TABLE support_tickets ADD COLUMN translated_uz TEXT DEFAULT ''"); } catch (e) {}
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS support_chat_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        telegram_id TEXT NOT NULL,
+        username TEXT DEFAULT '',
+        player_name TEXT DEFAULT '',
+        role TEXT NOT NULL,
+        message_type TEXT DEFAULT 'text',
+        text TEXT DEFAULT '',
+        translated_uz TEXT DEFAULT '',
+        media_file_id TEXT DEFAULT '',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    // 42.1 — DB schema & Neon sync verification
+    const realTicketCols = realDbModule.prepare('PRAGMA table_info(support_tickets)').all().map(c => c.name);
+    for (const col of ['media_file_id', 'media_type', 'detected_lang', 'translated_uz']) {
+      assert(realTicketCols.includes(col), `realDb support_tickets.${col} ustuni mavjud bo'lishi shart`);
+    }
+    const realChatCols = realDbModule.prepare('PRAGMA table_info(support_chat_logs)').all().map(c => c.name);
+    assert(realChatCols.includes('media_file_id') && realChatCols.includes('translated_uz') && realChatCols.includes('message_type'), 'realDb support_chat_logs jadvali mavjud bo‘lishi shart');
+
+    const neonSyncSrc = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'services', 'neonSync.js'), 'utf8');
+    assert(neonSyncSrc.includes("name: 'support_chat_logs'"), 'neonSync.js support_chat_logs jadvalini sinxronlashi shart');
+    assert(neonSyncSrc.includes('media_file_id') && neonSyncSrc.includes('media_type') && neonSyncSrc.includes('detected_lang') && neonSyncSrc.includes('translated_uz'), 'neonSync.js support_tickets ning 4 ta yangi ustunini sinxronlashi shart');
+
+    // 42.2 — Section 2: ChL (UCL) & Challenge (CHALLENGE) Playoff Analysis Context
+    const lgA42 = db.prepare("SELECT * FROM leagues WHERE UPPER(COALESCE(code,'A')) = 'A' ORDER BY id DESC LIMIT 1").get();
+    const lgB42 = db.prepare("SELECT * FROM leagues WHERE UPPER(COALESCE(code,'A')) = 'B' ORDER BY id DESC LIMIT 1").get();
+    const chP1 = db.prepare("INSERT INTO participants (league_id, telegram_id, username, player_name, club_name, status) VALUES (?, '95001', 'chl_alpha', '@chl_alpha', 'Liverpool', 'active')").run(lgA42.id).lastInsertRowid;
+    const chP2 = db.prepare("INSERT INTO participants (league_id, telegram_id, username, player_name, club_name, status) VALUES (?, '95002', 'chl_beta', '@chl_beta', 'Arsenal', 'active')").run(lgB42.id).lastInsertRowid;
+    db.prepare("INSERT INTO matches (league_id, round, home_participant_id, away_participant_id, home_score, away_score, status) VALUES (?, 1, ?, ?, 4, 1, 'finished')").run(lgA42.id, chP1, lgA42.id ? db.prepare('SELECT id FROM participants WHERE league_id = ? AND id != ? LIMIT 1').get(lgA42.id, chP1).id : chP1);
+
+    const challengeBracket = {
+      matches: {
+        L_R16_1: {
+          id: 'L_R16_1', stage: 'R16', path: 'left', label: '1/8 Final • Chap 1',
+          home: { is_tbd: false, participant_id: chP1, club_name: 'Liverpool', player_name: '@chl_alpha', username: 'chl_alpha', league_code: 'A', seed_rank: 5 },
+          away: { is_tbd: false, participant_id: chP2, club_name: 'Arsenal', player_name: '@chl_beta', username: 'chl_beta', league_code: 'B', seed_rank: 8 },
+          home_score: null, away_score: null, winner_side: null, winner: null, submission_status: 'none', status: 'ready'
+        }
+      }
+    };
+    db.prepare("INSERT OR REPLACE INTO playoff_brackets (type, season, status, bracket_json) VALUES ('CHALLENGE', '1-Mavsum (2026)', 'active', ?)").run(JSON.stringify(challengeBracket));
+
+    const pfCtx = analyticsSvc.getPlayoffAnalysisContext({ dbRef: db });
+    assert.strictEqual(pfCtx.hasPlayoffs, true, 'getPlayoffAnalysisContext UCL & CHALLENGE setkalarini topishi shart');
+    assert(pfCtx.brackets.UCL && pfCtx.brackets.CHALLENGE, 'Ham UCL ham CHALLENGE bracket yuklanishi shart');
+    const chalTie = pfCtx.brackets.CHALLENGE.stages.R16[0];
+    assert(chalTie && chalTie.home.stats && chalTie.away.stats, 'Har bir pley-off jamoasiga real liga statistikasi biriktirilishi shart');
+    assert(chalTie.projection, 'Tayyor pley-off juftligi uchun Poisson prognozi hisoblanishi shart');
+    assert.strictEqual(
+      chalTie.projection.homeWinPct + chalTie.projection.drawPct + chalTie.projection.awayWinPct,
+      100,
+      'Pley-off Poisson foizlari yig‘indisi qat’iyan 100% bo‘lishi shart'
+    );
+    assert.strictEqual(analyticsSvc.detectPlayoffAnalysisIntent("Chellenj 1/8 finalini tahlil qilib ber"), true);
+    assert.strictEqual(analyticsSvc.detectPlayoffAnalysisIntent("ChL'ni analiz qil"), true);
+
+    // 42.3 — Section 1: Admin Boss AI handles ChL/Challenge analysis directly (NO X/20, NO Live Admin, NO 'faqat liga')
+    const bossUclRes = await adminAiSvc.askAdminBossAi('6876312568', "ChL'ni analiz qil", { dbRef: db, skipGemini: true });
+    assert.strictEqual(bossUclRes.handled, true);
+    assert.strictEqual(bossUclRes.isAdminBoss, true);
+    assert(bossUclRes.htmlReply.includes('Chempionlar Ligasi') && !bossUclRes.htmlReply.includes('Bugungi AI savollar') && !bossUclRes.htmlReply.includes('faqat liga'), 'Admin Boss AI ChL tahlilini limitsiz va aniq qaytarishi shart');
+
+    const bossChalRes = await adminAiSvc.askAdminBossAi('6876312568', 'Chellenj 1/8 finalini tahlil qilib ber', { dbRef: db, skipGemini: true });
+    assert(bossChalRes.htmlReply.includes('Liverpool') && bossChalRes.htmlReply.includes('Arsenal') && bossChalRes.htmlReply.includes('Favorit'), 'Admin Boss AI Chellenj 1/8 tahlilini real statistika bilan chiqarishi shart');
+
+    // 42.4 — Section 3: Anti-Spam Support Ticket Filter
+    assert.strictEqual(supportAiSvc.isOffTopicOrSpamMessage('Salom'), true);
+    assert.strictEqual(supportAiSvc.isOffTopicOrSpamMessage('Alooo'), true);
+    assert.strictEqual(supportAiSvc.isOffTopicOrSpamMessage('Menga bepul akkaunt ber'), true);
+    assert.strictEqual(supportAiSvc.isOffTopicOrSpamMessage('eFootball gift code bormi?'), true);
+    assert.strictEqual(supportAiSvc.isOffTopicOrSpamMessage('Bahsli hisob, raqib adashib rad etdi'), false);
+    assert.strictEqual(supportAiSvc.isOffTopicOrSpamMessage("To'lov cheki xato chiqyapti"), false);
+    assert.strictEqual(supportAiSvc.detectEscalationKeyword('Alooo'), false);
+    assert.strictEqual(supportAiSvc.detectEscalationKeyword('Menga akkaunt ber'), false);
+    assert.strictEqual(supportAiSvc.detectEscalationKeyword('Bahsli hisob, shikoyat bor'), true);
+    assert.strictEqual(supportAiSvc.isAiOffTopicRefusal("Men faqat EFOOTBALL SUPERLIGA bo'yicha yordam beraman."), true);
+
+    // Mock Gemini trying to wrongly escalate an off-topic refusal -> code-level guard MUST force escalate=false!
+    const spamGeminiBody = {
+      candidates: [{
+        content: {
+          parts: [{
+            text: JSON.stringify({
+              reply: "Men faqat EFOOTBALL SUPERLIGA bo'yicha yordam beraman.",
+              escalate: true,
+              summary: 'Off-topic request',
+              detected_lang: 'uz',
+              translated_uz: '',
+              verdictType: 'escalate_admin'
+            })
+          }]
+        }
+      }]
+    };
+    const spamGeminiFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => spamGeminiBody,
+      text: async () => JSON.stringify(spamGeminiBody)
+    });
+    const spamAiOut = await supportAiSvc.askSupportAi('999888777', 'Menga bepul akkaunt ber', { id: 999888777, first_name: 'Spammer' }, {
+      skipFastPath: true,
+      fetchImpl: spamGeminiFetch,
+      sleepImpl: async () => {}
+    });
+    assert(spamAiOut.modelUsed, 'Mock Gemini chaqiruvi ishlagan bo‘lishi shart');
+    assert.strictEqual(spamAiOut.escalate, false, 'Mavzudan tashqari / rad etilgan xabar uchun escalate HAR DOIM false bo‘lishi shart');
+    assert.notStrictEqual(spamAiOut.verdictType, 'escalate_admin');
+
+    // 42.5 — Section 4 & 5: Voice/Photo ticket storage, `send_ticket_media`, `support_chat_logs` & `view_chat_history`
+    const voiceTk = supportAiSvc.createSupportTicket({
+      telegramId: '95111',
+      username: 'br_player',
+      playerName: 'Carlos',
+      clubName: 'Flamengo',
+      leagueCode: 'A',
+      userMessage: '[Ovozli xabar: 12s]',
+      aiSummary: 'Raqib o‘yinga kirmayapti',
+      mediaFileId: 'VOICE_FILE_ID_TEST_42',
+      mediaType: 'voice',
+      detectedLang: 'pt',
+      translatedUz: 'Raqibim 2 soatdan beri javob bermayapti, nima qilay?',
+      dbRef: db
+    });
+    assert.strictEqual(voiceTk.media_file_id, 'VOICE_FILE_ID_TEST_42');
+    assert.strictEqual(voiceTk.media_type, 'voice');
+    assert.strictEqual(voiceTk.detected_lang, 'pt');
+    assert(voiceTk.translated_uz.includes('Raqibim 2 soatdan beri'));
+
+    // Log chat messages in support_chat_logs (including VIP price sanitization check!)
+    realDbModule.logSupportChatMessage({
+      telegramId: '95111',
+      username: 'br_player',
+      playerName: 'Carlos',
+      role: 'user',
+      messageType: 'voice',
+      text: '[Ovozli xabar: 12s]',
+      translatedUz: 'Raqibim 2 soatdan beri javob bermayapti',
+      mediaFileId: 'VOICE_FILE_ID_TEST_42',
+      dbRef: db
+    });
+    realDbModule.logSupportChatMessage({
+      telegramId: '95111',
+      username: 'br_player',
+      playerName: 'Carlos',
+      role: 'assistant',
+      messageType: 'text',
+      text: 'Aguarde até 23:30 (horário de Tashkent).',
+      dbRef: db
+    });
+
+    const mediaPlanById = await adminAiSvc.planAdminBossAction('6876312568', `${voiceTk.id}-murojaatning ovozini tashlab ber`, { dbRef: db });
+    assert.strictEqual(mediaPlanById.handled, true);
+    assert.strictEqual(mediaPlanById.actionType, 'send_ticket_media');
+    assert.strictEqual(mediaPlanById.mediaToSend?.type, 'voice');
+    assert.strictEqual(mediaPlanById.mediaToSend?.fileId, 'VOICE_FILE_ID_TEST_42');
+    assert(mediaPlanById.mediaToSend?.caption.includes('Raqibim 2 soatdan beri'), 'Ovoz captionida o‘zbekcha transkripsiya chiqishi shart');
+
+    const mediaPlanLatest = await adminAiSvc.planAdminBossAction('6876312568', 'oxirgi ovozli xabarni yubor', { dbRef: db });
+    assert.strictEqual(mediaPlanLatest.mediaToSend?.fileId, 'VOICE_FILE_ID_TEST_42');
+
+    const histPlanAll = await adminAiSvc.planAdminBossAction('6876312568', 'oxirgi yozishmalar', { dbRef: db });
+    assert.strictEqual(histPlanAll.handled, true);
+    assert.strictEqual(histPlanAll.actionType, 'view_chat_history');
+    assert(histPlanAll.htmlReply.includes('@br_player') && histPlanAll.htmlReply.includes('Raqibim 2 soatdan beri'), 'Oxirgi yozishmalar kartasida o‘yinchi va o‘zbekcha tarjima ko‘rinishi shart');
+
+    const histPlanUser = await adminAiSvc.planAdminBossAction('6876312568', '@br_player bilan AI nima gaplashdi', { dbRef: db });
+    assert.strictEqual(histPlanUser.handled, true);
+    assert(histPlanUser.htmlReply.includes('Aguarde até 23:30'), '@username bo‘yicha chat tarixi aniq qaytishi shart');
+
+    // 42.6 — Section 6: Two-Way Auto-Translator & bot.js wiring checks
+    assert.strictEqual(supportAiSvc.detectLanguageFromText('Olá, meu adversário não respondeu'), 'pt');
+    assert.strictEqual(supportAiSvc.detectLanguageFromText('Hello, my match score is wrong please help'), 'en');
+    assert.strictEqual(supportAiSvc.detectLanguageFromText('Привет, соперник не отвечает'), 'ru');
+    assert.strictEqual(supportAiSvc.detectLanguageFromText('مرحبا عندي مشكلة'), 'ar');
+    assert.strictEqual(supportAiSvc.detectLanguageFromText("Salom, raqibim javob bermayapti"), 'uz');
+
+    const mockTranslateBody = {
+      candidates: [{ content: { parts: [{ text: 'Olá, o placar 3:1 foi confirmado na tabela!' }] } }]
+    };
+    const mockTranslateFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => mockTranslateBody,
+      text: async () => JSON.stringify(mockTranslateBody)
+    });
+    const trRes = await supportAiSvc.translateTextWithGemini("Salom, 3:1 hisob jadvalga tasdiqlandi!", 'pt', {
+      sourceLang: 'uz',
+      apiKey: 'mock-key',
+      fetchImpl: mockTranslateFetch,
+      sleepImpl: async () => {},
+      silent: true
+    });
+    assert.strictEqual(trRes.didTranslate, true);
+    assert(trRes.translated.includes('placar 3:1'), 'Admin javobi avtomatik PT tiliga tarjima qilinishi shart');
+
+    const botSrc = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'bot.js'), 'utf8');
+    assert(botSrc.includes('STRICT 100% ADMIN PRIORITY BLOCK') && botSrc.includes('askAdminBossAi('), 'bot.js Admin DM xabarlarini 100% Admin Boss AI ga yo‘naltirishi shart');
+    assert(botSrc.includes('sendVoice(adminId, voiceFileId'), 'escalateToLiveAdmins ovozli xabarni sendVoice orqali adminga yuborishi shart');
+    assert(botSrc.includes('translateTextWithGemini(text, targetLang'), 'Admin Support Ticket javobi avtomatik tarjima qilinishi shart');
+    assert(botSrc.includes('safeLogSupportChat('), 'bot.js barcha O‘yinchi <-> AI yozishmalarini support_chat_logs ga saqlashi shart');
+    console.log('✅ Test 42: Admin Boss AI mutlaq ustuvorligi, ChL/Chellenj to‘liq tahlili, spam-filtr, ovoz/rasm uzatish, support_chat_logs tarixi va ikki tomonlama avto-tarjimon tasdiqlandi');
+  }
+
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');
   console.log('==========================================\n');

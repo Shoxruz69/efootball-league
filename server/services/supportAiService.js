@@ -23,7 +23,9 @@ const { broadcast, broadcastMatchEvent } = require('./websocket');
 const { GEMINI_MODEL_CHAIN, callGeminiGenerateContent } = require('./geminiClient');
 const {
   detectAnalyticsIntent,
+  detectPlayoffAnalysisIntent,
   buildAnalyticsContextForPlayer,
+  getPlayoffAnalysisContext,
   calculateQualificationPath,
   updateTrustScore
 } = require('./aiAnalyticsService');
@@ -388,6 +390,14 @@ function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
     } catch (e) {}
   }
 
+  let playoffCtx = { hasPlayoffs: false, brackets: {}, contextText: '', formatHtml: () => '' };
+  try {
+    playoffCtx = getPlayoffAnalysisContext({ dbRef: db });
+  } catch (e) {}
+  const playoffBlock = playoffCtx && playoffCtx.contextText
+    ? ['', playoffCtx.contextText]
+    : [];
+
   return {
     lang,
     participant,
@@ -398,6 +408,7 @@ function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
     activeFacts,
     activeSkills,
     analytics,
+    playoffCtx,
     contextBlock: [
       `HOZIRGI REAL TOSHKENT VAQTI: ${getTashkentClockLabel()}`,
       `FOYDALANUVCHI TILI: ${langDisplay}`,
@@ -411,6 +422,7 @@ function buildPlayerContext(telegramId, lang = 'uz', userMessage = '') {
       `- Chellenj Liga g'olibi: ${vipRewards.challenge}`,
       `- Ko'chma nishon qoidasi: ${vipRewards.rotatingRule}`,
       ...analyticsBlock,
+      ...playoffBlock,
       ...recordsBlock,
       ...knowledgeBlock,
       ...dynamicSkillsBlock,
@@ -526,7 +538,8 @@ function tryInstantFastPath(telegramId, userMessage, { lang = 'uz', isGroup = fa
     }
 
     // SKILL 3: Pre-Match Tactical Analysis & Player DNA (instant Poisson + DNA!)
-    if (participant && detectAnalyticsIntent(msg)) {
+    // IMPORTANT: Never hijack ChL/Challenge playoff analysis requests with league-only fast-path!
+    if (participant && detectAnalyticsIntent(msg) && !detectPlayoffAnalysisIntent(msg)) {
       const an = buildAnalyticsContextForPlayer(tgId, msg);
       if (an && an.hasAnalytics && an.fallbackHtml) {
         return {
@@ -788,7 +801,172 @@ function tryInstantFastPath(telegramId, userMessage, { lang = 'uz', isGroup = fa
   }
 }
 
+/**
+ * Lightweight language detector for incoming messages (UZ, PT, EN, RU, AR, ES, TR).
+ */
+function detectLanguageFromText(text = '', fallbackLang = 'uz') {
+  const s = String(text || '').trim();
+  if (!s) return fallbackLang || 'uz';
+  if (/[\u0600-\u06FF]/.test(s)) return 'ar';
+  if (/[\u0400-\u04FF]/.test(s)) {
+    if (/[ўқғҳЎҚҒҲ]/.test(s)) return 'uz';
+    return 'ru';
+  }
+  const low = s.toLowerCase();
+  const hasUzWords = /\b(salom|assalom|o['’`]?yin|raqib|hisob|jadval|qoida|reglament|bilan|uchun|yordam|menga|qanday|bo['’`]?sh|g['’`]?alaba|ochko|kerak|yutdim|yutqazdim|dedlayn|tur|murojaat|chempion|chellenj|to['’`]?lov|skrinshot|aka|brat|qalesan|nima)\b/i.test(low);
+  if (hasUzWords) return 'uz';
+  if (/[ãõçêôáéíóú]|(\b(?:ol[aá]|obrigado|voc[eê]|n[aã]o|partida|rodada|placar|advers[aá]rio|comprovante|pagamento|ajuda|campe[aã]o|tudo\s+bem|por\s+favor)\b)/i.test(low)) {
+    return 'pt';
+  }
+  if (/[¿¡ñ]|(\b(?:hola|gracias|partido|ayuda|buenos\s+d[ií]as|por\s+favor)\b)/i.test(low)) {
+    return 'es';
+  }
+  if (/[şğıİ]|(\b(?:merhaba|te[sş]ekk[uü]r|yard[iı]m|ma[cç]|nas[iı]ls[iı]n)\b)/i.test(low)) {
+    return 'tr';
+  }
+  if (/\b(hello|please|thanks|thank\s+you|opponent|match|score|round|rules|help|payment|receipt|cannot|can't|where|when|how|what|why|my\s+match|league|playoff)\b/i.test(low)) {
+    return 'en';
+  }
+  return fallbackLang || 'uz';
+}
+
+const LANG_NAME_MAP = {
+  uz: "O'zbek tili (lotin alifbosida)",
+  pt: 'Português do Brasil (pt-BR)',
+  en: 'English',
+  ru: 'Русский язык',
+  ar: 'العربية (Arabic)',
+  es: 'Español',
+  tr: 'Türkçe'
+};
+
+/**
+ * Fast fail-open two-way translator using Flash Gemini.
+ * - Never leaks VIP prices (`sanitizeNoVipPrice`).
+ * - Always returns `{ translated, didTranslate, targetLang }` and fails open to original text on API issues.
+ */
+async function translateTextWithGemini(text, targetLang = 'uz', options = {}) {
+  const clean = sanitizeNoVipPrice(String(text || '').trim(), targetLang);
+  const tgt = String(targetLang || 'uz').trim().toLowerCase().slice(0, 5) || 'uz';
+  if (!clean) return { translated: '', didTranslate: false, targetLang: tgt };
+
+  const sourceLang = options.sourceLang || detectLanguageFromText(clean, tgt);
+  if (!options.force && sourceLang === tgt) {
+    return { translated: clean, didTranslate: false, targetLang: tgt };
+  }
+
+  const apiKey = options.apiKey !== undefined ? options.apiKey : config.geminiApiKey;
+  if (!apiKey || options.skipGemini) {
+    return { translated: clean, didTranslate: false, targetLang: tgt };
+  }
+
+  const targetName = LANG_NAME_MAP[tgt] || tgt;
+  try {
+    const payload = {
+      systemInstruction: {
+        parts: [{
+          text: [
+            `Sen EFOOTBALL SUPERLIGA rasmiy tarjimonisan.`,
+            `Matnni faqat ${targetName} tiliga aniq, tabiiy va tushunarli tarjima qil.`,
+            `QAT'IY QOIDALAR:`,
+            `- Faqat tarjima matnini qaytar (izoh, qo'shtirnoq yoki kirish so'zi yozma).`,
+            `- Klub nomlari, @username, hisoblar (3:1), tur raqamlari va futbol atamalarini aniq saqla.`,
+            `- VIP narxlarini HECH QACHON yozma.`
+          ].join('\n')
+        }]
+      },
+      contents: [{ role: 'user', parts: [{ text: clean.slice(0, 1500) }] }],
+      generationConfig: {
+        temperature: 0.15,
+        maxOutputTokens: 700
+      }
+    };
+
+    const res = await callGeminiGenerateContent(payload, {
+      apiKey,
+      models: FAST_SUPPORT_MODEL_CHAIN,
+      thinkingBudget: 0,
+      timeoutMs: 8000,
+      recoveryRetries: 0,
+      tag: 'AutoTranslate',
+      fetchImpl: options.fetchImpl,
+      sleepImpl: options.sleepImpl,
+      silent: Boolean(options.silent)
+    });
+    const out = sanitizeNoVipPrice(
+      cleanLeakedJsonArtifacts(res.text || ''),
+      tgt
+    ).slice(0, 1800);
+    if (out) {
+      return { translated: out, didTranslate: true, targetLang: tgt, modelUsed: res.modelUsed };
+    }
+  } catch (err) {
+    if (!options.silent) {
+      console.warn(`⚠️ [AutoTranslate -> ${tgt}] Fallback to original text:`, err.message);
+    }
+  }
+
+  return { translated: clean, didTranslate: false, targetLang: tgt };
+}
+
+/**
+ * Strict Anti-Spam Classifier (Section 3):
+ * Detects off-topic chatter, bare greetings ("Alooo", "Salom"), gift code / account / coin
+ * requests, and unrelated topics that must NEVER open a `#ticket` to admins.
+ */
+function isOffTopicOrSpamMessage(text = '') {
+  const s = String(text || '').trim();
+  if (!s) return true;
+  const low = s.toLowerCase();
+
+  // Check if message has any genuine league/tournament context first
+  const hasRealLeagueIssue = /\b(nizo|bahsli|dispute|disputa|shikoyat|complaint|reclama[çc][aã]o|aldamchi|cheat|to['’`]?lov|chek|kvitansiya|payment|receipt|pagamento|comprovante|skrinshot|screenshot|ocr|texnik|w\.?o\.?|rad\s*et|tasdiqlam|hisob|natija|tur|liga|pley-?off|chl|chellenj|vip|xatolik|bug|ishlamayapti|ulanmagan|ro['’`]?yxat|chipta|season\s*pass|internet\s*uzil|svet\s*o['’`]?ch|jonli\s*admin|live\s*admin|admin\s*ao\s*vivo)\b/i.test(low);
+
+  // Gift codes, free coins, account begging/trading (even if mentions efootball!) -> ALWAYS spam/off-topic!
+  if (/\b(akkaunt\s*(?:ber|kerak|sot|obmen|almashtir|tekin|bepul)|free\s*account|give\s*me\s*(?:an?\s*)?account|gift\s*code|promo\s*k?od|redeem\s*code|bepul\s*coin|free\s*coins?|myclub\s*coins?|gp\s*ber|efootball\s*coins?|login\s*parol|karta\s*tashla\s*tekin)\b/i.test(low)) {
+    return true;
+  }
+
+  if (hasRealLeagueIssue) return false;
+
+  // Bare greetings, "Alooo", "Salom", random pings, very short noise
+  if (/^(?:salom+|assalom[au]?\s*(?:alaykum)?|alo+|alooo+|allo+|qalaysan|qalesan|qaleysan|nima\s*gap|privet|hi+|hey+|hello+|hola+|oi+|yo+|ok+|ha+|xa+|yo['’`]?q|rahmat|raxmat|spasibo|thanks?|test|[\p{Emoji}\s?!.,]+)$/iu.test(s)) {
+    return true;
+  }
+  if (s.replace(/[\s?!.,\-_]/g, '').length <= 3) {
+    return true;
+  }
+
+  // Clearly off-topic requests (poetry, math, homework, weather, general coding)
+  if (/\b(she['’`]?r\s*yoz|matematika|misol\s*yech|uy\s*ishi|homework|ob-?havo|weather|retsept|recipe|python\s*kod|javascript\s*kod|hazil\s*ayt|anekdot|tell\s*me\s*a\s*joke)\b/i.test(low)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Detect when the AI itself refused a message as off-topic.
+ */
+function isAiOffTopicRefusal(replyText = '') {
+  const s = String(replyText || '').toLowerCase();
+  if (!s) return false;
+  return /faqat\s+efootball\s+superliga|only\s+assist\s+with\s+efootball\s+superliga|ajudo\s+apenas\s+com\s+assuntos\s+da\s+efootball\s+superliga|mavzudan\s+tashqari/i.test(s);
+}
+
+/**
+ * Determine whether a message describes a genuine league/playoff/payment/technical issue
+ * worthy of opening a live `#ticket` to admins.
+ */
+function isGenuineLeagueIssue(text = '', summary = '', verdictType = 'info') {
+  if (isOffTopicOrSpamMessage(text)) return false;
+  if (verdictType === 'escalate_admin') return true;
+  const combined = `${String(text || '')} ${String(summary || '')}`.toLowerCase();
+  return /\b(nizo|bahsli|dispute|disputa|shikoyat|complaint|reclama[çc][aã]o|aldamchi|cheat|to['’`]?lov|chek|kvitansiya|payment|receipt|pagamento|comprovante|skrinshot\s*(?:xato|ishlam|o['’`]?qim|yuklanm)|ocr|texnik|w\.?o\.?|rad\s*et|tasdiqlam|xatolik|bug|ishlamayapti|ulanmagan|ro['’`]?yxatdan\s*o['’`]?tmadingiz|chipta|season\s*pass|internet\s*uzil|svet\s*o['’`]?ch|hisob(?:da)?\s*xato|ochko\s*xato|vip\s*(?:yoq|ol|aktiv|ber))\b/i.test(combined);
+}
+
 function detectEscalationKeyword(text = '') {
+  if (isOffTopicOrSpamMessage(text)) return false;
   const s = String(text || '').toLowerCase();
   const patterns = [
     /\b(jonli\s*admin|admin\s*bilan|adminga\s*bog|adminga\s*yoz|adminga\s*ula|operator|live\s*admin|human\s*(?:admin|support)|talk\s*to\s*admin|contact\s*admin|falar\s*com\s*admin|admin\s*ao\s*vivo|suporte\s*humano)\b/i,
@@ -853,7 +1031,7 @@ function cleanLeakedJsonArtifacts(text) {
   }
 
   // Strip trailing leaked JSON fields if truncated before closing brace
-  s = s.replace(/",?\s*"(?:escalate|summary|verdictType|action)"\s*:[\s\S]*$/i, '');
+  s = s.replace(/",?\s*"(?:escalate|summary|verdictType|action|detected_lang|translated_uz)"\s*:[\s\S]*$/i, '');
   s = s.replace(/"\s*\}\s*$/, '');
 
   // Normalize any leftover literal escaped newlines/quotes
@@ -915,7 +1093,9 @@ function parseSupportAiJson(rawText) {
         escalate: Boolean(parsed.escalate),
         summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : '',
         verdictType: normalizeVerdictType(parsed.verdictType),
-        action: normalizeAction(parsed.action)
+        action: normalizeAction(parsed.action),
+        detectedLang: typeof parsed.detected_lang === 'string' ? parsed.detected_lang.trim().toLowerCase().slice(0, 5) : '',
+        translatedUz: typeof parsed.translated_uz === 'string' ? cleanLeakedJsonArtifacts(parsed.translated_uz) : ''
       };
     }
   } catch (e) {}
@@ -931,25 +1111,31 @@ function parseSupportAiJson(rawText) {
           escalate: Boolean(parsed.escalate),
           summary: typeof parsed.summary === 'string' ? cleanLeakedJsonArtifacts(parsed.summary) : '',
           verdictType: normalizeVerdictType(parsed.verdictType),
-          action: normalizeAction(parsed.action)
+          action: normalizeAction(parsed.action),
+          detectedLang: typeof parsed.detected_lang === 'string' ? parsed.detected_lang.trim().toLowerCase().slice(0, 5) : '',
+          translatedUz: typeof parsed.translated_uz === 'string' ? cleanLeakedJsonArtifacts(parsed.translated_uz) : ''
         };
       }
     } catch (e) {}
   }
 
-  // 3. Truncated/broken JSON recovery: extract "reply", "escalate", "summary", "verdictType", "action" fields directly
+  // 3. Truncated/broken JSON recovery: extract "reply", "escalate", "summary", "verdictType", "action", "detected_lang", "translated_uz"
   const replyMatch = cleaned.match(/"reply"\s*:\s*"((?:[^"\\]|\\.)*)/);
   if (replyMatch && replyMatch[1] !== undefined) {
     const escMatch = cleaned.match(/"escalate"\s*:\s*(true|false)/i);
     const sumMatch = cleaned.match(/"summary"\s*:\s*"((?:[^"\\]|\\.)*)/);
     const verdictMatch = cleaned.match(/"verdictType"\s*:\s*"([a-z_]+)"/i);
     const actTypeMatch = cleaned.match(/"action"\s*:\s*\{[^}]*"type"\s*:\s*"([a-z_]+)"/i);
+    const langMatch = cleaned.match(/"detected_lang"\s*:\s*"([a-zA-Z_-]+)"/i);
+    const transMatch = cleaned.match(/"translated_uz"\s*:\s*"((?:[^"\\]|\\.)*)/);
     return {
       reply: cleanLeakedJsonArtifacts(unescapeJsonFragment(replyMatch[1])),
       escalate: escMatch ? escMatch[1].toLowerCase() === 'true' : false,
       summary: sumMatch ? cleanLeakedJsonArtifacts(unescapeJsonFragment(sumMatch[1])) : '',
       verdictType: normalizeVerdictType(verdictMatch ? verdictMatch[1] : 'info'),
-      action: normalizeAction(actTypeMatch ? { type: actTypeMatch[1] } : null)
+      action: normalizeAction(actTypeMatch ? { type: actTypeMatch[1] } : null),
+      detectedLang: langMatch ? langMatch[1].trim().toLowerCase().slice(0, 5) : '',
+      translatedUz: transMatch ? cleanLeakedJsonArtifacts(unescapeJsonFragment(transMatch[1])) : ''
     };
   }
 
@@ -959,7 +1145,9 @@ function parseSupportAiJson(rawText) {
     escalate: false,
     summary: '',
     verdictType: 'info',
-    action: { type: 'none' }
+    action: { type: 'none' },
+    detectedLang: '',
+    translatedUz: ''
   };
 }
 
@@ -1142,6 +1330,8 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
   let aiSummary = cleanMsg.slice(0, 140);
   let aiVerdictType = keywordEscalate ? 'escalate_admin' : 'info';
   let aiAction = { type: 'none' };
+  let aiDetectedLang = detectLanguageFromText(cleanMsg, lang);
+  let aiTranslatedUz = '';
   let modelUsed = null;
 
   if (config.geminiApiKey) {
@@ -1168,7 +1358,10 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
       `   - Sarlavha va muhim so'zlar uchun Telegram HTML <b>...</b> tegidan foydalan.`,
       `   - Har bir bo'lim va paragraf orasida bo'sh qator (ikki marta Enter) qo'y — matn yopishib qolmasin.`,
       `   - Ro'yxatlar uchun faqat toza punkt (• ) ishlat; markdown "###", "**", ortiqcha "/" ishlatma.`,
-      `3. FAQAT EFOOTBALL SUPERLIGA bo'yicha yordam ber. Begona mavzularda (she'r, matematika, kod, ob-havo, uy ishi) qat'iyan rad etib aynan shunday yoz: "${offTopicReply}"`,
+      `3. FAQAT EFOOTBALL SUPERLIGA bo'yicha yordam ber. Begona mavzularda (she'r, matematika, kod, ob-havo, uy ishi, sovg'a kodi, bepul akkaunt/coin so'rash, begona tildagi tasodifiy gaplar) qat'iyan rad etib aynan shunday yoz: "${offTopicReply}"`,
+      `3b. SPAM MUROJAATLARNI TO'XTATISH (QAT'IY!): Salom-alik ("Salom", "Alooo"), sovg'a kodi/akkaunt so'rash, begona mavzular yoki sen o'zing rad etgan xabarlar uchun HAR DOIM "escalate": false va "verdictType": "info" qaytar! HECH QACHON adminga spam #ticket ochma! "escalate": true FAQAT haqiqiy liga/pley-off muammosi (bahsli hisob, to'lov cheki xatosi, texnik nosozlik, raqib tasdiqlamasligi/aldamchilik) bo'lgandagina qo'yiladi.`,
+      `3c. TIL ANIQLASH VA TARJIMA: "detected_lang" ga foydalanuvchi xabarining 2 harfli til kodini yoz ('uz', 'pt', 'en', 'ru', 'ar', 'es', 'tr'). Agar ovozli xabar (golos) yuborilgan bo'lsa, "translated_uz" ga golosda nima deyilganining to'liq o'zbekcha matnli transkripsiyasi/tarjimasini yoz! Agar matn o'zbek tilidan boshqa tilda bo'lsa, "translated_uz" ga uning o'zbekcha tarjimasini yoz (o'zbekcha matn bo'lsa bo'sh "" qoldir).`,
+      `3d. ChL VA CHELLENJ PLEY-OFF TAHLILI: Agar o'yinchi ChL (Chempionlar Ligasi), Chellenj Liga yoki 1/8, 1/4, 1/2, Final juftliklarini tahlil qilishni so'rasa, HECH QACHON "faqat liga o'yinlariga moslashtirilgan" dema! Pastdagi "PLEY-OFF SETKALARI VA REAL STATISTIKA" blokidagi haqiqiy jadval o'rni, ochko, gollar, forma va Poisson foizlari asosida har bir juftlikdagi favorit, kuchli/kuchsiz tomonlar va taxminiy hisobni aniq chiqarib ber!`,
       `4. VIP NARXLARINI HECH QACHON AYTMA (so'm, UZS, KGS, dollar, real narxi mutlaqo aytilmasin!). VIP narxi/sotib olish so'ralsa, imkoniyatlar va chempionlarga bepul berilishini ayt, ulanish uchun jonli adminga yo'naltir ("escalate": true, "verdictType": "escalate_admin").`,
       `5. HECH QACHON o'zboshimchalik bilan natija o'zgartirish, 3:0 ni o'zing bazaga yozish, jarimani bekor qilish yoki VIP yoqishga va'da berma — buni faqat jonli Admin amalga oshirishini yoki o'yinchi Mini App orqali o'zi yuklashi kerakligini tushuntir.`,
       groupRuleLine,
@@ -1289,6 +1482,8 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
             reply: { type: 'STRING' },
             escalate: { type: 'BOOLEAN' },
             summary: { type: 'STRING' },
+            detected_lang: { type: 'STRING' },
+            translated_uz: { type: 'STRING' },
             verdictType: {
               type: 'STRING',
               enum: VALID_VERDICT_TYPES
@@ -1333,12 +1528,33 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
       aiAction = normalizeAction(parsed.action);
       aiEscalate = Boolean(parsed.escalate) || aiVerdictType === 'escalate_admin' || keywordEscalate;
       aiSummary = String(parsed.summary || cleanMsg).trim().slice(0, 220);
+      if (parsed.detectedLang) aiDetectedLang = parsed.detectedLang;
+      if (parsed.translatedUz) aiTranslatedUz = sanitizeNoVipPrice(parsed.translatedUz, 'uz').slice(0, 1200);
       modelUsed = geminiRes.modelUsed;
     } catch (err) {
       console.error('⚠️ [SupportAI] All Gemini models failed:', err.message);
       if (typeof db.logSystemError === 'function') {
         db.logSystemError('bot', 'supportAiService:gemini', err.message, err.stack || '');
       }
+    }
+  }
+
+  // STRICT CODE-LEVEL ANTI-SPAM FILTER (Section 3):
+  // Never allow spam, bare greetings ("Alooo", "Salom"), gift code/account begging,
+  // or off-topic AI refusals to create a #ticket for admins!
+  if (
+    isOffTopicOrSpamMessage(cleanMsg) ||
+    isAiOffTopicRefusal(aiReply) ||
+    (hasAudio && aiTranslatedUz && isOffTopicOrSpamMessage(aiTranslatedUz))
+  ) {
+    aiEscalate = false;
+    if (aiVerdictType === 'escalate_admin') aiVerdictType = 'info';
+  } else if (aiEscalate && !hasImage && !hasAudio) {
+    // Allow auto-escalation ONLY when it is a genuine league/playoff/payment/tech issue
+    const genuine = isGenuineLeagueIssue(cleanMsg, aiSummary, aiVerdictType);
+    if (!genuine) {
+      aiEscalate = false;
+      if (aiVerdictType === 'escalate_admin') aiVerdictType = 'info';
     }
   }
 
@@ -1368,7 +1584,9 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
 
   // Fallback if Gemini key missing or API error
   if (!aiReply) {
-    if (detectAnalyticsIntent(cleanMsg) && ctxData.analytics?.hasAnalytics && ctxData.analytics.fallbackHtml) {
+    if (detectPlayoffAnalysisIntent(cleanMsg) && ctxData.playoffCtx) {
+      aiReply = ctxData.playoffCtx.formatHtml('ALL', null, cleanMsg);
+    } else if (detectAnalyticsIntent(cleanMsg) && ctxData.analytics?.hasAnalytics && ctxData.analytics.fallbackHtml) {
       aiReply = ctxData.analytics.fallbackHtml;
     } else if (aiEscalate) {
       aiReply = lang === 'pt'
@@ -1386,7 +1604,7 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
   }
 
   if (!isGroup) {
-    const memTag = hasAudio ? `[Golos] ${cleanMsg}` : (hasImage ? `[Skrinshot] ${cleanMsg}` : cleanMsg);
+    const memTag = hasAudio ? `[Golos] ${aiTranslatedUz || cleanMsg}` : (hasImage ? `[Skrinshot] ${cleanMsg}` : cleanMsg);
     pushHistory(tgId, 'user', memTag);
     pushHistory(tgId, 'model', aiReply);
   }
@@ -1398,6 +1616,8 @@ async function askSupportAi(telegramId, userMessage, tgUser = null, options = {}
     verdictType: aiVerdictType,
     action: aiAction,
     summary: aiSummary || cleanMsg.slice(0, 180),
+    detectedLang: aiDetectedLang || lang,
+    translatedUz: aiTranslatedUz || '',
     modelUsed,
     used: usageAfter.count,
     limit: DAILY_LIMIT,
@@ -1544,24 +1764,45 @@ async function executeSupportAiAction(telegramId, action, { participant = null, 
 /**
  * Create a support ticket in SQLite + schedule Neon sync.
  */
-function createSupportTicket({ telegramId, username = null, playerName = '', clubName = '', leagueCode = '', userMessage = '', aiSummary = '' }) {
+function createSupportTicket({
+  telegramId,
+  username = null,
+  playerName = '',
+  clubName = '',
+  leagueCode = '',
+  userMessage = '',
+  aiSummary = '',
+  mediaFileId = '',
+  mediaType = '',
+  detectedLang = 'uz',
+  translatedUz = '',
+  dbRef = null
+}) {
+  const database = dbRef || db;
   const tgId = String(telegramId || '').trim();
-  const participant = findUserParticipant(tgId);
+  const participant = dbRef
+    ? database.prepare("SELECT * FROM participants WHERE telegram_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1").get(tgId)
+    : findUserParticipant(tgId);
   let resolvedLeagueCode = leagueCode || '';
   if (!resolvedLeagueCode && participant?.league_id) {
-    const l = db.prepare('SELECT code FROM leagues WHERE id = ?').get(participant.league_id);
+    const l = database.prepare('SELECT code FROM leagues WHERE id = ?').get(participant.league_id);
     resolvedLeagueCode = l?.code || '';
   }
 
   const finalUsername = username || participant?.username || null;
   const finalPlayerName = playerName || participant?.player_name || participant?.first_name || 'Foydalanuvchi';
   const finalClubName = clubName || participant?.club_name || '';
+  const safeMediaType = ['voice', 'photo'].includes(String(mediaType || '').toLowerCase())
+    ? String(mediaType).toLowerCase()
+    : '';
+  const safeLang = String(detectedLang || 'uz').trim().toLowerCase().slice(0, 5) || 'uz';
 
-  const info = db.prepare(`
+  const info = database.prepare(`
     INSERT INTO support_tickets (
       telegram_id, username, player_name, club_name, league_code,
-      user_message, ai_summary, status, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, 'open', CURRENT_TIMESTAMP)
+      user_message, ai_summary, media_file_id, media_type, detected_lang, translated_uz,
+      status, created_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', CURRENT_TIMESTAMP)
   `).run(
     tgId,
     finalUsername ? String(finalUsername).replace(/^@+/, '') : null,
@@ -1569,11 +1810,15 @@ function createSupportTicket({ telegramId, username = null, playerName = '', clu
     String(finalClubName).slice(0, 100),
     String(resolvedLeagueCode).toUpperCase().slice(0, 10),
     String(userMessage || '').trim().slice(0, 1500),
-    String(aiSummary || userMessage || '').trim().slice(0, 400)
+    String(aiSummary || userMessage || '').trim().slice(0, 400),
+    String(mediaFileId || '').trim().slice(0, 300),
+    safeMediaType,
+    safeLang,
+    sanitizeNoVipPrice(String(translatedUz || ''), 'uz').slice(0, 1500)
   );
 
-  scheduleNeonSync('create_support_ticket');
-  return db.prepare('SELECT * FROM support_tickets WHERE id = ?').get(info.lastInsertRowid);
+  if (!dbRef) scheduleNeonSync('create_support_ticket');
+  return database.prepare('SELECT * FROM support_tickets WHERE id = ?').get(info.lastInsertRowid);
 }
 
 function attachTicketAdminMessages(ticketId, adminMsgRefs = []) {
@@ -2333,6 +2578,13 @@ module.exports = {
   incrementDailyUsage,
   formatDeadlineTashkent,
   buildPlayerContext,
+  getPlayoffAnalysisContext,
+  detectPlayoffAnalysisIntent,
+  detectLanguageFromText,
+  translateTextWithGemini,
+  isOffTopicOrSpamMessage,
+  isAiOffTopicRefusal,
+  isGenuineLeagueIssue,
   detectEscalationKeyword,
   detectPingOpponentIntent,
   sanitizeNoVipPrice,

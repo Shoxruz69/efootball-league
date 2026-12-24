@@ -432,9 +432,29 @@ function initSchema() {
       ai_summary TEXT DEFAULT '',
       admin_msg_id INTEGER DEFAULT NULL,
       admin_msg_ids_json TEXT DEFAULT '[]',
+      media_file_id TEXT DEFAULT '',
+      media_type TEXT DEFAULT '',
+      detected_lang TEXT DEFAULT 'uz',
+      translated_uz TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'open', -- 'open' | 'answered' | 'closed'
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS support_chat_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      telegram_id TEXT NOT NULL,
+      username TEXT DEFAULT '',
+      player_name TEXT DEFAULT '',
+      role TEXT NOT NULL, -- 'user' | 'assistant'
+      message_type TEXT DEFAULT 'text', -- 'text' | 'voice' | 'photo'
+      text TEXT DEFAULT '',
+      translated_uz TEXT DEFAULT '',
+      media_file_id TEXT DEFAULT '',
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_support_chat_logs_tg_created
+    ON support_chat_logs(telegram_id, created_at);
 
     CREATE TABLE IF NOT EXISTS system_error_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -594,6 +614,10 @@ function initSchema() {
     addColumnIfMissing('puskas_goals', 'ai_comment', 'TEXT DEFAULT NULL');
     addColumnIfMissing('puskas_goals', 'ai_is_valid', 'INTEGER DEFAULT NULL');
     addColumnIfMissing('support_tickets', 'admin_msg_ids_json', "TEXT DEFAULT '[]'");
+    addColumnIfMissing('support_tickets', 'media_file_id', "TEXT DEFAULT ''");
+    addColumnIfMissing('support_tickets', 'media_type', "TEXT DEFAULT ''");
+    addColumnIfMissing('support_tickets', 'detected_lang', "TEXT DEFAULT 'uz'");
+    addColumnIfMissing('support_tickets', 'translated_uz', "TEXT DEFAULT ''");
     addColumnIfMissing('playoff_sent_messages', 'match_key', "TEXT DEFAULT ''");
   } catch (err) {
     console.warn('Database column migration warning:', err.message);
@@ -1190,9 +1214,109 @@ function restoreCompletedLeagueParticipants(dbRef = null) {
   };
 }
 
+function pruneOldSupportChatLogs(days = 14, dbRef = null) {
+  const database = dbRef || db;
+  try {
+    const safeDays = Math.max(1, Math.min(90, Number(days) || 14));
+    database.prepare(`
+      DELETE FROM support_chat_logs
+      WHERE created_at < datetime('now', '-' || ? || ' days')
+    `).run(safeDays);
+    database.prepare(`
+      DELETE FROM support_chat_logs
+      WHERE id NOT IN (SELECT id FROM support_chat_logs ORDER BY id DESC LIMIT 3000)
+    `).run();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function logSupportChatMessage({
+  telegramId,
+  username = '',
+  playerName = '',
+  role = 'user',
+  messageType = 'text',
+  text = '',
+  translatedUz = '',
+  mediaFileId = '',
+  dbRef = null
+} = {}) {
+  const database = dbRef || db;
+  try {
+    const tgId = String(telegramId || '').trim();
+    if (!tgId) return null;
+    const safeRole = role === 'assistant' ? 'assistant' : 'user';
+    const safeType = ['voice', 'photo'].includes(String(messageType || '').toLowerCase())
+      ? String(messageType).toLowerCase()
+      : 'text';
+    const cleanUsername = String(username || '').trim().replace(/^@+/, '').slice(0, 80);
+    const cleanPlayer = String(playerName || '').trim().slice(0, 100);
+    const cleanText = stripVipPricesForStorage(String(text || '')).slice(0, 2000);
+    const cleanTrans = stripVipPricesForStorage(String(translatedUz || '')).slice(0, 2000);
+    const cleanMedia = String(mediaFileId || '').trim().slice(0, 300);
+
+    if (!cleanText && !cleanTrans && !cleanMedia) return null;
+
+    const info = database.prepare(`
+      INSERT INTO support_chat_logs (
+        telegram_id, username, player_name, role, message_type,
+        text, translated_uz, media_file_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+    `).run(
+      tgId,
+      cleanUsername,
+      cleanPlayer,
+      safeRole,
+      safeType,
+      cleanText,
+      cleanTrans,
+      cleanMedia
+    );
+    return database.prepare('SELECT * FROM support_chat_logs WHERE id = ?').get(info.lastInsertRowid) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function getSupportChatHistory({ telegramId = null, username = null, limit = 20, newestFirst = false, dbRef = null } = {}) {
+  const database = dbRef || db;
+  try {
+    const lim = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
+    let rows = [];
+    if (telegramId) {
+      rows = database.prepare(`
+        SELECT * FROM support_chat_logs
+        WHERE telegram_id = ?
+        ORDER BY id DESC
+        LIMIT ?
+      `).all(String(telegramId).trim(), lim);
+    } else if (username) {
+      const cleanU = String(username).trim().replace(/^@+/, '').toLowerCase();
+      rows = database.prepare(`
+        SELECT * FROM support_chat_logs
+        WHERE LOWER(REPLACE(COALESCE(username, ''), '@', '')) = ?
+        ORDER BY id DESC
+        LIMIT ?
+      `).all(cleanU, lim);
+    } else {
+      rows = database.prepare(`
+        SELECT * FROM support_chat_logs
+        ORDER BY id DESC
+        LIMIT ?
+      `).all(lim);
+    }
+    return newestFirst ? rows : rows.reverse();
+  } catch (e) {
+    return [];
+  }
+}
+
 initSchema();
 backfillBotUsersFromParticipants();
 pruneOldCommunityMessages(14);
+pruneOldSupportChatLogs(14);
 
 db.DEFAULT_LEAGUE_RULES = DEFAULT_LEAGUE_RULES;
 db.DEFAULT_LEAGUE_RULES_EN = DEFAULT_LEAGUE_RULES_EN;
@@ -1218,6 +1342,9 @@ db.setGroupModerationEnabled = setGroupModerationEnabled;
 db.logSystemError = logSystemError;
 db.logCommunityMessage = logCommunityMessage;
 db.pruneOldCommunityMessages = pruneOldCommunityMessages;
+db.logSupportChatMessage = logSupportChatMessage;
+db.getSupportChatHistory = getSupportChatHistory;
+db.pruneOldSupportChatLogs = pruneOldSupportChatLogs;
 db.listAiSkills = listAiSkills;
 db.addAiSkill = addAiSkill;
 db.toggleAiSkill = toggleAiSkill;
