@@ -49,8 +49,9 @@ const AdminView = {
     matchRoundFilter: null, // null = default to active current_round; 'all' = all rounds
     // Kanal Posteri Generator state (Admin-only)
     posterLeague: 'A',
-    posterType: 'standings', // 'standings' | 'round_announce' | 'round_results'
+    posterType: 'standings', // 'standings' | 'round_announce' | 'round_results' | 'playoff_ucl' | 'playoff_challenge' | 'top_scorers'
     posterRound: null,
+    posterPlayoffStage: 'auto', // 'auto' | 'R16' | 'QF' | 'SF' | 'FINAL'
     posterRoundsCache: {},
     rulesText: '',
     notificationSettings: {
@@ -905,6 +906,9 @@ const AdminView = {
 
     const pLeague = this.state.posterLeague || this.state.activeLeagueCode || 'A';
     const pType = this.state.posterType || 'standings';
+    const pStage = this.state.posterPlayoffStage || 'auto';
+    const isPlayoffType = pType === 'playoff_ucl' || pType === 'playoff_challenge';
+    const isRoundType = pType === 'round_announce' || pType === 'round_results' || pType === 'round';
     const cached = this.state.posterRoundsCache[pLeague] || {
       currentRound: pLeague === this.state.activeLeagueCode ? (this.state.league?.current_round || 1) : 1,
       roundsInfo: pLeague === this.state.activeLeagueCode ? (this.state.roundsInfo || []) : []
@@ -931,25 +935,11 @@ const AdminView = {
               <span>Kanal Posteri</span>
             </h3>
           </div>
-          <span class="admin-badge badge-cyan">4:5 PNG</span>
+          <span class="admin-badge badge-cyan">4:5 HD</span>
         </div>
 
-        <div class="poster-gen-label">Liga tanlash</div>
-        <div class="poster-league-pills" id="posterLeaguePills">
-          ${['A', 'B', 'C', 'D'].map(c => `
-            <button
-              type="button"
-              class="poster-league-pill ${pLeague === c ? 'active' : ''}"
-              data-poster-league="${c}"
-              onclick="AdminView.selectPosterLeague('${c}')"
-            >
-              ${c} Liga
-            </button>
-          `).join('')}
-        </div>
-
-        <div class="poster-gen-label" style="margin-top:12px;">Poster turi</div>
-        <div class="poster-type-grid poster-type-grid-3" id="posterTypeGrid">
+        <div class="poster-gen-label">Poster turi</div>
+        <div class="poster-type-grid poster-type-grid-6" id="posterTypeGrid">
           <button
             type="button"
             class="poster-type-btn ${pType === 'standings' ? 'active' : ''}"
@@ -959,7 +949,7 @@ const AdminView = {
             ${UI.icon('trophy', 15)}
             <div>
               <strong>Turnir Jadvali</strong>
-              <small>Barcha jamoalar, ChL va Chellenj zonalari</small>
+              <small>ChL va Chellenj zonalari</small>
             </div>
           </button>
 
@@ -971,8 +961,8 @@ const AdminView = {
           >
             ${UI.icon('calendar-days', 15)}
             <div>
-              <strong>TUR ANONSI</strong>
-              <small>Juftliklar (VS), hisoblar yashirin, 23:30 muddat</small>
+              <strong>Tur Anonsi</strong>
+              <small>VS juftliklar, 23:30 muddat</small>
             </div>
           </button>
 
@@ -984,13 +974,83 @@ const AdminView = {
           >
             ${UI.icon('swords', 15)}
             <div>
-              <strong>TUR NATIJALARI</strong>
-              <small>Hisoblar, 0:3 texnik, Qoldirildi va Bekor qilindi</small>
+              <strong>Tur Natijalari</strong>
+              <small>Hisoblar, 0:3 va qoldirilgan</small>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="poster-type-btn ${pType === 'top_scorers' ? 'active' : ''}"
+            id="btnPosterTypeTopScorers"
+            onclick="AdminView.selectPosterType('top_scorers')"
+          >
+            ${UI.icon('flame', 15)}
+            <div>
+              <strong>To‘purarlar</strong>
+              <small>Oltin Butsa • Top-10 gollar</small>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="poster-type-btn ${pType === 'playoff_ucl' ? 'active' : ''}"
+            id="btnPosterTypeUcl"
+            onclick="AdminView.selectPosterType('playoff_ucl')"
+          >
+            ${UI.icon('crown', 15)}
+            <div>
+              <strong>ChL Pley-off</strong>
+              <small>1/8, 1/4, 1/2 va Final</small>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            class="poster-type-btn ${pType === 'playoff_challenge' ? 'active' : ''}"
+            id="btnPosterTypeChallenge"
+            onclick="AdminView.selectPosterType('playoff_challenge')"
+          >
+            ${UI.icon('shield', 15)}
+            <div>
+              <strong>Chellenj Liga</strong>
+              <small>Pley-off bosqich juftliklari</small>
             </div>
           </button>
         </div>
 
-        ${(pType === 'round_announce' || pType === 'round_results' || pType === 'round') ? `
+        ${!isPlayoffType ? `
+          <div class="poster-gen-label" style="margin-top:12px;">Liga tanlash</div>
+          <div class="poster-league-pills" id="posterLeaguePills">
+            ${['A', 'B', 'C', 'D'].map(c => `
+              <button
+                type="button"
+                class="poster-league-pill ${pLeague === c ? 'active' : ''}"
+                data-poster-league="${c}"
+                onclick="AdminView.selectPosterLeague('${c}')"
+              >
+                ${c} Liga
+              </button>
+            `).join('')}
+          </div>
+        ` : `
+          <div class="poster-round-select-wrap" id="posterPlayoffStageWrap">
+            <label class="poster-gen-label" for="posterPlayoffStageSelect" style="margin-top:12px;">Bosqichni tanlang</label>
+            <select
+              id="posterPlayoffStageSelect"
+              class="form-control poster-round-select"
+              onchange="AdminView.selectPosterPlayoffStage(this.value)"
+            >
+              <option value="auto" ${pStage === 'auto' ? 'selected' : ''}>Avtomatik (Joriy faol bosqich)</option>
+              <option value="R16" ${pStage === 'R16' ? 'selected' : ''}>1/8 Final</option>
+              <option value="QF" ${pStage === 'QF' ? 'selected' : ''}>1/4 Final (Chorak final)</option>
+              <option value="SF" ${pStage === 'SF' ? 'selected' : ''}>1/2 Final (Yarim final)</option>
+              <option value="FINAL" ${pStage === 'FINAL' ? 'selected' : ''}>Final</option>
+            </select>
+          </div>
+        `}
+
+        ${isRoundType ? `
           <div class="poster-round-select-wrap" id="posterRoundSelectWrap">
             <label class="poster-gen-label" for="posterRoundSelect" style="margin-top:12px;">Turni tanlang</label>
             <select
@@ -1026,7 +1086,7 @@ const AdminView = {
   async selectPosterLeague(code) {
     if (!['A', 'B', 'C', 'D'].includes(code)) return;
     this.state.posterLeague = code;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    if (window.UISound && typeof UISound.tap === 'function') UISound.tap();
 
     if (!this.state.posterRoundsCache[code]) {
       try {
@@ -1047,13 +1107,14 @@ const AdminView = {
 
   selectPosterType(type) {
     const normalized = type === 'round' ? 'round_results' : type;
-    if (!['standings', 'round_announce', 'round_results'].includes(normalized)) return;
+    const allowed = ['standings', 'round_announce', 'round_results', 'top_scorers', 'playoff_ucl', 'playoff_challenge'];
+    if (!allowed.includes(normalized)) return;
     this.state.posterType = normalized;
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    if (window.UISound && typeof UISound.tap === 'function') UISound.tap();
 
     const pLeague = this.state.posterLeague || this.state.activeLeagueCode || 'A';
     const cached = this.state.posterRoundsCache[pLeague];
-    if (normalized !== 'standings' && (!this.state.posterRound || !(cached?.roundsInfo || []).some(r => r.round === Number(this.state.posterRound)))) {
+    if ((normalized === 'round_announce' || normalized === 'round_results') && (!this.state.posterRound || !(cached?.roundsInfo || []).some(r => r.round === Number(this.state.posterRound)))) {
       this.state.posterRound = cached?.currentRound || (cached?.roundsInfo?.[0]?.round || 1);
     }
     this.refreshPosterCardInDom();
@@ -1063,6 +1124,13 @@ const AdminView = {
     const num = parseInt(val, 10);
     if (Number.isFinite(num) && num >= 1) {
       this.state.posterRound = num;
+    }
+  },
+
+  selectPosterPlayoffStage(val) {
+    const allowed = ['auto', 'R16', 'QF', 'SF', 'FINAL'];
+    if (allowed.includes(String(val))) {
+      this.state.posterPlayoffStage = String(val);
     }
   },
 
@@ -1078,6 +1146,21 @@ const AdminView = {
 
     const leagueCode = this.state.posterLeague || this.state.activeLeagueCode || 'A';
     const type = this.state.posterType || 'standings';
+
+    if (type === 'playoff_ucl') {
+      const stEl = document.getElementById('posterPlayoffStageSelect');
+      const stVal = stEl ? stEl.value : (this.state.posterPlayoffStage || 'auto');
+      return PosterGenerator.openPlayoffPoster('UCL', stVal === 'auto' ? null : stVal);
+    }
+    if (type === 'playoff_challenge') {
+      const stEl = document.getElementById('posterPlayoffStageSelect');
+      const stVal = stEl ? stEl.value : (this.state.posterPlayoffStage || 'auto');
+      return PosterGenerator.openPlayoffPoster('CHALLENGE', stVal === 'auto' ? null : stVal);
+    }
+    if (type === 'top_scorers') {
+      return PosterGenerator.openTopScorersPoster(leagueCode);
+    }
+
     const roundEl = document.getElementById('posterRoundSelect');
     const roundNumber = roundEl ? parseInt(roundEl.value, 10) : (this.state.posterRound || this.state.league?.current_round || 1);
 

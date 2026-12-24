@@ -2029,7 +2029,7 @@ async function runTests() {
     const bracketJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'playoffBracket.js'), 'utf8');
     assert(standingsJs.includes("App.openPlayoffs('UCL')") && standingsJs.includes("App.openPlayoffs('CHALLENGE')"), 'ChL/Chellenj bannerlari to‘g‘ridan-to‘g‘ri Pley-off setkasini ochishi shart');
     assert(bracketJs.includes('btnBracketCompactRules') && bracketJs.includes('openCompactRulesModal'), 'Setka ichida ixcham ⓘ Qoidalar tugmasi va 4 blokli modal bo‘lishi shart');
-    assert(indexHtml.includes('css/motion.css?v=20261221_39') && indexHtml.includes('js/sound.js?v=20261221_39') && indexHtml.includes('js/motion.js?v=20261221_39'), 'index.html sound.js va motion.css/js ni v39 cache-buster bilan ulashi shart');
+    assert(/css\/motion\.css\?v=\d+_\d+/.test(indexHtml) && /js\/sound\.js\?v=\d+_\d+/.test(indexHtml) && /js\/motion\.js\?v=\d+_\d+/.test(indexHtml), 'index.html sound.js va motion.css/js ni cache-buster bilan ulashi shart');
     assert(uiJs.includes('decoding="async"') && uiJs.includes('loading="lazy"') && uiJs.includes('withButtonLock') && uiJs.includes('scoreBoardPillHtml') && uiJs.includes('compressImage'), 'ui.js lazy+async rasmlar, withButtonLock, scoreBoardPillHtml va compressImage ga ega bo‘lishi shart');
     assert(serverIndexJs.includes("maxAge: '7d'") && serverIndexJs.includes("max-age=604800"), 'server/index.js statik klub rasmlari uchun 7 kunlik kesh o‘rnatishi shart');
     console.log('✅ Test 38: 0 HapticFeedback, 0 blur, directional slide, direct Playoffs + compact Qoidalar, TV-Broadcast scoreboard va 7d kesh tasdiqlandi');
@@ -2706,6 +2706,112 @@ async function runTests() {
     assert(botSrc.includes('translateTextWithGemini(text, targetLang'), 'Admin Support Ticket javobi avtomatik tarjima qilinishi shart');
     assert(botSrc.includes('safeLogSupportChat('), 'bot.js barcha O‘yinchi <-> AI yozishmalarini support_chat_logs ga saqlashi shart');
     console.log('✅ Test 42: Admin Boss AI mutlaq ustuvorligi, ChL/Chellenj to‘liq tahlili, spam-filtr, ovoz/rasm uzatish, support_chat_logs tarixi va ikki tomonlama avto-tarjimon tasdiqlandi');
+  }
+
+  // TEST 43: Ticket Reply Guard (ichki buyruq o‘yinchiga ketmasligi), Deterministic Media/Chat Router
+  //          (haqiqiy sendVoice + extraMediaToSend + eski murojaat rost javobi) & 3 ta yangi HD 1080x1350 Poster
+  {
+    const fsMod = require('fs');
+    const path = require('path');
+    const realDbModule = require('../server/db');
+    const adminAiSvc = require('../server/services/adminAiService');
+    const supportAiSvc = require('../server/services/supportAiService');
+
+    // 43.1 — Reply Guard: internal commands MUST be detected and NEVER forwarded to players!
+    assert.strictEqual(adminAiSvc.isAdminInternalTicketCommand('ovozini tashlab ber'), true);
+    assert.strictEqual(adminAiSvc.isAdminInternalTicketCommand("rasmini ko'rsat"), true);
+    assert.strictEqual(adminAiSvc.isAdminInternalTicketCommand('yozishmalarini tashla'), true);
+    assert.strictEqual(adminAiSvc.isAdminInternalTicketCommand('tarjima qil'), true);
+    assert.strictEqual(adminAiSvc.isAdminInternalTicketCommand('blokla'), true);
+    assert.strictEqual(adminAiSvc.isAdminInternalTicketCommand('Hisobingiz 3:1 qilib tasdiqlandi, omad!'), false);
+
+    // Reply on ticket WITH stored voice -> directly returns mediaToSend without Gemini!
+    const existingVoiceTk = db.prepare("SELECT * FROM support_tickets WHERE media_file_id = 'VOICE_FILE_ID_TEST_42' LIMIT 1").get();
+    assert(existingVoiceTk, 'Oldingi testdan voice ticket mavjud bo‘lishi shart');
+    const replyMediaRes = await adminAiSvc.askAdminBossAi('6876312568', 'ovozini tashlab ber', {
+      dbRef: db,
+      repliedTicket: existingVoiceTk,
+      skipGemini: true
+    });
+    assert.strictEqual(replyMediaRes.handled, true);
+    assert.strictEqual(replyMediaRes.mediaToSend?.type, 'voice');
+    assert.strictEqual(replyMediaRes.mediaToSend?.fileId, 'VOICE_FILE_ID_TEST_42');
+
+    // Reply on OLD ticket WITHOUT stored media_file_id -> honest message (NEVER LLM hallucination!)
+    const oldTicketNoMedia = supportAiSvc.createSupportTicket({
+      telegramId: '95222',
+      username: 'old_player',
+      playerName: 'OldUser',
+      clubName: 'Roma',
+      leagueCode: 'C',
+      userMessage: '[Ovozli xabar: 8s]',
+      aiSummary: 'Eski murojaat',
+      mediaFileId: '',
+      mediaType: '',
+      detectedLang: 'uz',
+      translatedUz: '',
+      dbRef: db
+    });
+    const oldMissingRes = await adminAiSvc.askAdminBossAi('6876312568', 'ovozini tashlab ber', {
+      dbRef: db,
+      repliedTicket: oldTicketNoMedia,
+      skipGemini: true
+    });
+    assert.strictEqual(oldMissingRes.handled, true);
+    assert.strictEqual(oldMissingRes.mediaNotFound, true);
+    assert(oldMissingRes.htmlReply.includes('bazada saqlanmagan (yangilanishdan oldin kelgan)'), 'Eski murojaatda rost va aniq xabar qaytishi shart');
+    assert(!/matnli\s*ai|yuboryapman/i.test(oldMissingRes.htmlReply), 'AI yolg‘on gapirmasligi shart');
+
+    // Chat history for @br_player -> returns formatted chat card AND extraMediaToSend with real voice file!
+    const chatWithMediaRes = await adminAiSvc.askAdminBossAi('6876312568', '@br_player nima yozdi, yozishmalarini tashla', {
+      dbRef: db,
+      skipGemini: true
+    });
+    assert.strictEqual(chatWithMediaRes.handled, true);
+    assert.strictEqual(chatWithMediaRes.actionType, 'view_chat_history');
+    assert(chatWithMediaRes.htmlReply.includes('@br_player') && chatWithMediaRes.htmlReply.includes('Aguarde'), 'Chat kartasida o‘yinchi yozishmalari bo‘lishi shart');
+    assert(Array.isArray(chatWithMediaRes.extraMediaToSend) && chatWithMediaRes.extraMediaToSend.some(m => m.fileId === 'VOICE_FILE_ID_TEST_42'), 'Chat tarixi so‘ralganda suhbatdagi ovoz fayli ham ketidan yuborilishi shart');
+
+    // updateSupportChatLogTranslation works cleanly
+    const logCreated = realDbModule.logSupportChatMessage({
+      telegramId: '95333',
+      username: 'voice_first',
+      playerName: 'VoiceFirst',
+      role: 'user',
+      messageType: 'voice',
+      text: '[Ovozli xabar: 5s]',
+      translatedUz: '',
+      mediaFileId: 'VOICE_IMMEDIATE_5S',
+      dbRef: db
+    });
+    const logUpdated = realDbModule.updateSupportChatLogTranslation(logCreated.id, { translatedUz: 'Salom admin, yordam kerak', dbRef: db });
+    assert.strictEqual(logUpdated?.translated_uz, 'Salom admin, yordam kerak');
+
+    // Verify bot.js mandatory media logging + reply guard + extraMediaToSend delivery
+    const botSrc = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'bot.js'), 'utf8');
+    assert(botSrc.includes('isAdminInternalTicketCommand(text)') && botSrc.includes('repliedTicketContext = ticket'), 'bot.js murojaat reply ichki buyruqlarini o‘yinchiga yuborishdan to‘sishi shart');
+    assert(botSrc.includes('bossRes.extraMediaToSend') && botSrc.includes('sendMediaItemToAdminChat'), 'deliverAdminBossReply chat tarixidagi barcha ovoz/rasmlarni haqiqiy sendVoice/sendPhoto bilan yuborishi shart');
+    assert(botSrc.includes('MANDATORY PERSISTENCE (Section 1.1)') && botSrc.includes('updateSupportChatLogTranslation'), 'bot.js har bir ovoz va rasmni darhol support_chat_logs ga saqlashi shart');
+
+    // 43.2 — Kanal Posteri: 3 new HD 1080x1350 Posters (ChL, Challenge, Top Scorers)
+    const posterJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'posterGenerator.js'), 'utf8');
+    const adminJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'adminView.js'), 'utf8');
+    const apiJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'api.js'), 'utf8');
+    const indexHtml = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+
+    assert(posterJs.includes('openPlayoffPoster(') && posterJs.includes('renderPlayoffCanvas(') && posterJs.includes('detectActivePlayoffStage('), 'PosterGenerator ChL & Chellenj pley-off poster metodlariga ega bo‘lishi shart');
+    assert(posterJs.includes('openTopScorersPoster(') && posterJs.includes('renderTopScorersCanvas('), 'PosterGenerator To‘purarlar (Oltin Butsa) poster metodlariga ega bo‘lishi shart');
+    assert(posterJs.includes('CHEMPIONLAR LIGASI') && posterJs.includes('CHELLENJ LIGA') && posterJs.includes('TO‘PURARLAR'), '3 ta yangi poster sarlavhalari to‘g‘ri bo‘lishi shart');
+    assert(posterJs.includes("canvas.toDataURL('image/jpeg', 0.88)"), 'Barcha posterlar image/jpeg 0.88 bilan tez yuborilishi shart');
+    assert(!/10\s*000|20\s*000|29\s*000|49\s*000/.test(posterJs), 'posterGenerator.js da VIP narxlari bo‘lmasligi shart');
+    assert(!/HapticFeedback|backdrop-filter|filter:\s*blur/i.test(posterJs), 'posterGenerator.js da blur yoki HapticFeedback bo‘lmasligi shart');
+
+    assert(adminJs.includes('btnPosterTypeTopScorers') && adminJs.includes('btnPosterTypeUcl') && adminJs.includes('btnPosterTypeChallenge'), 'AdminView Kanal Posteri bo‘limida 3 ta yangi poster tugmasi bo‘lishi shart');
+    assert(adminJs.includes('posterPlayoffStageSelect') && adminJs.includes("PosterGenerator.openPlayoffPoster('UCL'") && adminJs.includes("PosterGenerator.openPlayoffPoster('CHALLENGE'") && adminJs.includes('PosterGenerator.openTopScorersPoster(leagueCode)'), 'AdminView 3 ta yangi posterni to‘g‘ri chaqirishi shart');
+    assert(apiJs.includes('getPlayoffs(type') && apiJs.includes('/api/playoffs/'), 'api.js GET /api/playoffs/:type metodiga ega bo‘lishi shart');
+    assert(indexHtml.includes('posterGenerator.js?v=20261224_40') && indexHtml.includes('adminView.js?v=20261224_40'), 'index.html cache-buster versiyasi yangilangan bo‘lishi shart');
+
+    console.log('✅ Test 43: Murojaat Reply himoyasi, haqiqiy sendVoice/chat tarixi routeri va 3 ta HD 1080×1350 (ChL, Chellenj, To‘purarlar) poster tasdiqlandi');
   }
 
   console.log('\n==========================================');

@@ -58,6 +58,7 @@ const {
 } = require('./services/supportAiService');
 const { handleLearningReportAdminReply } = require('./services/aiLearningService');
 const {
+  isAdminInternalTicketCommand,
   detectAdminBossIntent,
   planAdminBossAction,
   askAdminBossAi,
@@ -742,45 +743,57 @@ function initBot() {
         translatedUz,
         mediaFileId
       });
-      if (saved) scheduleNeonSync('support_chat_logs');
-    } catch (e) {}
+      if (saved) scheduleNeonSync('chat_log');
+      return saved;
+    } catch (e) {
+      return null;
+    }
   }
 
-  // Helper: Deliver an Admin Boss AI response (text, confirmation buttons, or voice/photo media)
+  async function sendMediaItemToAdminChat(ctx, mediaItem) {
+    if (!mediaItem || !mediaItem.fileId) return false;
+    const { type, fileId, caption } = mediaItem;
+    const safeCap = String(caption || '').slice(0, 1020);
+    try {
+      if (type === 'photo') {
+        await ctx.telegram.sendPhoto(ctx.chat.id, fileId, {
+          caption: safeCap || undefined,
+          parse_mode: 'HTML'
+        });
+      } else {
+        await ctx.telegram.sendVoice(ctx.chat.id, fileId, {
+          caption: safeCap || undefined,
+          parse_mode: 'HTML'
+        });
+      }
+      return true;
+    } catch (mediaErr) {
+      try {
+        if (type === 'photo') {
+          await ctx.telegram.sendPhoto(ctx.chat.id, fileId, { caption: safeCap.replace(/<[^>]+>/g, '').slice(0, 1020) });
+        } else {
+          await ctx.telegram.sendVoice(ctx.chat.id, fileId, { caption: safeCap.replace(/<[^>]+>/g, '').slice(0, 1020) });
+        }
+        return true;
+      } catch (fallbackMediaErr) {
+        await ctx.reply(
+          `⚠️ Media faylni yuborishda xatolik: ${escapeHtml(fallbackMediaErr.message)}\n\n${safeCap}`,
+          { parse_mode: 'HTML', disable_web_page_preview: true }
+        ).catch(() => {});
+        return false;
+      }
+    }
+  }
+
+  // Helper: Deliver an Admin Boss AI response (text, confirmation buttons, primary voice/photo, and extra chat media!)
   async function deliverAdminBossReply(ctx, bossRes) {
     if (!bossRes) return;
     if (bossRes.mediaToSend && bossRes.mediaToSend.fileId) {
-      const { type, fileId, caption } = bossRes.mediaToSend;
-      const safeCap = String(caption || bossRes.htmlReply || '').slice(0, 1020);
-      try {
-        if (type === 'photo') {
-          await ctx.telegram.sendPhoto(ctx.chat.id, fileId, {
-            caption: safeCap || undefined,
-            parse_mode: 'HTML'
-          });
-        } else {
-          await ctx.telegram.sendVoice(ctx.chat.id, fileId, {
-            caption: safeCap || undefined,
-            parse_mode: 'HTML'
-          });
-        }
-        return;
-      } catch (mediaErr) {
-        try {
-          if (type === 'photo') {
-            await ctx.telegram.sendPhoto(ctx.chat.id, fileId, { caption: safeCap.replace(/<[^>]+>/g, '').slice(0, 1020) });
-          } else {
-            await ctx.telegram.sendVoice(ctx.chat.id, fileId, { caption: safeCap.replace(/<[^>]+>/g, '').slice(0, 1020) });
-          }
-          return;
-        } catch (fallbackMediaErr) {
-          await ctx.reply(
-            `⚠️ Media faylni yuborishda xatolik: ${escapeHtml(fallbackMediaErr.message)}\n\n${safeCap}`,
-            { parse_mode: 'HTML', disable_web_page_preview: true }
-          ).catch(() => {});
-          return;
-        }
-      }
+      await sendMediaItemToAdminChat(ctx, {
+        ...bossRes.mediaToSend,
+        caption: bossRes.mediaToSend.caption || bossRes.htmlReply || ''
+      });
+      return;
     }
 
     const markup = bossRes.requiresConfirm && bossRes.pendingToken
@@ -804,6 +817,13 @@ function initBot() {
         disable_web_page_preview: true,
         reply_markup: markup
       }).catch(() => {});
+    }
+
+    // If chat history also contains voice/photo files, send each real media file right after the transcript!
+    if (Array.isArray(bossRes.extraMediaToSend) && bossRes.extraMediaToSend.length > 0) {
+      for (const item of bossRes.extraMediaToSend) {
+        await sendMediaItemToAdminChat(ctx, item);
+      }
     }
   }
 
@@ -1865,93 +1885,101 @@ function initBot() {
       if (isPrivate && isBotAdmin(fromId)) {
         const msgCaption = String(ctx.message?.caption || '').trim();
         const isSlashCmd = text.startsWith('/') || /^\/set_guide_video(\s|@|$)/i.test(msgCaption);
+        let repliedTicketContext = null;
 
-        // 1. Admin Reply to a Support Ticket alert -> Two-way Auto-Translate & forward directly to player
+        // 1. Admin Reply to a Support Ticket alert:
+        //    CRITICAL REPLY GUARD (Section 1.2): If admin's reply is an internal command
+        //    ("ovozini tashlab ber", "rasmini ko'rsat", "yozishmalarini tashla", "tarjima qil", "blokla", etc.)
+        //    NEVER send it to the player! Pass it directly to Admin Boss Media/Chat handler with `repliedTicket`!
         if (ctx.message?.reply_to_message && !isSlashCmd) {
           const replied = ctx.message.reply_to_message;
           const ticket = findTicketByAdminReply(ctx.chat.id, replied.message_id, replied.text || replied.caption || '');
           if (ticket && /^\d+$/.test(String(ticket.telegram_id))) {
-            const fallbackPlayerLang = getUserLang(db, ticket.telegram_id);
-            const targetLang = (ticket.detected_lang && ticket.detected_lang !== 'uz')
-              ? String(ticket.detected_lang).trim().toLowerCase()
-              : fallbackPlayerLang;
-            const uiLang = ['uz', 'en', 'pt'].includes(targetLang) ? targetLang : 'en';
-            const header = pickLang(
-              uiLang,
-              `💬 <b>Admin javobi (#${ticket.id}):</b>`,
-              `💬 <b>Admin reply (#${ticket.id}):</b>`,
-              `💬 <b>Resposta do Admin (#${ticket.id}):</b>`
-            );
+            if (text && isAdminInternalTicketCommand(text)) {
+              repliedTicketContext = ticket;
+            } else {
+              const fallbackPlayerLang = getUserLang(db, ticket.telegram_id);
+              const targetLang = (ticket.detected_lang && ticket.detected_lang !== 'uz')
+                ? String(ticket.detected_lang).trim().toLowerCase()
+                : fallbackPlayerLang;
+              const uiLang = ['uz', 'en', 'pt'].includes(targetLang) ? targetLang : 'en';
+              const header = pickLang(
+                uiLang,
+                `💬 <b>Admin javobi (#${ticket.id}):</b>`,
+                `💬 <b>Admin reply (#${ticket.id}):</b>`,
+                `💬 <b>Resposta do Admin (#${ticket.id}):</b>`
+              );
 
-            try {
-              let translatedOut = '';
-              let didTranslate = false;
-              if (text) {
-                let outgoingText = text;
-                if (targetLang && targetLang !== 'uz') {
-                  const tr = await translateTextWithGemini(text, targetLang, { sourceLang: 'uz' });
-                  if (tr && tr.translated) {
-                    outgoingText = tr.translated;
-                    translatedOut = tr.translated;
-                    didTranslate = Boolean(tr.didTranslate);
-                  }
-                }
-                await ctx.telegram.sendMessage(
-                  ticket.telegram_id,
-                  `${header}\n\n${escapeHtml(outgoingText)}`,
-                  {
-                    parse_mode: 'HTML',
-                    reply_markup: {
-                      inline_keyboard: [[createAppButton(t(uiLang, 'bot.openAppBtn'), config.miniAppUrl)]]
+              try {
+                let translatedOut = '';
+                let didTranslate = false;
+                if (text) {
+                  let outgoingText = text;
+                  if (targetLang && targetLang !== 'uz') {
+                    const tr = await translateTextWithGemini(text, targetLang, { sourceLang: 'uz' });
+                    if (tr && tr.translated) {
+                      outgoingText = tr.translated;
+                      translatedOut = tr.translated;
+                      didTranslate = Boolean(tr.didTranslate);
                     }
                   }
-                );
-                safeLogSupportChat({
-                  telegramId: ticket.telegram_id,
-                  username: ticket.username || '',
-                  playerName: ticket.player_name || '',
-                  role: 'assistant',
-                  messageType: 'text',
-                  text: `[Admin javobi #${ticket.id}] ${outgoingText}`,
-                  translatedUz: didTranslate ? text : ''
-                });
-              } else {
-                await ctx.telegram.sendMessage(ticket.telegram_id, header, { parse_mode: 'HTML' });
-                if (msgCaption && targetLang && targetLang !== 'uz') {
-                  const tr = await translateTextWithGemini(msgCaption, targetLang, { sourceLang: 'uz' });
-                  if (tr && tr.didTranslate && tr.translated) {
-                    didTranslate = true;
-                    translatedOut = tr.translated;
-                    await ctx.telegram.sendMessage(ticket.telegram_id, escapeHtml(tr.translated), { parse_mode: 'HTML' }).catch(() => {});
+                  await ctx.telegram.sendMessage(
+                    ticket.telegram_id,
+                    `${header}\n\n${escapeHtml(outgoingText)}`,
+                    {
+                      parse_mode: 'HTML',
+                      reply_markup: {
+                        inline_keyboard: [[createAppButton(t(uiLang, 'bot.openAppBtn'), config.miniAppUrl)]]
+                      }
+                    }
+                  );
+                  safeLogSupportChat({
+                    telegramId: ticket.telegram_id,
+                    username: ticket.username || '',
+                    playerName: ticket.player_name || '',
+                    role: 'assistant',
+                    messageType: 'text',
+                    text: `[Admin javobi #${ticket.id}] ${outgoingText}`,
+                    translatedUz: didTranslate ? text : ''
+                  });
+                } else {
+                  await ctx.telegram.sendMessage(ticket.telegram_id, header, { parse_mode: 'HTML' });
+                  if (msgCaption && targetLang && targetLang !== 'uz') {
+                    const tr = await translateTextWithGemini(msgCaption, targetLang, { sourceLang: 'uz' });
+                    if (tr && tr.didTranslate && tr.translated) {
+                      didTranslate = true;
+                      translatedOut = tr.translated;
+                      await ctx.telegram.sendMessage(ticket.telegram_id, escapeHtml(tr.translated), { parse_mode: 'HTML' }).catch(() => {});
+                    }
                   }
+                  await ctx.telegram.copyMessage(ticket.telegram_id, ctx.chat.id, ctx.message.message_id);
+                  safeLogSupportChat({
+                    telegramId: ticket.telegram_id,
+                    username: ticket.username || '',
+                    playerName: ticket.player_name || '',
+                    role: 'assistant',
+                    messageType: ctx.message?.voice ? 'voice' : (ctx.message?.photo ? 'photo' : 'text'),
+                    text: `[Admin media javobi #${ticket.id}] ${msgCaption || ''}`.trim(),
+                    translatedUz: msgCaption || ''
+                  });
                 }
-                await ctx.telegram.copyMessage(ticket.telegram_id, ctx.chat.id, ctx.message.message_id);
-                safeLogSupportChat({
-                  telegramId: ticket.telegram_id,
-                  username: ticket.username || '',
-                  playerName: ticket.player_name || '',
-                  role: 'assistant',
-                  messageType: ctx.message?.voice ? 'voice' : (ctx.message?.photo ? 'photo' : 'text'),
-                  text: `[Admin media javobi #${ticket.id}] ${msgCaption || ''}`.trim(),
-                  translatedUz: msgCaption || ''
-                });
+                markTicketAnswered(ticket.id);
+                const transConfirm = didTranslate && translatedOut
+                  ? `\n🌐 <b>${escapeHtml(targetLang.toUpperCase())} tiliga avtomatik tarjima qilinib yuborildi:</b>\n<i>${escapeHtml(translatedOut.slice(0, 800))}</i>`
+                  : '';
+                await ctx.reply(
+                  `✅ Javobingiz <b>#${ticket.id}</b> murojaat egasiga (${escapeHtml(ticket.club_name || ticket.player_name || ticket.telegram_id)}) yuborildi.${transConfirm}`,
+                  { parse_mode: 'HTML', reply_to_message_id: ctx.message.message_id }
+                );
+              } catch (fwdErr) {
+                await ctx.reply(`⚠️ O'yinchiga javob yuborib bo'lmadi: ${escapeHtml(fwdErr.message)}`, { parse_mode: 'HTML' });
               }
-              markTicketAnswered(ticket.id);
-              const transConfirm = didTranslate && translatedOut
-                ? `\n🌐 <b>${escapeHtml(targetLang.toUpperCase())} tiliga avtomatik tarjima qilinib yuborildi:</b>\n<i>${escapeHtml(translatedOut.slice(0, 800))}</i>`
-                : '';
-              await ctx.reply(
-                `✅ Javobingiz <b>#${ticket.id}</b> murojaat egasiga (${escapeHtml(ticket.club_name || ticket.player_name || ticket.telegram_id)}) yuborildi.${transConfirm}`,
-                { parse_mode: 'HTML', reply_to_message_id: ctx.message.message_id }
-              );
-            } catch (fwdErr) {
-              await ctx.reply(`⚠️ O'yinchiga javob yuborib bo'lmadi: ${escapeHtml(fwdErr.message)}`, { parse_mode: 'HTML' });
+              return;
             }
-            return;
           }
 
           // 2. Admin Reply to 21:00 Daily AI Learning Report -> Automatically delete unwanted facts!
-          if (text) {
+          if (!repliedTicketContext && text) {
             const repDel = handleLearningReportAdminReply(text, replied.text || replied.caption || '', {
               adminChatId: String(ctx.chat.id),
               repliedMsgId: replied.message_id
@@ -2033,7 +2061,8 @@ function initBot() {
               imageBase64: imageBase64 || undefined,
               imageMimeType,
               audioBase64: audioBase64 || undefined,
-              audioMimeType
+              audioMimeType,
+              repliedTicket: repliedTicketContext || undefined
             });
             await deliverAdminBossReply(ctx, bossRes);
           }
@@ -2299,6 +2328,20 @@ function initBot() {
       const voice = ctx.message?.voice;
       if (!voice || !voice.file_id) return;
 
+      // MANDATORY PERSISTENCE (Section 1.1): Save every player's voice `file_id` to `support_chat_logs`
+      // IMMEDIATELY regardless of duration, ticket status, or Gemini availability!
+      const initialVoiceLabel = `[Ovozli xabar: ${Number(voice.duration || 0)}s]`;
+      const savedVoiceLog = safeLogSupportChat({
+        telegramId: fromId,
+        username: ctx.from?.username || '',
+        playerName: ctx.from?.first_name || '',
+        role: 'user',
+        messageType: 'voice',
+        text: initialVoiceLabel,
+        translatedUz: '',
+        mediaFileId: voice.file_id
+      });
+
       if (Number(voice.duration || 0) > MAX_SUPPORT_VOICE_SECONDS) {
         await ctx.reply(
           pickLang(
@@ -2339,17 +2382,27 @@ function initBot() {
       sSess.escalatedTicketId = null;
       sSess.updatedAt = Date.now();
 
-      // Log voice message + Uzbek transcript + AI reply into `support_chat_logs` (Section 5)
-      safeLogSupportChat({
-        telegramId: fromId,
-        username: ctx.from?.username || '',
-        playerName: ctx.from?.first_name || '',
-        role: 'user',
-        messageType: 'voice',
-        text: voiceLabel,
-        translatedUz: voiceTransUz,
-        mediaFileId: voice.file_id
-      });
+      // Update saved voice log with Gemini transcription/translation + save AI reply
+      if (savedVoiceLog && savedVoiceLog.id) {
+        if (voiceTransUz) {
+          db.updateSupportChatLogTranslation(savedVoiceLog.id, {
+            text: voiceTransUz || voiceLabel,
+            translatedUz: voiceTransUz
+          });
+          scheduleNeonSync('chat_log');
+        }
+      } else {
+        safeLogSupportChat({
+          telegramId: fromId,
+          username: ctx.from?.username || '',
+          playerName: ctx.from?.first_name || '',
+          role: 'user',
+          messageType: 'voice',
+          text: voiceTransUz || voiceLabel,
+          translatedUz: voiceTransUz,
+          mediaFileId: voice.file_id
+        });
+      }
       safeLogSupportChat({
         telegramId: fromId,
         username: ctx.from?.username || '',
@@ -3261,12 +3314,28 @@ function initBot() {
     const telegramId = String(ctx.from.id);
     if (isBotAdmin(telegramId)) return;
 
+    const incomingPhotoCaption = String(ctx.message?.caption || '').trim();
+    const allPhotos = Array.isArray(ctx.message?.photo) ? ctx.message.photo : [];
+    const largestIncomingPhoto = allPhotos.length > 0 ? allPhotos[allPhotos.length - 1] : null;
+
+    // MANDATORY PERSISTENCE (Section 1.1): Save every player's photo `file_id` to `support_chat_logs`
+    // IMMEDIATELY regardless of whether a support ticket is opened or OCR/Vision runs!
+    const savedPhotoLog = largestIncomingPhoto?.file_id ? safeLogSupportChat({
+      telegramId,
+      username: ctx.from?.username || '',
+      playerName: ctx.from?.first_name || '',
+      role: 'user',
+      messageType: 'photo',
+      text: incomingPhotoCaption || '[Skrinshot yuborildi]',
+      translatedUz: '',
+      mediaFileId: largestIncomingPhoto.file_id
+    }) : null;
+
     // Smart Always-On Router for photos sent in private DM:
     // Activates whenever user has an active support session OR sent a caption with the photo (works without clicking /start or Support button!)
     // 1) Explicit score in caption (e.g. "3-1", "2:0", "yutdim 4-2") OR awaitingScoreScreenshot / active pendingScoreFlow -> AI Score Submission flow
     // 2) Otherwise (Telegram chat screenshot, dispute/complaint, "raqib yozmayapti", "internet uzildi", "svet o'chdi",
     //    accidental reject, or question caption) -> Gemini Vision Multimodal Live Admin Judge!
-    const incomingPhotoCaption = String(ctx.message?.caption || '').trim();
     if (ctx.chat?.type === 'private' && (supportSessions.has(telegramId) || incomingPhotoCaption.length > 0)) {
       if (db.upsertBotUser(ctx.from)) {
         scheduleNeonSync('dm_photo_upsert_user');
@@ -3372,17 +3441,24 @@ function initBot() {
           sSess.escalatedTicketId = null;
           sSess.updatedAt = Date.now();
 
-          // Log photo + AI Judge reply into `support_chat_logs` (Section 5)
-          safeLogSupportChat({
-            telegramId,
-            username: ctx.from?.username || '',
-            playerName: ctx.from?.first_name || '',
-            role: 'user',
-            messageType: 'photo',
-            text: caption || '[Skrinshot yuborildi]',
-            translatedUz: aiRes.translatedUz || '',
-            mediaFileId: dl.fileId
-          });
+          // Update saved photo log with Uzbek translation (avoid duplicate user row!) + save AI Judge reply
+          if (savedPhotoLog && savedPhotoLog.id) {
+            if (aiRes.translatedUz) {
+              db.updateSupportChatLogTranslation(savedPhotoLog.id, { translatedUz: aiRes.translatedUz });
+              scheduleNeonSync('chat_log');
+            }
+          } else {
+            safeLogSupportChat({
+              telegramId,
+              username: ctx.from?.username || '',
+              playerName: ctx.from?.first_name || '',
+              role: 'user',
+              messageType: 'photo',
+              text: caption || '[Skrinshot yuborildi]',
+              translatedUz: aiRes.translatedUz || '',
+              mediaFileId: dl.fileId
+            });
+          }
           safeLogSupportChat({
             telegramId,
             username: ctx.from?.username || '',

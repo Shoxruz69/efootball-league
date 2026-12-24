@@ -1280,6 +1280,27 @@ function logSupportChatMessage({
   }
 }
 
+function updateSupportChatLogTranslation(logId, { text = null, translatedUz = null, dbRef = null } = {}) {
+  const database = dbRef || db;
+  try {
+    const id = parseInt(logId, 10);
+    if (!Number.isFinite(id) || id <= 0) return null;
+    const existing = database.prepare('SELECT * FROM support_chat_logs WHERE id = ?').get(id);
+    if (!existing) return null;
+    const nextText = text !== null && text !== undefined
+      ? stripVipPricesForStorage(String(text)).slice(0, 2000)
+      : existing.text;
+    const nextTrans = translatedUz !== null && translatedUz !== undefined
+      ? stripVipPricesForStorage(String(translatedUz)).slice(0, 2000)
+      : existing.translated_uz;
+    database.prepare('UPDATE support_chat_logs SET text = ?, translated_uz = ? WHERE id = ?')
+      .run(nextText, nextTrans, id);
+    return database.prepare('SELECT * FROM support_chat_logs WHERE id = ?').get(id) || null;
+  } catch (e) {
+    return null;
+  }
+}
+
 function getSupportChatHistory({ telegramId = null, username = null, limit = 20, newestFirst = false, dbRef = null } = {}) {
   const database = dbRef || db;
   try {
@@ -1343,6 +1364,7 @@ db.logSystemError = logSystemError;
 db.logCommunityMessage = logCommunityMessage;
 db.pruneOldCommunityMessages = pruneOldCommunityMessages;
 db.logSupportChatMessage = logSupportChatMessage;
+db.updateSupportChatLogTranslation = updateSupportChatLogTranslation;
 db.getSupportChatHistory = getSupportChatHistory;
 db.pruneOldSupportChatLogs = pruneOldSupportChatLogs;
 db.listAiSkills = listAiSkills;

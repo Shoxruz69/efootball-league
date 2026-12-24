@@ -451,6 +451,9 @@ const API = {
   getPlayoffBracket(type = 'UCL') {
     return this.request(`/api/brackets/${encodeURIComponent(type)}`);
   },
+  getPlayoffs(type = 'UCL') {
+    return this.request(`/api/playoffs/${encodeURIComponent(type)}`);
+  },
   patchBracket(type = 'UCL', data = {}) {
     return this.request(`/api/brackets/${encodeURIComponent(type)}`, {
       method: 'PATCH',

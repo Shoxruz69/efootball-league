@@ -107,6 +107,19 @@ function safeInvalidateAiCache() {
 }
 
 /**
+ * Detect whether an admin's Reply to a `#ticket` alert is actually an INTERNAL admin command
+ * (e.g. "ovozini tashlab ber", "rasmini ko'rsat", "yozishmalarini tashla", "tarjima qil", "blokla")
+ * that must NEVER be forwarded to the player!
+ */
+const ADMIN_INTERNAL_TICKET_CMD_REGEX = /(ovoz|golos|audio|voice|rasm|skrinshot|screenshot|photo|chat|yozishma|tarix|tarjima\s*qil|blokla|tashla|yubor\s*menga|menga\s*yubor|ko['‘’`]?rsat)/i;
+
+function isAdminInternalTicketCommand(rawText = '') {
+  const s = String(rawText || '').trim();
+  if (!s) return false;
+  return ADMIN_INTERNAL_TICKET_CMD_REGEX.test(s);
+}
+
+/**
  * Detect whether a private DM from an admin is an operational Boss AI / Skill command.
  */
 function detectAdminBossIntent(rawText = '') {
@@ -127,10 +140,10 @@ function detectAdminBossIntent(rawText = '') {
     /\b([a-f]\s*liga(?:da|ning)?\s+.*\d{1,2}\s*[:\-–]\s*\d{1,2}|hisob(?:ni|ini)?\s*(?:o['’`]?zgartir|yoz|qo['’`]?y|qil)|texnik\s*(?:g['’`]?alaba|mag['’`]?lubiyat|win)\s*(?:yoz|ber|qo['’`]?y|qil)|3\s*[:\-]\s*0\s*(?:yoz|ber|qo['’`]?y|qil))/i,
     // Penalty & vacate slot
     /\b(jarima\s*(?:ber|yoz|qo['’`]?y|ayir)|-\s*\d+\s*ochko\s*(?:ayir|ber|jarima)|slot(?:ni|ini)?\s*bo['’`]?shat|o['’`]?rnini\s*bo['’`]?shat|bo['’`]?shatib\s*qo['’`]?y|bo['’`]?shat\b)/i,
-    // Ticket media retrieval (`13-murojaatning ovozini tashlab ber`, `oxirgi ovozli xabarni yubor`)
-    /\b(murojaat(?:ning|ni)?\s*(?:ovoz|golos|audio|rasm|skrinshot)|(?:ovoz(?:ini|li\s*xabar(?:ni)?)|golos(?:ini|ni)?|rasm(?:ini)?|skrinshot(?:ini)?)\s*(?:tashla(?:b\s*ber)?|yubor(?:ib\s*ber)?|ber|ko['’`]?rsat))\b/i,
-    // Support chat history & recent tickets (`oxirgi yozishmalar`, `@user bilan AI nima gaplashdi`)
-    /\b(oxirgi\s*(?:yozishmalar|chatlar|murojaatlar)|yozishmalar\s*tarixi|chat\s*tarixi|bilan\s*ai\s*nima\s*gaplash|murojaat\s*tarixi|kimlar\s*gaplashdi|ai\s*yozishmalar)\b/i
+    // Ticket media retrieval (voice / photo / screenshot) — deterministic, never falls to LLM
+    /(ovoz|golos|audio|voice|rasm|skrinshot|screenshot|photo).*(tashla|yubor|ber|ko['‘’`]?rsat|och|eshit|qani|olay)|(tashla|yubor|ko['‘’`]?rsat).*(ovoz|golos|audio|voice|rasm|skrinshot|screenshot|photo)|\b(ovozli\s*xabar(?:ni|ini)?|ovozini|golosini|rasmini|skrinshotini)\b/i,
+    // Support chat history & recent tickets
+    /(yozishma|chat(?:i|ini|lar|tarix)?|tarix|nima\s*(?:yoz|de|gaplash)|kimlar\s*(?:yoz|gaplash)|suhbat|oxirgi\s*murojaatlar|ochiq\s*murojaatlar|murojaatlar\s*ro['‘’`]?yxati)/i
   ];
   return patterns.some((re) => re.test(s));
 }
@@ -432,181 +445,40 @@ async function planAdminBossAction(adminId, rawText, options = {}) {
   if (!text) return { handled: false };
 
   // =========================================================================
-  // 0A. SEND TICKET / CHAT MEDIA (`send_ticket_media` — Section 4)
-  // Examples: "13-murojaatning ovozini tashlab ber", "oxirgi ovozli xabarni yubor", "@user rasmini tashla"
+  // 0. DETERMINISTIC MEDIA, CHAT HISTORY & TICKET-REPLY ROUTER (BEFORE GEMINI!)
+  // Handles:
+  //  - Voice / Photo retrieval (`ovozli xabarni tashla`, `@user ovozini yubor`, `#13 ovozini tashlab ber`,
+  //    or Admin replying to `#ticket` with `ovozini tashlab ber` / `rasmini ko'rsat`)
+  //  - Chat history (`@user nima yozdi, yozishmalarini tashla`, `oxirgi yozishmalar`, `#13 tarixi`)
+  //    + automatically attaches any voice/photo files from that chat (`extraMediaToSend`)!
+  //  - Ticket translation (`tarjima qil` replied on a `#ticket`)
+  // NEVER lets Gemini lie ("Yuboryapman..." or "Men matnli AIman")!
   // =========================================================================
-  const wantsMediaSend = /\b(ovoz(?:ini|i|li\s*xabar(?:ni|ini)?)?|golos(?:ini|ni|i)?|audio(?:sini|ni)?|rasm(?:ini|ni|i)?|skrinshot(?:ini|ni|i)?)\b/i.test(text)
-    && /\b(tashla(?:b\s*ber)?|yubor(?:ib\s*ber)?|ber|ko['’`]?rsat|och|eshit|olay)\b/i.test(text);
+  const repliedTicket = options.repliedTicket || null;
 
-  if (wantsMediaSend) {
-    const requestedType = /\b(ovoz|golos|audio|voice)\b/i.test(text)
-      ? 'voice'
-      : (/\b(rasm|skrinshot|photo|screenshot)\b/i.test(text) ? 'photo' : '');
-
-    const ticketIdMatch = text.match(/(?:murojaat\s*#?(\d+)|#(\d+)|(\d+)\s*[-–]?\s*murojaat)/i);
-    const ticketId = ticketIdMatch ? parseInt(ticketIdMatch[1] || ticketIdMatch[2] || ticketIdMatch[3], 10) : null;
-    const userMatch = text.match(/@([a-zA-Z0-9_]{3,40})/);
-    const wantedUsername = userMatch ? userMatch[1].toLowerCase() : null;
-
-    let mediaRecord = null;
-    let sourceLabel = '';
-
-    // 1. By explicit Ticket #ID
-    if (Number.isFinite(ticketId) && ticketId > 0) {
-      const tk = database.prepare('SELECT * FROM support_tickets WHERE id = ?').get(ticketId);
-      if (tk && tk.media_file_id) {
-        mediaRecord = {
-          fileId: tk.media_file_id,
-          type: tk.media_type || requestedType || 'voice',
-          username: tk.username || '',
-          playerName: tk.player_name || tk.club_name || tk.telegram_id,
-          clubName: tk.club_name || '',
-          translatedUz: tk.translated_uz || tk.ai_summary || '',
-          text: tk.user_message || '',
-          createdAt: tk.created_at || '',
-          ticketId: tk.id
-        };
-        sourceLabel = `Murojaat #${tk.id}`;
-      } else if (tk) {
-        // Fallback: look up latest media sent by that ticket's player in support_chat_logs
-        const logRow = requestedType
-          ? database.prepare("SELECT * FROM support_chat_logs WHERE telegram_id = ? AND media_file_id != '' AND message_type = ? ORDER BY id DESC LIMIT 1").get(tk.telegram_id, requestedType)
-          : database.prepare("SELECT * FROM support_chat_logs WHERE telegram_id = ? AND media_file_id != '' ORDER BY id DESC LIMIT 1").get(tk.telegram_id);
-        if (logRow && logRow.media_file_id) {
-          mediaRecord = {
-            fileId: logRow.media_file_id,
-            type: logRow.message_type || requestedType || 'voice',
-            username: logRow.username || tk.username || '',
-            playerName: logRow.player_name || tk.player_name || tk.telegram_id,
-            clubName: tk.club_name || '',
-            translatedUz: logRow.translated_uz || tk.translated_uz || '',
-            text: logRow.text || '',
-            createdAt: logRow.created_at || '',
-            ticketId: tk.id
-          };
-          sourceLabel = `Murojaat #${tk.id} (Chat tarixi)`;
-        }
-      }
+  // 0.0 Direct Translate Command on Replied Ticket ("tarjima qil")
+  if (repliedTicket && /\btarjima(?:\s*qil(?:ib\s*ber)?)?\b/i.test(text) && !/\b(ovoz|golos|audio|rasm|skrinshot|yozishma|chat|tarix)\b/i.test(text)) {
+    let translated = String(repliedTicket.translated_uz || '').trim();
+    if (!translated && repliedTicket.user_message) {
+      try {
+        const { translateTextWithGemini } = require('./supportAiService');
+        const tr = await translateTextWithGemini(repliedTicket.user_message, 'uz', { force: true, silent: true });
+        if (tr && tr.translated) translated = tr.translated;
+      } catch (e) {}
     }
-
-    // 2. By explicit @username
-    if (!mediaRecord && wantedUsername) {
-      const tk = requestedType
-        ? database.prepare("SELECT * FROM support_tickets WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? AND media_file_id != '' AND media_type = ? ORDER BY id DESC LIMIT 1").get(wantedUsername, requestedType)
-        : database.prepare("SELECT * FROM support_tickets WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? AND media_file_id != '' ORDER BY id DESC LIMIT 1").get(wantedUsername);
-      if (tk && tk.media_file_id) {
-        mediaRecord = {
-          fileId: tk.media_file_id,
-          type: tk.media_type || requestedType || 'voice',
-          username: tk.username || wantedUsername,
-          playerName: tk.player_name || tk.club_name || wantedUsername,
-          clubName: tk.club_name || '',
-          translatedUz: tk.translated_uz || tk.ai_summary || '',
-          text: tk.user_message || '',
-          createdAt: tk.created_at || '',
-          ticketId: tk.id
-        };
-        sourceLabel = `Murojaat #${tk.id}`;
-      } else {
-        const logRow = requestedType
-          ? database.prepare("SELECT * FROM support_chat_logs WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? AND media_file_id != '' AND message_type = ? ORDER BY id DESC LIMIT 1").get(wantedUsername, requestedType)
-          : database.prepare("SELECT * FROM support_chat_logs WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? AND media_file_id != '' ORDER BY id DESC LIMIT 1").get(wantedUsername);
-        if (logRow && logRow.media_file_id) {
-          mediaRecord = {
-            fileId: logRow.media_file_id,
-            type: logRow.message_type || requestedType || 'voice',
-            username: logRow.username || wantedUsername,
-            playerName: logRow.player_name || wantedUsername,
-            clubName: '',
-            translatedUz: logRow.translated_uz || '',
-            text: logRow.text || '',
-            createdAt: logRow.created_at || '',
-            ticketId: null
-          };
-          sourceLabel = `Chat tarixi (@${wantedUsername})`;
-        }
-      }
-    }
-
-    // 3. Latest voice/photo across support_tickets & support_chat_logs
-    if (!mediaRecord && !ticketId && !wantedUsername) {
-      const tk = requestedType
-        ? database.prepare("SELECT * FROM support_tickets WHERE media_file_id != '' AND media_type = ? ORDER BY id DESC LIMIT 1").get(requestedType)
-        : database.prepare("SELECT * FROM support_tickets WHERE media_file_id != '' ORDER BY id DESC LIMIT 1").get();
-      const logRow = requestedType
-        ? database.prepare("SELECT * FROM support_chat_logs WHERE media_file_id != '' AND message_type = ? ORDER BY id DESC LIMIT 1").get(requestedType)
-        : database.prepare("SELECT * FROM support_chat_logs WHERE media_file_id != '' ORDER BY id DESC LIMIT 1").get();
-
-      const tkTime = tk?.created_at ? new Date(tk.created_at).getTime() : 0;
-      const logTime = logRow?.created_at ? new Date(logRow.created_at).getTime() : 0;
-
-      if (logRow && logRow.media_file_id && logTime >= tkTime) {
-        mediaRecord = {
-          fileId: logRow.media_file_id,
-          type: logRow.message_type || requestedType || 'voice',
-          username: logRow.username || '',
-          playerName: logRow.player_name || logRow.telegram_id,
-          clubName: '',
-          translatedUz: logRow.translated_uz || '',
-          text: logRow.text || '',
-          createdAt: logRow.created_at || '',
-          ticketId: null
-        };
-        sourceLabel = `Oxirgi ${mediaRecord.type === 'voice' ? 'ovozli xabar' : 'rasm'} (Chat tarixi)`;
-      } else if (tk && tk.media_file_id) {
-        mediaRecord = {
-          fileId: tk.media_file_id,
-          type: tk.media_type || requestedType || 'voice',
-          username: tk.username || '',
-          playerName: tk.player_name || tk.club_name || tk.telegram_id,
-          clubName: tk.club_name || '',
-          translatedUz: tk.translated_uz || tk.ai_summary || '',
-          text: tk.user_message || '',
-          createdAt: tk.created_at || '',
-          ticketId: tk.id
-        };
-        sourceLabel = `Murojaat #${tk.id}`;
-      }
-    }
-
-    if (!mediaRecord) {
-      return {
-        handled: true,
-        requiresConfirm: false,
-        actionType: 'send_ticket_media',
-        htmlReply: ticketId
-          ? `ℹ️ <b>Murojaat #${ticketId}</b> uchun saqlangan ovozli xabar yoki rasm topilmadi.`
-          : `ℹ️ Bazada saqlangan ${requestedType === 'voice' ? 'ovozli xabar' : (requestedType === 'photo' ? 'rasm' : 'media fayl')} topilmadi.`
-      };
-    }
-
-    const icon = mediaRecord.type === 'voice' ? '🎙️' : '📸';
-    const handle = mediaRecord.username ? `@${escapeHtml(mediaRecord.username)}` : escapeHtml(mediaRecord.playerName);
-    const clubTag = mediaRecord.clubName ? ` (${escapeHtml(mediaRecord.clubName)})` : '';
-    const transBlock = mediaRecord.translatedUz
-      ? `\n🇺🇿 <b>O'zbekcha matn / tarjima:</b> ${escapeHtml(mediaRecord.translatedUz.slice(0, 600))}`
-      : '';
-    const caption = `${icon} <b>${escapeHtml(sourceLabel)}</b> • ${handle}${clubTag}${transBlock}`.slice(0, 1020);
-
     return {
       handled: true,
       requiresConfirm: false,
-      actionType: 'send_ticket_media',
-      mediaToSend: {
-        type: mediaRecord.type === 'photo' ? 'photo' : 'voice',
-        fileId: mediaRecord.fileId,
-        caption
-      },
-      htmlReply: caption
+      actionType: 'translate_ticket',
+      htmlReply: translated
+        ? `🇺🇿 <b>Murojaat #${repliedTicket.id} tarjimasi:</b>\n\n${escapeHtml(translated)}`
+        : `ℹ️ <b>Murojaat #${repliedTicket.id}</b> uchun tarjima qilinadigan matn topilmadi.`
     };
   }
 
-  // =========================================================================
-  // 0B. VIEW CHAT HISTORY / RECENT TICKETS (`view_chat_history` — Section 5)
-  // Examples: "oxirgi yozishmalar", "@user bilan AI nima gaplashdi", "13-murojaat tarixini ko'rsat"
-  // =========================================================================
-  const wantsTicketListOnly = /\b(oxirgi\s*murojaatlar|ochiq\s*murojaatlar|murojaatlar\s*ro['’`]?yxati)\b/i.test(text)
-    && !/\b(yozishma|chat|tarix|gaplash)\b/i.test(text);
+  // 0.1 Recent Tickets list only ("oxirgi murojaatlar" / "ochiq murojaatlar")
+  const wantsTicketListOnly = /\b(oxirgi\s*murojaatlar|ochiq\s*murojaatlar|murojaatlar\s*ro['‘’`]?yxati)\b/i.test(text)
+    && !/(yozishma|chat|tarix|gaplash|nima\s*yoz|ovoz|golos|rasm|skrinshot)/i.test(text);
 
   if (wantsTicketListOnly) {
     const tickets = database.prepare('SELECT * FROM support_tickets ORDER BY id DESC LIMIT 10').all();
@@ -636,38 +508,106 @@ async function planAdminBossAction(adminId, rawText, options = {}) {
     };
   }
 
-  const wantsChatHistory = /\b(oxirgi\s*(?:yozishmalar|chatlar)|yozishmalar(?:\s*tarixi|\s*ro['’`]?yxati)?|chat\s*tarixi|bilan\s*ai\s*nima\s*gaplash|nima\s*gaplash(?:di|gan|ishdi)|murojaat(?:ning)?\s*(?:tarix|yozishma)|kimlar\s*(?:gaplashdi|yozdi)|ai\s*yozishmalar)\b/i.test(text);
+  // Extract common target identifiers from text OR repliedTicket
+  const ticketIdMatch0 = text.match(/(?:murojaat\s*#?(\d+)|#(\d+)|(\d+)\s*[-–]?\s*murojaat)/i);
+  const explicitTicketId = ticketIdMatch0 ? parseInt(ticketIdMatch0[1] || ticketIdMatch0[2] || ticketIdMatch0[3], 10) : null;
+  const resolvedTicketId = explicitTicketId || (repliedTicket ? Number(repliedTicket.id) : null);
+  const userMatch0 = text.match(/@([a-zA-Z0-9_]{3,40})/);
+  const wantedUsername0 = userMatch0 ? userMatch0[1].toLowerCase() : null;
 
+  const hasMediaWord = /(ovoz|golos|audio|voice|rasm|skrinshot|screenshot|photo)/i.test(text);
+  const hasFetchVerb = /(tashla|yubor|ber|ko['‘’`]?rsat|och|eshit|olay|qani|topib|keltir|olib)/i.test(text)
+    || /\b(ovozini|ovozli\s*xabar(?:ni|ini)?|golosini|rasmini|skrinshotini)\b/i.test(text)
+    || Boolean(repliedTicket);
+  const wantsChatHistory = /(yozishma|chat(?:i|ini|lar|tarix)?|tarix|nima\s*(?:yoz|de|gaplash)|kimlar\s*(?:yoz|gaplash)|suhbat|dialog)/i.test(text);
+  const wantsMediaSend = hasMediaWord && hasFetchVerb && !/\b(kanalga|post|e['’`]?lon|poster)\b/i.test(text);
+
+  // 0A. VIEW CHAT HISTORY (`view_chat_history`) — ALSO sends any voice/photo files found in that conversation!
   if (wantsChatHistory) {
-    const ticketIdMatch = text.match(/(?:murojaat\s*#?(\d+)|#(\d+)|(\d+)\s*[-–]?\s*murojaat)/i);
-    const ticketId = ticketIdMatch ? parseInt(ticketIdMatch[1] || ticketIdMatch[2] || ticketIdMatch[3], 10) : null;
-    const userMatch = text.match(/@([a-zA-Z0-9_]{3,40})/);
-    const wantedUsername = userMatch ? userMatch[1].toLowerCase() : null;
-
     let logs = [];
+    let targetTgId = null;
+    let targetUsername = wantedUsername0;
+    let targetTicket = repliedTicket || null;
     let title = '💬 <b>Oxirgi O‘yinchi ↔ AI Yozishmalari</b>';
 
-    if (Number.isFinite(ticketId) && ticketId > 0) {
-      const tk = database.prepare('SELECT * FROM support_tickets WHERE id = ?').get(ticketId);
-      if (!tk) {
-        return { handled: true, requiresConfirm: false, actionType: 'view_chat_history', htmlReply: `⚠️ <b>Murojaat #${ticketId}</b> topilmadi.` };
+    if (Number.isFinite(resolvedTicketId) && resolvedTicketId > 0 && !wantedUsername0) {
+      targetTicket = targetTicket && Number(targetTicket.id) === resolvedTicketId
+        ? targetTicket
+        : database.prepare('SELECT * FROM support_tickets WHERE id = ?').get(resolvedTicketId);
+      if (!targetTicket) {
+        return { handled: true, requiresConfirm: false, actionType: 'view_chat_history', htmlReply: `⚠️ <b>Murojaat #${resolvedTicketId}</b> topilmadi.` };
       }
-      logs = db.getSupportChatHistory({ telegramId: tk.telegram_id, limit: 16, dbRef: database });
-      const who = tk.username ? `@${escapeHtml(tk.username)}` : escapeHtml(tk.player_name || tk.telegram_id);
-      title = `💬 <b>Murojaat #${tk.id} — Chat Tarixi</b> (${who}${tk.club_name ? ` • ${escapeHtml(tk.club_name)}` : ''})`;
-    } else if (wantedUsername) {
-      logs = db.getSupportChatHistory({ username: wantedUsername, limit: 16, dbRef: database });
-      title = `💬 <b>@${escapeHtml(wantedUsername)} ↔ AI Yozishmalari</b>`;
+      targetTgId = String(targetTicket.telegram_id || '').trim();
+      targetUsername = targetTicket.username ? String(targetTicket.username).replace(/^@+/, '').toLowerCase() : null;
+      logs = db.getSupportChatHistory({ telegramId: targetTgId, limit: 15, dbRef: database });
+      const who = targetUsername ? `@${escapeHtml(targetUsername)}` : escapeHtml(targetTicket.player_name || targetTgId);
+      title = `💬 <b>Murojaat #${targetTicket.id} — Chat Tarixi</b> (${who}${targetTicket.club_name ? ` • ${escapeHtml(targetTicket.club_name)}` : ''})`;
+    } else if (wantedUsername0) {
+      logs = db.getSupportChatHistory({ username: wantedUsername0, limit: 15, dbRef: database });
+      if (logs.length === 0) {
+        // Resolve telegram_id from participants / bot_users / support_tickets if username changed
+        const uRow = database.prepare("SELECT telegram_id FROM participants WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? LIMIT 1").get(wantedUsername0)
+          || database.prepare("SELECT telegram_id FROM bot_users WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? LIMIT 1").get(wantedUsername0)
+          || database.prepare("SELECT telegram_id FROM support_tickets WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? ORDER BY id DESC LIMIT 1").get(wantedUsername0);
+        if (uRow?.telegram_id) {
+          targetTgId = String(uRow.telegram_id);
+          logs = db.getSupportChatHistory({ telegramId: targetTgId, limit: 15, dbRef: database });
+        }
+      } else {
+        targetTgId = String(logs[logs.length - 1].telegram_id || '');
+      }
+      title = `💬 <b>@${escapeHtml(wantedUsername0)} ↔ AI Yozishmalari</b>`;
     } else {
-      logs = db.getSupportChatHistory({ limit: 14, dbRef: database });
+      logs = db.getSupportChatHistory({ limit: 15, dbRef: database });
+    }
+
+    // Collect real media files (`voice` / `photo`) from this conversation to forward immediately after the transcript!
+    const extraMediaToSend = [];
+    const seenFileIds = new Set();
+    const pushExtraMedia = (type, fileId, whoLabel, transUz) => {
+      const fid = String(fileId || '').trim();
+      if (!fid || seenFileIds.has(fid) || extraMediaToSend.length >= 5) return;
+      seenFileIds.add(fid);
+      const mType = type === 'photo' ? 'photo' : 'voice';
+      const icon = mType === 'photo' ? '📸' : '🎙️';
+      const cap = `${icon} ${whoLabel}${transUz ? `\n🇺🇿 <b>Tarjima/Matn:</b> ${escapeHtml(String(transUz).slice(0, 600))}` : ''}`.slice(0, 1020);
+      extraMediaToSend.push({ type: mType, fileId: fid, caption: cap });
+    };
+
+    for (const row of logs) {
+      if (row.media_file_id) {
+        const whoLbl = row.username ? `@${escapeHtml(row.username)}` : escapeHtml(row.player_name || row.telegram_id);
+        pushExtraMedia(row.message_type, row.media_file_id, whoLbl, row.translated_uz || row.text);
+      }
+    }
+    if (targetTicket && targetTicket.media_file_id) {
+      const whoLbl = targetTicket.username ? `@${escapeHtml(targetTicket.username)}` : escapeHtml(targetTicket.player_name || targetTicket.telegram_id);
+      pushExtraMedia(targetTicket.media_type, targetTicket.media_file_id, `<b>Murojaat #${targetTicket.id}</b> • ${whoLbl}`, targetTicket.translated_uz || targetTicket.ai_summary);
     }
 
     if (logs.length === 0) {
+      // Fallback: if ticket itself exists even without chat logs (pre-upgrade ticket), show ticket details cleanly!
+      if (targetTicket) {
+        const who = targetTicket.username ? `@${escapeHtml(targetTicket.username)}` : escapeHtml(targetTicket.player_name || targetTicket.telegram_id);
+        const transLine = targetTicket.translated_uz ? `\n🇺🇿 <b>Tarjima:</b> ${escapeHtml(targetTicket.translated_uz)}` : '';
+        return {
+          handled: true,
+          requiresConfirm: false,
+          actionType: 'view_chat_history',
+          extraMediaToSend,
+          htmlReply:
+            `${title}\n━━━━━━━━━━━━━━━━━━\n` +
+            `👤 <b>${who}</b>: ${escapeHtml(targetTicket.user_message || '')}${transLine}\n` +
+            `🤖 <b>AI xulosasi:</b> ${escapeHtml(targetTicket.ai_summary || '—')}\n` +
+            `━━━━━━━━━━━━━━━━━━\n` +
+            `<i>Eski murojaat (yangilanishdan oldin kelgan) — batafsil chat tarixi endi avtomatik yozib boriladi.</i>`
+        };
+      }
       return {
         handled: true,
         requiresConfirm: false,
         actionType: 'view_chat_history',
-        htmlReply: `${title}\n\n<i>Hozircha saqlangan yozishmalar topilmadi.</i>`
+        htmlReply: `${title}\n\n<i>Bu foydalanuvchi bo‘yicha bazada hali saqlangan yozishmalar yo‘q. Bundan keyingi barcha xabarlar avtomatik saqlanadi.</i>`
       };
     }
 
@@ -699,18 +639,216 @@ async function planAdminBossAction(adminId, rawText, options = {}) {
       return `${timeTag}${who}${mTag}: ${body}${trans}`;
     });
 
+    const mediaNote = extraMediaToSend.length > 0
+      ? `\n📎 <i>Suhbatdagi ${extraMediaToSend.length} ta media fayl ketidan yuborilmoqda...</i>`
+      : (wantsMediaSend
+        ? `\nℹ️ <i>Bu foydalanuvchining/eski murojaatning ovoz/rasm fayli bazada saqlanmagan (yangilanishdan oldin kelgan). Bundan keyingi barcha ovozli xabarlar avtomatik saqlanadi va istalgan payt yuboriladi.</i>`
+        : '');
+
     const cardHtml =
       `${title}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
       `${transcriptLines.join('\n\n')}\n` +
       `━━━━━━━━━━━━━━━━━━\n` +
-      `<i>Jami ko‘rsatildi: ${logs.length} ta xabar</i>`;
+      `<i>Jami ko‘rsatildi: ${logs.length} ta xabar</i>${mediaNote}`;
 
     return {
       handled: true,
       requiresConfirm: false,
       actionType: 'view_chat_history',
+      extraMediaToSend,
       htmlReply: cardHtml.slice(0, 3950)
+    };
+  }
+
+  // 0B. SEND TICKET / CHAT MEDIA (`send_ticket_media` — Voice / Photo direct file delivery!)
+  if (wantsMediaSend) {
+    const requestedType = /(ovoz|golos|audio|voice)/i.test(text)
+      ? 'voice'
+      : (/(rasm|skrinshot|photo|screenshot)/i.test(text) ? 'photo' : '');
+
+    const ticketId = resolvedTicketId;
+    const wantedUsername = wantedUsername0;
+
+    let mediaRecord = null;
+    let sourceLabel = '';
+
+    // 1. By explicit @username (highest specificity if written!)
+    if (wantedUsername) {
+      const logRow = requestedType
+        ? database.prepare("SELECT * FROM support_chat_logs WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? AND media_file_id != '' AND message_type = ? ORDER BY id DESC LIMIT 1").get(wantedUsername, requestedType)
+        : database.prepare("SELECT * FROM support_chat_logs WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? AND media_file_id != '' ORDER BY id DESC LIMIT 1").get(wantedUsername);
+      const tk = requestedType
+        ? database.prepare("SELECT * FROM support_tickets WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? AND media_file_id != '' AND media_type = ? ORDER BY id DESC LIMIT 1").get(wantedUsername, requestedType)
+        : database.prepare("SELECT * FROM support_tickets WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? AND media_file_id != '' ORDER BY id DESC LIMIT 1").get(wantedUsername);
+
+      if (logRow && logRow.media_file_id) {
+        mediaRecord = {
+          fileId: logRow.media_file_id,
+          type: logRow.message_type || requestedType || 'voice',
+          username: logRow.username || wantedUsername,
+          playerName: logRow.player_name || wantedUsername,
+          clubName: tk?.club_name || '',
+          translatedUz: logRow.translated_uz || tk?.translated_uz || '',
+          text: logRow.text || '',
+          createdAt: logRow.created_at || '',
+          ticketId: tk?.id || null
+        };
+        sourceLabel = `@${wantedUsername}`;
+      } else if (tk && tk.media_file_id) {
+        mediaRecord = {
+          fileId: tk.media_file_id,
+          type: tk.media_type || requestedType || 'voice',
+          username: tk.username || wantedUsername,
+          playerName: tk.player_name || tk.club_name || wantedUsername,
+          clubName: tk.club_name || '',
+          translatedUz: tk.translated_uz || tk.ai_summary || '',
+          text: tk.user_message || '',
+          createdAt: tk.created_at || '',
+          ticketId: tk.id
+        };
+        sourceLabel = `Murojaat #${tk.id}`;
+      } else {
+        // Fallback: resolve telegram_id from participants / bot_users in case username was updated later
+        const uRow = database.prepare("SELECT telegram_id FROM participants WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? LIMIT 1").get(wantedUsername)
+          || database.prepare("SELECT telegram_id FROM bot_users WHERE LOWER(REPLACE(COALESCE(username,''),'@','')) = ? LIMIT 1").get(wantedUsername);
+        if (uRow?.telegram_id) {
+          const byTg = requestedType
+            ? database.prepare("SELECT * FROM support_chat_logs WHERE telegram_id = ? AND media_file_id != '' AND message_type = ? ORDER BY id DESC LIMIT 1").get(String(uRow.telegram_id), requestedType)
+            : database.prepare("SELECT * FROM support_chat_logs WHERE telegram_id = ? AND media_file_id != '' ORDER BY id DESC LIMIT 1").get(String(uRow.telegram_id));
+          if (byTg && byTg.media_file_id) {
+            mediaRecord = {
+              fileId: byTg.media_file_id,
+              type: byTg.message_type || requestedType || 'voice',
+              username: byTg.username || wantedUsername,
+              playerName: byTg.player_name || wantedUsername,
+              clubName: '',
+              translatedUz: byTg.translated_uz || '',
+              text: byTg.text || '',
+              createdAt: byTg.created_at || '',
+              ticketId: null
+            };
+            sourceLabel = `@${wantedUsername}`;
+          }
+        }
+      }
+    }
+
+    // 2. By explicit Ticket #ID or Replied Ticket
+    if (!mediaRecord && Number.isFinite(ticketId) && ticketId > 0) {
+      const tk = repliedTicket && Number(repliedTicket.id) === ticketId
+        ? repliedTicket
+        : database.prepare('SELECT * FROM support_tickets WHERE id = ?').get(ticketId);
+      if (tk && tk.media_file_id && (!requestedType || tk.media_type === requestedType)) {
+        mediaRecord = {
+          fileId: tk.media_file_id,
+          type: tk.media_type || requestedType || 'voice',
+          username: tk.username || '',
+          playerName: tk.player_name || tk.club_name || tk.telegram_id,
+          clubName: tk.club_name || '',
+          translatedUz: tk.translated_uz || tk.ai_summary || '',
+          text: tk.user_message || '',
+          createdAt: tk.created_at || '',
+          ticketId: tk.id
+        };
+        sourceLabel = `Murojaat #${tk.id}`;
+      } else if (tk) {
+        const logRow = requestedType
+          ? database.prepare("SELECT * FROM support_chat_logs WHERE telegram_id = ? AND media_file_id != '' AND message_type = ? ORDER BY id DESC LIMIT 1").get(tk.telegram_id, requestedType)
+          : database.prepare("SELECT * FROM support_chat_logs WHERE telegram_id = ? AND media_file_id != '' ORDER BY id DESC LIMIT 1").get(tk.telegram_id);
+        if (logRow && logRow.media_file_id) {
+          mediaRecord = {
+            fileId: logRow.media_file_id,
+            type: logRow.message_type || requestedType || 'voice',
+            username: logRow.username || tk.username || '',
+            playerName: logRow.player_name || tk.player_name || tk.telegram_id,
+            clubName: tk.club_name || '',
+            translatedUz: logRow.translated_uz || tk.translated_uz || '',
+            text: logRow.text || '',
+            createdAt: logRow.created_at || '',
+            ticketId: tk.id
+          };
+          sourceLabel = `Murojaat #${tk.id}`;
+        }
+      }
+    }
+
+    // 3. Latest voice/photo across support_chat_logs & support_tickets (when no user or ticket was specified)
+    if (!mediaRecord && !ticketId && !wantedUsername) {
+      const tk = requestedType
+        ? database.prepare("SELECT * FROM support_tickets WHERE media_file_id != '' AND media_type = ? ORDER BY id DESC LIMIT 1").get(requestedType)
+        : database.prepare("SELECT * FROM support_tickets WHERE media_file_id != '' ORDER BY id DESC LIMIT 1").get();
+      const logRow = requestedType
+        ? database.prepare("SELECT * FROM support_chat_logs WHERE media_file_id != '' AND message_type = ? ORDER BY id DESC LIMIT 1").get(requestedType)
+        : database.prepare("SELECT * FROM support_chat_logs WHERE media_file_id != '' ORDER BY id DESC LIMIT 1").get();
+
+      const tkTime = tk?.created_at ? new Date(tk.created_at).getTime() : 0;
+      const logTime = logRow?.created_at ? new Date(logRow.created_at).getTime() : 0;
+
+      if (logRow && logRow.media_file_id && logTime >= tkTime) {
+        mediaRecord = {
+          fileId: logRow.media_file_id,
+          type: logRow.message_type || requestedType || 'voice',
+          username: logRow.username || '',
+          playerName: logRow.player_name || logRow.telegram_id,
+          clubName: '',
+          translatedUz: logRow.translated_uz || '',
+          text: logRow.text || '',
+          createdAt: logRow.created_at || '',
+          ticketId: null
+        };
+        sourceLabel = `Oxirgi ${mediaRecord.type === 'photo' ? 'rasm' : 'ovozli xabar'}`;
+      } else if (tk && tk.media_file_id) {
+        mediaRecord = {
+          fileId: tk.media_file_id,
+          type: tk.media_type || requestedType || 'voice',
+          username: tk.username || '',
+          playerName: tk.player_name || tk.club_name || tk.telegram_id,
+          clubName: tk.club_name || '',
+          translatedUz: tk.translated_uz || tk.ai_summary || '',
+          text: tk.user_message || '',
+          createdAt: tk.created_at || '',
+          ticketId: tk.id
+        };
+        sourceLabel = `Murojaat #${tk.id}`;
+      }
+    }
+
+    if (!mediaRecord) {
+      const mediaNoun = requestedType === 'photo' ? 'rasm' : 'ovoz';
+      const pluralNoun = requestedType === 'photo' ? 'rasmlar' : 'ovozli xabarlar';
+      const targetHint = ticketId
+        ? `<b>Murojaat #${ticketId}</b>`
+        : (wantedUsername ? `<b>@${escapeHtml(wantedUsername)}</b>` : 'Bu foydalanuvchi');
+      return {
+        handled: true,
+        requiresConfirm: false,
+        actionType: 'send_ticket_media',
+        mediaNotFound: true,
+        htmlReply:
+          `ℹ️ ${targetHint}: Bu foydalanuvchining/eski murojaatning ${mediaNoun} fayli bazada saqlanmagan (yangilanishdan oldin kelgan).\n\n` +
+          `Bundan keyingi barcha ${pluralNoun} avtomatik saqlanadi va istalgan payt yuboriladi.`
+      };
+    }
+
+    const icon = mediaRecord.type === 'photo' ? '📸' : '🎙️';
+    const handle = mediaRecord.username ? `@${escapeHtml(mediaRecord.username)}` : escapeHtml(mediaRecord.playerName);
+    const clubTag = mediaRecord.clubName ? ` (${escapeHtml(mediaRecord.clubName)})` : '';
+    const transBlock = mediaRecord.translatedUz
+      ? `\n🇺🇿 <b>O‘zbekcha transkripsiya / tarjima:</b> ${escapeHtml(mediaRecord.translatedUz.slice(0, 600))}`
+      : '';
+    const caption = `${icon} <b>${escapeHtml(sourceLabel)}</b> • ${handle}${clubTag}${transBlock}`.slice(0, 1020);
+
+    return {
+      handled: true,
+      requiresConfirm: false,
+      actionType: 'send_ticket_media',
+      mediaToSend: {
+        type: mediaRecord.type === 'photo' ? 'photo' : 'voice',
+        fileId: mediaRecord.fileId,
+        caption
+      },
+      htmlReply: caption
     };
   }
 
@@ -1534,7 +1672,7 @@ async function askAdminBossAi(adminId, rawText = '', options = {}) {
       `- Har doim O'zbek tilida (lotin), qisqa, aniq, tahliliy va hurmatli ohangda javob ber.`,
       `- Faqat Telegram HTML (<b>, <i>, <code>) va punktlar (• ) ishlat; Markdown (** / ###) ishlatma.`,
       `- VIP narxlarini HECH QACHON aytma!`,
-      `- HECH QACHON "Jonli adminga yozing", "Bugungi AI savollar: X/20", yoki "faqat liga o'yinlariga moslashtirilgan" deb yozma!`,
+      `- HECH QACHON "Jonli adminga yozing", "Bugungi AI savollar: X/20", "faqat liga o'yinlariga moslashtirilgan", "Men matnli AIman, ovoz/rasm yubora olmayman" yoki yolg'ondan "Hozir yuboryapman" deb yozma!`,
       `- ChL (Chempionlar Ligasi) va Chellenj Liga tahlili so'ralganda: pastdagi PLEY-OFF SETKALARI VA REAL STATISTIKA blokidagi haqiqiy o'rinlar, ochkolar, gollar, forma va Poisson foizlari asosida har bir juftlikdagi favorit, kuchli/kuchsiz tomonlar va taxminiy hisobni batafsil va aniq chiqarib ber!`,
       `- Agar admin ovozli xabar yoki skrinshot yuborsa, uni to'liq tushunib to'g'ridan-to'g'ri admin uchun professional tahlil va keyingi qadam tavsiyasini ber.`,
       ``,
@@ -1620,6 +1758,8 @@ async function askAdminBossAi(adminId, rawText = '', options = {}) {
 
 module.exports = {
   BOSS_ACTION_TTL_MS,
+  ADMIN_INTERNAL_TICKET_CMD_REGEX,
+  isAdminInternalTicketCommand,
   pendingBossActions,
   detectAdminBossIntent,
   parseStructuredSkillInput,

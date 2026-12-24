@@ -978,15 +978,968 @@ const PosterGenerator = {
   },
 
   /**
-   * Generate poster and open Admin Preview Modal
+   * Themed Stadium Backdrop for ChL (Royal Blue + Gold), Challenge (Deep Teal/Emerald + Cyan),
+   * and Top Scorers (Black + Gold).
    */
-  async generateAndPreview({ leagueCode = 'A', type = 'standings', roundNumber = null }) {
+  drawThemedBackdrop(ctx, theme = 'ucl') {
+    const W = this.WIDTH;
+    const H = this.HEIGHT;
+
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, H);
+    if (theme === 'challenge') {
+      bgGrad.addColorStop(0, '#071c24');
+      bgGrad.addColorStop(0.45, '#09222d');
+      bgGrad.addColorStop(0.78, '#0b1826');
+      bgGrad.addColorStop(1, '#0b1220');
+    } else if (theme === 'scorers') {
+      bgGrad.addColorStop(0, '#07060a');
+      bgGrad.addColorStop(0.42, '#141008');
+      bgGrad.addColorStop(0.78, '#171209');
+      bgGrad.addColorStop(1, '#050508');
+    } else {
+      // Royal Blue + Gold UEFA UCL theme
+      bgGrad.addColorStop(0, '#030824');
+      bgGrad.addColorStop(0.42, '#071547');
+      bgGrad.addColorStop(0.78, '#0b1c5c');
+      bgGrad.addColorStop(1, '#04081d');
+    }
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Top floodlight halo
+    const topGlow = ctx.createRadialGradient(W * 0.5, 45, 20, W * 0.5, 95, 640);
+    if (theme === 'challenge') {
+      topGlow.addColorStop(0, 'rgba(25, 201, 255, 0.28)');
+      topGlow.addColorStop(0.48, 'rgba(16, 185, 129, 0.14)');
+      topGlow.addColorStop(1, 'rgba(7, 28, 36, 0)');
+    } else if (theme === 'scorers') {
+      topGlow.addColorStop(0, 'rgba(251, 191, 36, 0.28)');
+      topGlow.addColorStop(0.48, 'rgba(245, 158, 11, 0.12)');
+      topGlow.addColorStop(1, 'rgba(7, 6, 10, 0)');
+    } else {
+      topGlow.addColorStop(0, 'rgba(251, 191, 36, 0.22)');
+      topGlow.addColorStop(0.42, 'rgba(37, 99, 235, 0.20)');
+      topGlow.addColorStop(1, 'rgba(3, 8, 36, 0)');
+    }
+    ctx.fillStyle = topGlow;
+    ctx.fillRect(0, 0, W, H * 0.65);
+
+    // Bottom corner ambient bloom
+    const brGlow = ctx.createRadialGradient(W * 0.86, H * 0.88, 10, W * 0.86, H * 0.88, 520);
+    if (theme === 'challenge') {
+      brGlow.addColorStop(0, 'rgba(45, 224, 138, 0.20)');
+      brGlow.addColorStop(0.55, 'rgba(25, 201, 255, 0.08)');
+      brGlow.addColorStop(1, 'rgba(11, 18, 32, 0)');
+    } else if (theme === 'scorers') {
+      brGlow.addColorStop(0, 'rgba(245, 158, 11, 0.18)');
+      brGlow.addColorStop(0.55, 'rgba(251, 191, 36, 0.06)');
+      brGlow.addColorStop(1, 'rgba(5, 5, 8, 0)');
+    } else {
+      brGlow.addColorStop(0, 'rgba(29, 78, 216, 0.26)');
+      brGlow.addColorStop(0.55, 'rgba(251, 191, 36, 0.08)');
+      brGlow.addColorStop(1, 'rgba(4, 8, 29, 0)');
+    }
+    ctx.fillStyle = brGlow;
+    ctx.fillRect(0, H * 0.45, W, H * 0.55);
+
+    // Subtle geometric stadium arcs & diagonals
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(W * 0.5, -140, 430, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(W * 0.5, H + 180, 460, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = theme === 'scorers'
+      ? 'rgba(251, 191, 36, 0.04)'
+      : (theme === 'challenge' ? 'rgba(25, 201, 255, 0.045)' : 'rgba(251, 191, 36, 0.035)');
+    ctx.lineWidth = 1.5;
+    for (let i = -2; i <= 5; i++) {
+      ctx.beginPath();
+      ctx.moveTo(i * 220, 0);
+      ctx.lineTo(i * 220 + 380, H);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Top broadcast accent strip
+    const accentGrad = ctx.createLinearGradient(0, 0, W, 0);
+    if (theme === 'challenge') {
+      accentGrad.addColorStop(0, '#10b981');
+      accentGrad.addColorStop(0.5, '#19c9ff');
+      accentGrad.addColorStop(1, '#10b981');
+    } else if (theme === 'scorers') {
+      accentGrad.addColorStop(0, '#b45309');
+      accentGrad.addColorStop(0.5, '#fde047');
+      accentGrad.addColorStop(1, '#f59e0b');
+    } else {
+      accentGrad.addColorStop(0, '#1d4ed8');
+      accentGrad.addColorStop(0.5, '#fbbf24');
+      accentGrad.addColorStop(1, '#19c9ff');
+    }
+    ctx.fillStyle = accentGrad;
+    ctx.fillRect(0, 0, W, 8);
+  },
+
+  drawThemedHeader(ctx, { eyebrow = 'EFOOTBALL SUPERLIGA', title = '', rightPillText = '', theme = 'ucl' }) {
+    const padX = 48;
+    const isChallenge = theme === 'challenge';
+    const isScorers = theme === 'scorers';
+
+    const pillBg = isChallenge
+      ? 'rgba(16, 185, 129, 0.16)'
+      : (isScorers ? 'rgba(251, 191, 36, 0.15)' : 'rgba(251, 191, 36, 0.14)');
+    const pillBorder = isChallenge
+      ? 'rgba(25, 201, 255, 0.48)'
+      : (isScorers ? 'rgba(251, 191, 36, 0.50)' : 'rgba(251, 191, 36, 0.48)');
+    const pillColor = isChallenge ? '#19c9ff' : '#fbbf24';
+
+    ctx.save();
+    ctx.font = '700 19px Rubik, sans-serif';
+    const eyW = ctx.measureText(eyebrow).width + 40;
+    this.roundRect(ctx, padX, 38, eyW, 38, 19);
+    ctx.fillStyle = pillBg;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = pillBorder;
+    ctx.stroke();
+
+    ctx.fillStyle = pillColor;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(eyebrow, padX + 20, 57);
+
+    if (rightPillText) {
+      ctx.font = '600 18px Rubik, sans-serif';
+      const rpW = ctx.measureText(rightPillText).width + 34;
+      const rpX = this.WIDTH - padX - rpW;
+      this.roundRect(ctx, rpX, 38, rpW, 38, 19);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.stroke();
+
+      ctx.fillStyle = '#e2e8f0';
+      ctx.textAlign = 'center';
+      ctx.fillText(rightPillText, rpX + rpW / 2, 57);
+    }
+
+    const maxTitleW = this.WIDTH - padX * 2;
+    let titleSize = 46;
+    ctx.font = `700 ${titleSize}px Rubik, sans-serif`;
+    while (titleSize > 30 && ctx.measureText(title).width > maxTitleW) {
+      titleSize -= 2;
+      ctx.font = `700 ${titleSize}px Rubik, sans-serif`;
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText(this.truncateText(ctx, title, maxTitleW), padX, 134);
+
+    const barGrad = ctx.createLinearGradient(padX, 0, padX + 180, 0);
+    if (isChallenge) {
+      barGrad.addColorStop(0, '#10b981');
+      barGrad.addColorStop(1, '#19c9ff');
+    } else if (isScorers) {
+      barGrad.addColorStop(0, '#f59e0b');
+      barGrad.addColorStop(1, '#fde047');
+    } else {
+      barGrad.addColorStop(0, '#fbbf24');
+      barGrad.addColorStop(1, '#19c9ff');
+    }
+    this.roundRect(ctx, padX, 148, 176, 5, 3);
+    ctx.fillStyle = barGrad;
+    ctx.fill();
+    ctx.restore();
+  },
+
+  /**
+   * Automatically pick the currently active playoff stage (`R16` | `QF` | `SF` | `FINAL`).
+   */
+  detectActivePlayoffStage(bracketData) {
+    if (!bracketData) return 'R16';
+    const hasReal = (m) => Boolean(m && ((m.home && !m.home.is_tbd) || (m.away && !m.away.is_tbd)));
+    const isFinished = (m) => Boolean(m && m.status === 'finished');
+
+    const stages = [
+      { key: 'FINAL', list: bracketData.FINAL ? [bracketData.FINAL] : [] },
+      { key: 'SF', list: Array.isArray(bracketData.SF) ? bracketData.SF : [] },
+      { key: 'QF', list: Array.isArray(bracketData.QF) ? bracketData.QF : [] },
+      { key: 'R16', list: Array.isArray(bracketData.R16) ? bracketData.R16 : [] }
+    ];
+
+    // Prefer furthest stage that has real teams and is still active (unfinished)
+    for (const st of stages) {
+      const activeReal = st.list.filter(hasReal);
+      if (activeReal.length > 0 && activeReal.some(m => !isFinished(m))) {
+        return st.key;
+      }
+    }
+    // Otherwise pick furthest stage with real teams (e.g. completed FINAL)
+    for (const st of stages) {
+      if (st.list.some(hasReal)) return st.key;
+    }
+    return 'R16';
+  },
+
+  /**
+   * D & E) Render 1080x1350 ChL (`UCL`) or Challenge League (`CHALLENGE`) Playoff Poster
+   */
+  async renderPlayoffCanvas(bracketData, rawType = 'UCL', rawStage = null) {
+    const type = String(rawType || 'UCL').trim().toUpperCase() === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
+    const isChallenge = type === 'CHALLENGE';
+    const theme = isChallenge ? 'challenge' : 'ucl';
+    const stageMap = { R16: '1/8 FINAL', QF: '1/4 FINAL', SF: '1/2 FINAL', FINAL: 'FINAL' };
+    const stage = (rawStage && stageMap[String(rawStage).toUpperCase()])
+      ? String(rawStage).toUpperCase()
+      : this.detectActivePlayoffStage(bracketData);
+    const stageTitle = stageMap[stage] || '1/8 FINAL';
+    const seasonRaw = String(bracketData?.season || '1-Mavsum (2026)');
+    const seasonShort = seasonRaw.replace(/\s*\(\d{4}\)/, '').trim().toUpperCase() || '1-MAVSUM';
+
+    const rawMatches = stage === 'FINAL'
+      ? (bracketData?.FINAL ? [bracketData.FINAL] : [])
+      : (Array.isArray(bracketData?.[stage]) ? bracketData[stage] : []);
+    const stageMatches = rawMatches.filter(m => m && (m.home || m.away));
+
+    // Preload all unique club logos in parallel via CORS-safe /api/logo-proxy
+    const uniqueLogos = new Set();
+    for (const m of stageMatches) {
+      if (m.home && !m.home.is_tbd && m.home.club_logo) uniqueLogos.add(m.home.club_logo);
+      if (m.away && !m.away.is_tbd && m.away.club_logo) uniqueLogos.add(m.away.club_logo);
+    }
+    const loadedPairs = await Promise.all(
+      Array.from(uniqueLogos).map(async (u) => [u, await this.loadLogo(u)])
+    );
+    const logoByUrl = new Map(loadedPairs);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = this.WIDTH;
+    canvas.height = this.HEIGHT;
+    const ctx = canvas.getContext('2d');
+
+    this.drawThemedBackdrop(ctx, theme);
+    this.drawThemedHeader(ctx, {
+      eyebrow: isChallenge ? 'CHELLENJ LIGA • PLEY-OFF' : 'UEFA USLUBI • PLEY-OFF',
+      title: isChallenge
+        ? `CHELLENJ LIGA • ${stageTitle}`
+        : `CHEMPIONLAR LIGASI • ${stageTitle}`,
+      rightPillText: `15 MIN • EXTRA / PEN`,
+      theme
+    });
+
+    const padX = 48;
+    const cardW = this.WIDTH - padX * 2; // 984
+    const centerX = this.WIDTH / 2;
+
+    const finishedCount = stageMatches.filter(m => m.status === 'finished').length;
+    const readyCount = stageMatches.filter(m => m.status !== 'finished').length;
+
+    if (!bracketData?.exists || stageMatches.length === 0) {
+      ctx.font = '600 28px Rubik, sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${isChallenge ? 'Chellenj Liga' : 'Chempionlar Ligasi'} (${stageTitle}) juftliklari hali shakllanmagan`, centerX, 680);
+    } else {
+      const areaTop = 192;
+      const availH = 1020;
+      const n = stageMatches.length;
+      const gap = n >= 7 ? 13 : (n >= 4 ? 22 : 28);
+      const cardH = n === 1
+        ? 250
+        : (n === 2 ? 196 : Math.max(96, Math.min(168, Math.floor((availH - (n - 1) * gap) / n))));
+      const totalBlockH = n * cardH + (n - 1) * gap;
+      const startY = areaTop + Math.max(0, Math.floor((availH - totalBlockH) / 2));
+      const logoSize = n === 1 ? 104 : Math.min(68, Math.round(cardH * 0.54));
+
+      stageMatches.forEach((m, idx) => {
+        const y = startY + idx * (cardH + gap);
+        const cy = y + cardH / 2;
+
+        const home = m.home || null;
+        const away = m.away || null;
+        const homeTbd = !home || home.is_tbd === true;
+        const awayTbd = !away || away.is_tbd === true;
+        const isFin = m.status === 'finished' && m.home_score !== null && m.away_score !== null;
+        const homeWon = isFin && (m.winner_side === 'home' || m.home_score > m.away_score);
+        const awayWon = isFin && (m.winner_side === 'away' || m.away_score > m.home_score);
+
+        const homeClub = homeTbd ? (home?.club_name || 'Kutilmoqda') : (home.club_name || home.player_name || 'Jamoa 1');
+        const awayClub = awayTbd ? (away?.club_name || 'Kutilmoqda') : (away.club_name || away.player_name || 'Jamoa 2');
+        const homeMeta = homeTbd
+          ? 'TBD'
+          : [home.username ? `@${String(home.username).replace(/^@+/, '')}` : home.player_name, home.league_code ? `${home.league_code} Liga` : ''].filter(Boolean).join(' • ');
+        const awayMeta = awayTbd
+          ? 'TBD'
+          : [away.username ? `@${String(away.username).replace(/^@+/, '')}` : away.player_name, away.league_code ? `${away.league_code} Liga` : ''].filter(Boolean).join(' • ');
+
+        // Match Card Container
+        this.roundRect(ctx, padX, y, cardW, cardH, n === 1 ? 26 : 20);
+        const cardGrad = ctx.createLinearGradient(padX, y, padX + cardW, y);
+        if (isChallenge) {
+          cardGrad.addColorStop(0, homeWon ? 'rgba(16, 185, 129, 0.24)' : 'rgba(11, 36, 46, 0.88)');
+          cardGrad.addColorStop(0.5, 'rgba(9, 24, 34, 0.94)');
+          cardGrad.addColorStop(1, awayWon ? 'rgba(16, 185, 129, 0.24)' : 'rgba(11, 36, 46, 0.88)');
+        } else {
+          cardGrad.addColorStop(0, homeWon ? 'rgba(251, 191, 36, 0.22)' : 'rgba(14, 28, 74, 0.88)');
+          cardGrad.addColorStop(0.5, 'rgba(9, 19, 52, 0.94)');
+          cardGrad.addColorStop(1, awayWon ? 'rgba(251, 191, 36, 0.22)' : 'rgba(14, 28, 74, 0.88)');
+        }
+        ctx.fillStyle = cardGrad;
+        ctx.fill();
+
+        ctx.lineWidth = n === 1 ? 2.5 : 1.5;
+        ctx.strokeStyle = isChallenge
+          ? (isFin ? 'rgba(45, 224, 138, 0.45)' : 'rgba(25, 201, 255, 0.24)')
+          : (n === 1 || isFin ? 'rgba(251, 191, 36, 0.48)' : 'rgba(147, 197, 253, 0.20)');
+        ctx.stroke();
+
+        // Winner side edge highlight bar
+        if (homeWon) {
+          this.roundRect(ctx, padX + 2, y + 14, 6, cardH - 28, 3);
+          ctx.fillStyle = isChallenge ? '#2de08a' : '#fbbf24';
+          ctx.fill();
+        } else if (awayWon) {
+          this.roundRect(ctx, padX + cardW - 8, y + 14, 6, cardH - 28, 3);
+          ctx.fillStyle = isChallenge ? '#2de08a' : '#fbbf24';
+          ctx.fill();
+        }
+
+        // Home Club Emblem (Left)
+        const homeLogoCx = padX + (n === 1 ? 42 : 28) + logoSize / 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(homeLogoCx, cy, logoSize / 2 + 7, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.fill();
+        ctx.restore();
+        this.drawClubEmblem(ctx, {
+          img: homeTbd ? null : (logoByUrl.get(home.club_logo) || null),
+          name: homeClub,
+          shortName: home?.club_short || (homeTbd ? 'TBD' : ''),
+          color: home?.club_badge_color || (isChallenge ? '#10b981' : '#1d4ed8'),
+          isWithdrawn: false,
+          cx: homeLogoCx,
+          cy,
+          size: logoSize
+        });
+
+        // Away Club Emblem (Right)
+        const awayLogoCx = padX + cardW - (n === 1 ? 42 : 28) - logoSize / 2;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(awayLogoCx, cy, logoSize / 2 + 7, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.fill();
+        ctx.restore();
+        this.drawClubEmblem(ctx, {
+          img: awayTbd ? null : (logoByUrl.get(away.club_logo) || null),
+          name: awayClub,
+          shortName: away?.club_short || (awayTbd ? 'TBD' : ''),
+          color: away?.club_badge_color || (isChallenge ? '#06b6d4' : '#1e40af'),
+          isWithdrawn: false,
+          cx: awayLogoCx,
+          cy,
+          size: logoSize
+        });
+
+        // Center Score / VS Pill
+        const pillW = n === 1 ? 216 : 176;
+        const pillH = n === 1 ? 84 : Math.min(64, cardH - 28);
+        const pillX = centerX - pillW / 2;
+        const pillY = cy - pillH / 2;
+
+        this.roundRect(ctx, pillX, pillY, pillW, pillH, 16);
+        if (isFin) {
+          ctx.fillStyle = 'rgba(4, 9, 24, 0.94)';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = isChallenge ? 'rgba(25, 201, 255, 0.55)' : 'rgba(251, 191, 36, 0.58)';
+          ctx.stroke();
+
+          ctx.font = `700 ${n === 1 ? 46 : 34}px Rubik, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const scoreOffset = n === 1 ? 52 : 42;
+          const winClr = isChallenge ? '#2de08a' : '#fbbf24';
+          ctx.fillStyle = homeWon ? winClr : '#ffffff';
+          ctx.fillText(String(m.home_score), centerX - scoreOffset, cy + (m.penalty_winner ? -5 : 1));
+          ctx.fillStyle = '#64748b';
+          ctx.fillText(':', centerX, cy + (m.penalty_winner ? -7 : -1));
+          ctx.fillStyle = awayWon ? winClr : '#ffffff';
+          ctx.fillText(String(m.away_score), centerX + scoreOffset, cy + (m.penalty_winner ? -5 : 1));
+
+          if (m.penalty_winner) {
+            ctx.font = '700 13px Rubik, sans-serif';
+            ctx.fillStyle = '#fbbf24';
+            ctx.fillText('PENALTI', centerX, pillY + pillH - 12);
+          }
+        } else {
+          const vsGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY + pillH);
+          if (isChallenge) {
+            vsGrad.addColorStop(0, '#059669');
+            vsGrad.addColorStop(1, '#0891b2');
+          } else {
+            vsGrad.addColorStop(0, '#d97706');
+            vsGrad.addColorStop(1, '#fbbf24');
+          }
+          ctx.fillStyle = vsGrad;
+          ctx.fill();
+
+          ctx.font = `700 ${n === 1 ? 34 : 28}px Rubik, sans-serif`;
+          ctx.fillStyle = isChallenge ? '#ffffff' : '#0b1220';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('VS', centerX, cy + 1);
+        }
+
+        // Home Club Text
+        const homeTextX = homeLogoCx + logoSize / 2 + 18;
+        const maxSideW = (pillX - 18) - homeTextX;
+        const clubFont = n === 1 ? 30 : (cardH >= 118 ? 24 : 21);
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = `700 ${clubFont}px Rubik, sans-serif`;
+        ctx.fillStyle = homeTbd ? '#94a3b8' : (isFin && awayWon ? '#cbd5e1' : '#ffffff');
+        ctx.fillText(this.truncateText(ctx, homeClub, maxSideW), homeTextX, homeMeta ? cy - 13 : cy);
+        if (homeMeta) {
+          ctx.font = `500 ${n === 1 ? 18 : 15}px Rubik, sans-serif`;
+          ctx.fillStyle = homeTbd ? '#64748b' : (isChallenge ? '#67e8f9' : '#93c5fd');
+          ctx.fillText(this.truncateText(ctx, homeMeta, maxSideW), homeTextX, cy + 16);
+        }
+
+        // Away Club Text
+        const awayTextRightX = awayLogoCx - logoSize / 2 - 18;
+        const maxAwayW = awayTextRightX - (pillX + pillW + 18);
+
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'middle';
+        ctx.font = `700 ${clubFont}px Rubik, sans-serif`;
+        ctx.fillStyle = awayTbd ? '#94a3b8' : (isFin && homeWon ? '#cbd5e1' : '#ffffff');
+        ctx.fillText(this.truncateText(ctx, awayClub, maxAwayW), awayTextRightX, awayMeta ? cy - 13 : cy);
+        if (awayMeta) {
+          ctx.font = `500 ${n === 1 ? 18 : 15}px Rubik, sans-serif`;
+          ctx.fillStyle = awayTbd ? '#64748b' : (isChallenge ? '#67e8f9' : '#93c5fd');
+          ctx.fillText(this.truncateText(ctx, awayMeta, maxAwayW), awayTextRightX, cy + 16);
+        }
+      });
+
+      // Champion Showcase Banner below FINAL card if champion is crowned
+      if (stage === 'FINAL' && bracketData?.champion) {
+        const champY = startY + cardH + 38;
+        this.roundRect(ctx, padX + 120, champY, cardW - 240, 86, 20);
+        const cg = ctx.createLinearGradient(padX + 120, champY, padX + cardW - 120, champY);
+        cg.addColorStop(0, isChallenge ? 'rgba(16, 185, 129, 0.25)' : 'rgba(245, 158, 11, 0.28)');
+        cg.addColorStop(0.5, isChallenge ? 'rgba(25, 201, 255, 0.22)' : 'rgba(251, 191, 36, 0.34)');
+        cg.addColorStop(1, isChallenge ? 'rgba(16, 185, 129, 0.25)' : 'rgba(245, 158, 11, 0.28)');
+        ctx.fillStyle = cg;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = isChallenge ? '#19c9ff' : '#fbbf24';
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '700 16px Rubik, sans-serif';
+        ctx.fillStyle = isChallenge ? '#67e8f9' : '#fde047';
+        ctx.fillText('TURNIR CHEMPIONI', centerX, champY + 28);
+        ctx.font = '700 28px Rubik, sans-serif';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(this.truncateText(ctx, bracketData.champion.club_name || bracketData.champion.player_name, cardW - 280), centerX, champY + 58);
+      }
+    }
+
+    // Custom Footer: left status summary, right `@efootballleagueuz • 1-MAVSUM`
+    const footerY = 1266;
+    ctx.save();
+    const lineGrad = ctx.createLinearGradient(padX, 0, this.WIDTH - padX, 0);
+    lineGrad.addColorStop(0, 'rgba(255, 255, 255, 0.05)');
+    lineGrad.addColorStop(0.5, isChallenge ? 'rgba(25, 201, 255, 0.40)' : 'rgba(251, 191, 36, 0.42)');
+    lineGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
+    ctx.fillStyle = lineGrad;
+    ctx.fillRect(padX, footerY - 22, this.WIDTH - padX * 2, 1.5);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 19px Rubik, sans-serif';
+    ctx.fillStyle = isChallenge ? '#6ee7b7' : '#fde047';
+    ctx.fillText(`O'tkazildi: ${finishedCount}  |  Kutilmoqda: ${readyCount}`, padX, footerY + 18);
+
+    ctx.font = '700 22px Rubik, sans-serif';
+    ctx.fillStyle = isChallenge ? '#19c9ff' : '#fbbf24';
+    ctx.textAlign = 'right';
+    ctx.fillText(`@efootballleagueuz • ${seasonShort}`, this.WIDTH - padX, footerY + 18);
+    ctx.restore();
+
+    const slug = isChallenge ? 'chellenj' : 'chl';
+    const stageSlug = stage.toLowerCase();
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      jpegDataUrl: canvas.toDataURL('image/jpeg', 0.88),
+      filename: `efootball_${slug}_${stageSlug}.png`,
+      jpegFilename: `efootball_${slug}_${stageSlug}.jpg`,
+      caption: isChallenge
+        ? `<b>🛡️ CHELLENJ LIGA • ${stageTitle}</b>\n\n@efootballleagueuz`
+        : `<b>🏆 CHEMPIONLAR LIGASI • ${stageTitle}</b>\n\n@efootballleagueuz`,
+      playoffMeta: { type, stage }
+    };
+  },
+
+  /**
+   * F) Render 1080x1350 Top Scorers (Oltin Butsa) Poster — Black & Gold Premium Theme
+   */
+  async renderTopScorersCanvas(overview) {
+    const league = overview.league || {};
+    const code = (league.code || 'A').toUpperCase();
+    const curRound = league.current_round || 1;
+    const seasonShort = String(league.season || '1-MAVSUM').replace(/\s*\(\d{4}\)/, '').trim().toUpperCase();
+    const standings = Array.isArray(overview.standings) ? overview.standings : [];
+
+    // Sort by goals_for DESC (tiebreak: goals per game DESC, goal_diff DESC, points DESC), take Top 10
+    const ranked = standings
+      .filter(r => r && (r.status !== 'withdrawn' || Number(r.goals_for || 0) > 0))
+      .slice()
+      .sort((a, b) => {
+        const gDiff = (Number(b.goals_for) || 0) - (Number(a.goals_for) || 0);
+        if (gDiff !== 0) return gDiff;
+        const avgA = (Number(a.played) || 0) > 0 ? (Number(a.goals_for) || 0) / Number(a.played) : 0;
+        const avgB = (Number(b.played) || 0) > 0 ? (Number(b.goals_for) || 0) / Number(b.played) : 0;
+        if (Math.abs(avgB - avgA) > 0.001) return avgB - avgA;
+        return ((Number(b.goal_diff) || 0) - (Number(a.goal_diff) || 0)) || ((Number(b.points) || 0) - (Number(a.points) || 0));
+      })
+      .slice(0, 10);
+
+    const totalLeagueGoals = standings.reduce((acc, r) => acc + (Number(r.goals_for) || 0), 0);
+
+    const logoEntries = await Promise.all(
+      ranked.map(async (row) => [row.participant_id || row.id, row.status === 'withdrawn' ? null : await this.loadLogo(row.club_logo)])
+    );
+    const logoMap = new Map(logoEntries);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = this.WIDTH;
+    canvas.height = this.HEIGHT;
+    const ctx = canvas.getContext('2d');
+
+    this.drawThemedBackdrop(ctx, 'scorers');
+    this.drawThemedHeader(ctx, {
+      eyebrow: 'OLTIN BUTSA • EFOOTBALL SUPERLIGA',
+      title: `TO‘PURARLAR • ${code} LIGA`,
+      rightPillText: `${curRound}-TUR • ${seasonShort}`,
+      theme: 'scorers'
+    });
+
+    const padX = 48;
+    const tableW = this.WIDTH - padX * 2; // 984
+
+    // Column anchors
+    const colRank = padX + 42;
+    const colClubX = padX + 92;
+    const colPlayed = padX + 700;
+    const colGoalsRight = padX + tableW - 22;
+
+    // Header bar
+    const headY = 178;
+    const headH = 44;
+    this.roundRect(ctx, padX, headY, tableW, headH, 12);
+    ctx.fillStyle = 'rgba(26, 20, 10, 0.92)';
+    ctx.fill();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.24)';
+    ctx.stroke();
+
+    ctx.font = '700 17px Rubik, sans-serif';
+    ctx.fillStyle = '#d4a64a';
+    ctx.textBaseline = 'middle';
+    const headCy = headY + headH / 2;
+
+    ctx.textAlign = 'center';
+    ctx.fillText('#', colRank, headCy);
+    ctx.textAlign = 'left';
+    ctx.fillText('KLUB / O‘YINCHI', colClubX, headCy);
+    ctx.textAlign = 'center';
+    ctx.fillText("O‘YIN (O‘)", colPlayed, headCy);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#fde047';
+    ctx.fillText('GOLLAR', colGoalsRight, headCy);
+
+    const rowsStartY = 234;
+    const availH = 994;
+    const count = Math.max(ranked.length, 1);
+    const gap = count >= 10 ? 10 : 14;
+    const rowH = Math.max(70, Math.min(104, Math.floor((availH - (count - 1) * gap) / count)));
+    const logoSize = Math.min(52, Math.round(rowH * 0.62));
+
+    if (ranked.length === 0) {
+      ctx.font = '600 28px Rubik, sans-serif';
+      ctx.fillStyle = '#a8a29e';
+      ctx.textAlign = 'center';
+      ctx.fillText(`${code} Ligada hali to‘purarlar statistikasi yo‘q`, this.WIDTH / 2, 680);
+    } else {
+      ranked.forEach((row, idx) => {
+        const y = rowsStartY + idx * (rowH + gap);
+        const cy = y + rowH / 2;
+        const pos = idx + 1;
+        const isFirst = pos === 1;
+        const isTop3 = pos <= 3;
+        const isWithdrawn = row.status === 'withdrawn';
+        const pid = row.participant_id || row.id;
+        const goals = Number(row.goals_for) || 0;
+        const played = Number(row.played) || 0;
+        const avgStr = played > 0 ? `${(goals / played).toFixed(1)}/o‘yin` : '0.0/o‘yin';
+
+        // Row card
+        this.roundRect(ctx, padX, y, tableW, rowH, 16);
+        const rg = ctx.createLinearGradient(padX, y, padX + tableW, y);
+        if (isFirst) {
+          rg.addColorStop(0, 'rgba(251, 191, 36, 0.30)');
+          rg.addColorStop(0.55, 'rgba(34, 25, 11, 0.94)');
+          rg.addColorStop(1, 'rgba(20, 16, 10, 0.92)');
+        } else if (pos === 2) {
+          rg.addColorStop(0, 'rgba(203, 213, 225, 0.16)');
+          rg.addColorStop(0.55, 'rgba(23, 21, 20, 0.90)');
+          rg.addColorStop(1, 'rgba(15, 14, 15, 0.90)');
+        } else if (pos === 3) {
+          rg.addColorStop(0, 'rgba(217, 119, 6, 0.18)');
+          rg.addColorStop(0.55, 'rgba(23, 19, 15, 0.90)');
+          rg.addColorStop(1, 'rgba(15, 13, 12, 0.90)');
+        } else {
+          rg.addColorStop(0, 'rgba(22, 19, 16, 0.86)');
+          rg.addColorStop(1, 'rgba(14, 13, 14, 0.84)');
+        }
+        ctx.fillStyle = rg;
+        ctx.fill();
+
+        ctx.lineWidth = isFirst ? 2 : 1;
+        ctx.strokeStyle = isFirst
+          ? 'rgba(251, 191, 36, 0.62)'
+          : (isTop3 ? 'rgba(251, 191, 36, 0.24)' : 'rgba(255, 255, 255, 0.075)');
+        ctx.stroke();
+
+        // Medal / Rank badge
+        const badgeR = isFirst ? 23 : 20;
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(colRank, cy, badgeR, 0, Math.PI * 2);
+        if (isFirst) {
+          const mg = ctx.createLinearGradient(colRank - badgeR, cy - badgeR, colRank + badgeR, cy + badgeR);
+          mg.addColorStop(0, '#fde047');
+          mg.addColorStop(1, '#d97706');
+          ctx.fillStyle = mg;
+        } else if (pos === 2) {
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.22)';
+        } else if (pos === 3) {
+          ctx.fillStyle = 'rgba(217, 119, 6, 0.28)';
+        } else {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.07)';
+        }
+        ctx.fill();
+        ctx.font = `700 ${isFirst ? 22 : 19}px Rubik, sans-serif`;
+        ctx.fillStyle = isFirst ? '#120d04' : (pos === 2 ? '#f1f5f9' : (pos === 3 ? '#fdba74' : '#cbd5e1'));
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`#${pos}`, colRank, cy + 1);
+        ctx.restore();
+
+        // Club Logo
+        const emblemCx = colClubX + logoSize / 2;
+        const displayClub = isWithdrawn ? (row.club_name || 'Chetlatilgan') : (row.club_name || row.player_name || "Noma'lum");
+        this.drawClubEmblem(ctx, {
+          img: logoMap.get(pid) || null,
+          name: displayClub,
+          shortName: row.club_short || '',
+          color: row.club_badge_color || '#f59e0b',
+          isWithdrawn,
+          cx: emblemCx,
+          cy,
+          size: logoSize
+        });
+
+        // Club Name + @username
+        const textX = colClubX + logoSize + 18;
+        const maxClubW = (colPlayed - 68) - textX;
+        const subLine = isWithdrawn
+          ? 'Turnirdan chetlatilgan'
+          : (row.username ? `@${String(row.username).replace(/^@+/, '')}` : (row.player_name && row.player_name !== displayClub ? row.player_name : ''));
+
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.font = `700 ${isFirst ? 26 : 23}px Rubik, sans-serif`;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(this.truncateText(ctx, displayClub, maxClubW), textX, subLine ? cy - 12 : cy);
+        if (subLine) {
+          ctx.font = '500 16px Rubik, sans-serif';
+          ctx.fillStyle = isFirst ? '#fde68a' : '#a8a29e';
+          ctx.fillText(this.truncateText(ctx, subLine, maxClubW), textX, cy + 15);
+        }
+
+        // Matches Played + Avg Goals
+        ctx.textAlign = 'center';
+        ctx.font = '700 22px Rubik, sans-serif';
+        ctx.fillStyle = '#e2e8f0';
+        ctx.fillText(`${played} O‘`, colPlayed, cy - 10);
+        ctx.font = '500 14px Rubik, sans-serif';
+        ctx.fillStyle = '#a8a29e';
+        ctx.fillText(avgStr, colPlayed, cy + 14);
+
+        // Right Goal Count Highlight Pill (`33 GOL`)
+        const goalPillW = 166;
+        const goalPillH = Math.min(54, rowH - 18);
+        const goalPillX = colGoalsRight - goalPillW;
+        const goalPillY = cy - goalPillH / 2;
+
+        this.roundRect(ctx, goalPillX, goalPillY, goalPillW, goalPillH, 14);
+        if (isFirst) {
+          const gp = ctx.createLinearGradient(goalPillX, goalPillY, goalPillX + goalPillW, goalPillY + goalPillH);
+          gp.addColorStop(0, '#f59e0b');
+          gp.addColorStop(1, '#fde047');
+          ctx.fillStyle = gp;
+        } else {
+          ctx.fillStyle = isTop3 ? 'rgba(251, 191, 36, 0.16)' : 'rgba(45, 224, 138, 0.13)';
+        }
+        ctx.fill();
+        if (!isFirst) {
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = isTop3 ? 'rgba(251, 191, 36, 0.42)' : 'rgba(45, 224, 138, 0.34)';
+          ctx.stroke();
+        }
+
+        ctx.font = `700 ${isFirst ? 28 : 25}px Rubik, sans-serif`;
+        ctx.fillStyle = isFirst ? '#120d04' : (isTop3 ? '#fde047' : '#2de08a');
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${goals} GOL`, goalPillX + goalPillW / 2, cy + 1);
+      });
+    }
+
+    // Footer
+    const footerY = 1266;
+    ctx.save();
+    const lineGrad = ctx.createLinearGradient(padX, 0, this.WIDTH - padX, 0);
+    lineGrad.addColorStop(0, 'rgba(255, 255, 255, 0.05)');
+    lineGrad.addColorStop(0.5, 'rgba(251, 191, 36, 0.42)');
+    lineGrad.addColorStop(1, 'rgba(255, 255, 255, 0.05)');
+    ctx.fillStyle = lineGrad;
+    ctx.fillRect(padX, footerY - 22, this.WIDTH - padX * 2, 1.5);
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 19px Rubik, sans-serif';
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(`Jami urilgan gollar (${code} Liga): ${totalLeagueGoals}`, padX, footerY + 18);
+
+    ctx.font = '700 22px Rubik, sans-serif';
+    ctx.fillStyle = '#fbbf24';
+    ctx.textAlign = 'right';
+    ctx.fillText(`@efootballleagueuz • ${seasonShort}`, this.WIDTH - padX, footerY + 18);
+    ctx.restore();
+
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      jpegDataUrl: canvas.toDataURL('image/jpeg', 0.88),
+      filename: `efootball_${code.toLowerCase()}_liga_topurarlar_${curRound}tur.png`,
+      jpegFilename: `efootball_${code.toLowerCase()}_liga_topurarlar_${curRound}tur.jpg`,
+      caption: `<b>⚽ TO‘PURARLAR • ${code} LIGA (${curRound}-tur)</b>\n\n@efootballleagueuz`
+    };
+  },
+
+  /**
+   * Shared Preview Modal Renderer for all 6 HD 1080x1350 Posters
+   */
+  showPreviewModal(result, titleLabel, { playoffSwitcher = null } = {}) {
+    this._lastResult = result;
+    this._sending = false;
+
+    const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
+    const iosHintText = tr('ui.poster.iosLongPressHint', 'Rasmni saqlash uchun ustiga bosib turing → Galereyaga saqlash');
+    const isIOS = this.isIOSWebView();
+
+    const switcherHtml = playoffSwitcher
+      ? `
+        <div class="poster-stage-pills" style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+          ${[
+            { key: 'R16', label: '1/8 Final' },
+            { key: 'QF', label: '1/4 Final' },
+            { key: 'SF', label: '1/2 Final' },
+            { key: 'FINAL', label: 'Final' }
+          ].map(s => `
+            <button
+              type="button"
+              class="poster-league-pill ${playoffSwitcher.stage === s.key ? 'active' : ''}"
+              style="flex:1;min-width:68px;padding:7px 6px;font-size:11.5px;"
+              onclick="PosterGenerator.openPlayoffPoster('${playoffSwitcher.type}', '${s.key}')"
+            >${s.label}</button>
+          `).join('')}
+        </div>
+      `
+      : '';
+
+    UI.modal('posterPreviewModal', `
+      <div class="poster-modal-head">
+        <button type="button" class="poster-back-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="${this.escape(tr('ui.common.back', 'Orqaga'))}">
+          ${UI.icon('arrow-left', 15)}
+          <span>${this.escape(tr('ui.common.back', 'Orqaga'))}</span>
+        </button>
+        <div style="min-width:0;flex:1;text-align:center;">
+          <span class="admin-eyebrow">KANAL POSTERI • 1080×1350</span>
+          <h3 style="margin:1px 0 0;font-size:14px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(titleLabel)}</h3>
+        </div>
+        <button type="button" class="pp-close-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="${this.escape(tr('ui.common.close', 'Yopish'))}">
+          ${UI.icon('x', 15)}
+        </button>
+      </div>
+
+      ${switcherHtml}
+
+      <div class="poster-preview-stage">
+        <img src="${result.dataUrl}" alt="${this.escape(titleLabel)}" class="poster-preview-img" id="posterPreviewImg" />
+      </div>
+
+      <div class="ios-save-hint-box" id="posterIosSaveHint" style="${isIOS ? '' : 'display:none;'}">
+        ${UI.icon('image', 15)}
+        <span>${this.escape(iosHintText)}</span>
+      </div>
+
+      <div class="poster-modal-actions" style="flex-direction:column;gap:8px;">
+        <button type="button" class="pill on" id="btnSendPosterBot" style="width:100%;min-height:46px;" onclick="PosterGenerator.sendToBot(false)">
+          ${UI.icon('send', 15)}
+          <span>${this.escape(tr('ui.poster.sendHdBtn', 'Botga yuborish (HD)'))}</span>
+        </button>
+        <div style="display:flex;gap:8px;width:100%;">
+          <button type="button" class="pill" id="btnSendPosterDoc" style="flex:1;min-height:40px;font-size:12px;" onclick="PosterGenerator.sendToBot(true)">
+            ${UI.icon('file-text', 14)}
+            <span>${this.escape(tr('ui.poster.sendDocBtn', 'HD Fayl (Document)'))}</span>
+          </button>
+          <button type="button" class="pill" id="btnSharePoster" style="flex:1;min-height:40px;font-size:12px;" onclick="PosterGenerator.shareOrSavePoster()">
+            ${UI.icon('share-2', 14)}
+            <span>${this.escape(tr('ui.poster.shareBtn', 'Saqlash / Ulashish'))}</span>
+          </button>
+        </div>
+      </div>
+    `, { maxWidth: '460px' });
+
+    this.bindTelegramBackButton();
+    const overlayEl = document.getElementById('posterPreviewModal');
+    if (overlayEl) {
+      overlayEl.onclick = (ev) => {
+        if (ev.target === overlayEl) this.closePreviewModal();
+      };
+    }
+    if (window.UISound && typeof UISound.tap === 'function') UISound.tap();
+  },
+
+  /**
+   * Open ChL (`UCL`) or Challenge League (`CHALLENGE`) HD 1080x1350 Poster
+   */
+  async openPlayoffPoster(type = 'UCL', stage = null) {
     if (!this.isAdminAllowed()) {
       UI.toast('Faqat adminlar poster yarata oladi.', 'error');
       return;
     }
 
-    try { window.TelegramService?.haptic('selection'); } catch (e) {}
+    const normType = String(type || 'UCL').trim().toUpperCase() === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
+    const stageArg = (stage && String(stage).toLowerCase() !== 'auto') ? String(stage).toUpperCase() : null;
+
+    UI.modal('posterPreviewModal', `
+      <div style="padding: 28px 12px; text-align: center;">
+        <div class="spinner"></div>
+        <div style="color: var(--text-secondary); font-size: 13px; margin-top: 10px;">
+          ${normType === 'CHALLENGE' ? 'Chellenj Liga' : 'Chempionlar Ligasi'} HD Posteri tayyorlanmoqda...
+        </div>
+      </div>
+    `, { maxWidth: '460px' });
+
+    try {
+      if (document.fonts && document.fonts.ready) {
+        await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
+      }
+
+      const bracketData = (API && typeof API.getPlayoffs === 'function')
+        ? await API.getPlayoffs(normType)
+        : await API.getPlayoffBracket(normType);
+
+      if (!bracketData || bracketData.success === false) {
+        throw new Error(bracketData?.message || 'Pley-off ma‘lumotlarini yuklab bo‘lmadi');
+      }
+
+      const result = await this.renderPlayoffCanvas(bracketData, normType, stageArg);
+      const activeStage = result.playoffMeta?.stage || 'R16';
+      const stageLabels = { R16: '1/8 Final', QF: '1/4 Final', SF: '1/2 Final', FINAL: 'Final' };
+      const titleLabel = `${normType === 'CHALLENGE' ? 'Chellenj Liga' : 'Chempionlar Ligasi'} • ${stageLabels[activeStage] || activeStage}`;
+
+      this.showPreviewModal(result, titleLabel, {
+        playoffSwitcher: { type: normType, stage: activeStage }
+      });
+    } catch (err) {
+      console.error('Playoff poster error:', err);
+      this.closePreviewModal();
+      UI.toast(err.message || 'Pley-off posterini yaratishda xatolik yuz berdi', 'error', 4000);
+    }
+  },
+
+  /**
+   * Open Top Scorers (Oltin Butsa) HD 1080x1350 Poster for a League
+   */
+  async openTopScorersPoster(leagueCode = 'A') {
+    if (!this.isAdminAllowed()) {
+      UI.toast('Faqat adminlar poster yarata oladi.', 'error');
+      return;
+    }
+
+    const code = String(leagueCode || 'A').trim().toUpperCase();
+    UI.modal('posterPreviewModal', `
+      <div style="padding: 28px 12px; text-align: center;">
+        <div class="spinner"></div>
+        <div style="color: var(--text-secondary); font-size: 13px; margin-top: 10px;">
+          ${code} Liga To‘purarlar HD Posteri tayyorlanmoqda...
+        </div>
+      </div>
+    `, { maxWidth: '460px' });
+
+    try {
+      if (document.fonts && document.fonts.ready) {
+        await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1500))]);
+      }
+
+      const overview = await API.adminGetOverview(code);
+      if (!overview || !overview.success) {
+        throw new Error(overview?.message || 'Liga ma‘lumotlarini yuklab bo‘lmadi');
+      }
+
+      const result = await this.renderTopScorersCanvas(overview);
+      const curRound = overview.league?.current_round || 1;
+      this.showPreviewModal(result, `${code} Liga • To‘purarlar (${curRound}-tur)`);
+    } catch (err) {
+      console.error('Top scorers poster error:', err);
+      this.closePreviewModal();
+      UI.toast(err.message || 'To‘purarlar posterini yaratishda xatolik yuz berdi', 'error', 4000);
+    }
+  },
+
+  /**
+   * Generate poster and open Admin Preview Modal
+   */
+  async generateAndPreview({ leagueCode = 'A', type = 'standings', roundNumber = null, playoffStage = null }) {
+    if (type === 'playoff_ucl') {
+      return this.openPlayoffPoster('UCL', playoffStage);
+    }
+    if (type === 'playoff_challenge') {
+      return this.openPlayoffPoster('CHALLENGE', playoffStage);
+    }
+    if (type === 'top_scorers') {
+      return this.openTopScorersPoster(leagueCode);
+    }
+
+    if (!this.isAdminAllowed()) {
+      UI.toast('Faqat adminlar poster yarata oladi.', 'error');
+      return;
+    }
 
     UI.modal('posterPreviewModal', `
       <div style="padding: 28px 12px; text-align: center;">
@@ -1017,9 +1970,6 @@ const PosterGenerator = {
           ? await this.renderRoundCanvas(overview, roundNumber, 'results')
           : await this.renderStandingsCanvas(overview));
 
-      this._lastResult = result;
-      this._sending = false;
-
       const resolvedRound = roundNumber || overview.league?.current_round || 1;
       const titleLabel = isAnnounce
         ? `${leagueCode} Liga • ${resolvedRound}-tur anonsi`
@@ -1027,62 +1977,7 @@ const PosterGenerator = {
           ? `${leagueCode} Liga • ${resolvedRound}-tur natijalari`
           : `${leagueCode} Liga • Turnir jadvali posteri`);
 
-      const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
-      const iosHintText = tr('ui.poster.iosLongPressHint', 'Rasmni saqlash uchun ustiga bosib turing → Galereyaga saqlash');
-      const isIOS = this.isIOSWebView();
-
-      UI.modal('posterPreviewModal', `
-        <div class="poster-modal-head">
-          <button type="button" class="poster-back-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="${this.escape(tr('ui.common.back', 'Orqaga'))}">
-            ${UI.icon('arrow-left', 15)}
-            <span>${this.escape(tr('ui.common.back', 'Orqaga'))}</span>
-          </button>
-          <div style="min-width:0;flex:1;text-align:center;">
-            <span class="admin-eyebrow">KANAL POSTERI • 1080×1350</span>
-            <h3 style="margin:1px 0 0;font-size:14px;color:#ffffff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${this.escape(titleLabel)}</h3>
-          </div>
-          <button type="button" class="pp-close-btn" onclick="PosterGenerator.closePreviewModal()" aria-label="${this.escape(tr('ui.common.close', 'Yopish'))}">
-            ${UI.icon('x', 15)}
-          </button>
-        </div>
-
-        <div class="poster-preview-stage">
-          <img src="${result.dataUrl}" alt="${this.escape(titleLabel)}" class="poster-preview-img" id="posterPreviewImg" />
-        </div>
-
-        <div class="ios-save-hint-box" id="posterIosSaveHint" style="${isIOS ? '' : 'display:none;'}">
-          ${UI.icon('image', 15)}
-          <span>${this.escape(iosHintText)}</span>
-        </div>
-
-        <div class="poster-modal-actions" style="flex-direction:column;gap:8px;">
-          <button type="button" class="pill on" id="btnSendPosterBot" style="width:100%;min-height:46px;" onclick="PosterGenerator.sendToBot(false)">
-            ${UI.icon('send', 15)}
-            <span>${this.escape(tr('ui.poster.sendHdBtn', 'Botga yuborish (HD)'))}</span>
-          </button>
-          <div style="display:flex;gap:8px;width:100%;">
-            <button type="button" class="pill" id="btnSendPosterDoc" style="flex:1;min-height:40px;font-size:12px;" onclick="PosterGenerator.sendToBot(true)">
-              ${UI.icon('file-text', 14)}
-              <span>${this.escape(tr('ui.poster.sendDocBtn', 'HD Fayl (Document)'))}</span>
-            </button>
-            <button type="button" class="pill" id="btnSharePoster" style="flex:1;min-height:40px;font-size:12px;" onclick="PosterGenerator.shareOrSavePoster()">
-              ${UI.icon('share-2', 14)}
-              <span>${this.escape(tr('ui.poster.shareBtn', 'Saqlash / Ulashish'))}</span>
-            </button>
-          </div>
-        </div>
-      `, { maxWidth: '460px' });
-
-      this.bindTelegramBackButton();
-      // Ensure clicking backdrop also unbinds Telegram BackButton cleanly
-      const overlayEl = document.getElementById('posterPreviewModal');
-      if (overlayEl) {
-        overlayEl.onclick = (ev) => {
-          if (ev.target === overlayEl) this.closePreviewModal();
-        };
-      }
-
-      try { window.TelegramService?.haptic('success'); } catch (e) {}
+      this.showPreviewModal(result, titleLabel);
     } catch (err) {
       console.error('Poster generation error:', err);
       this.closePreviewModal();

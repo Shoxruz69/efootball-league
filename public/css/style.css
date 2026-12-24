@@ -8120,6 +8120,25 @@ select.form-control option {
   gap: 8px;
 }
 
+.poster-type-grid.poster-type-grid-6 {
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.poster-type-grid.poster-type-grid-6 .poster-type-btn {
+  padding: 10px 9px;
+  min-width: 0;
+}
+
+.poster-type-grid.poster-type-grid-6 .poster-type-btn strong {
+  font-size: 12.5px;
+}
+
+.poster-type-grid.poster-type-grid-6 .poster-type-btn small {
+  font-size: 10.5px;
+  line-height: 1.25;
+}
+
 .poster-back-btn {
   display: inline-flex;
   align-items: center;
