@@ -346,6 +346,7 @@ router.get('/overview', (req, res) => {
         roundLocks
       },
       notificationSettings: db.getNotificationSettings(),
+      snowEnabled: db.getSnowEnabled(),
       subscriptionSettings: getSubscriptionSettings(),
       premiere: getPremiereConfig(),
       waitingRoom: {
@@ -2128,6 +2129,33 @@ function handleSaveGlobalSettings(req, res) {
 
 router.post('/settings', handleSaveGlobalSettings);
 router.put('/settings', handleSaveGlobalSettings);
+
+// 6j-0b. Global Winter Snow toggle (POST /api/admin/snow — Admin-only)
+router.post('/snow', (req, res) => {
+  try {
+    if (!req.isAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Ruxsat berilmagan. Faqat adminlar qishki qor rejimini o‘zgartira oladi.'
+      });
+    }
+    const enabled = req.body?.enabled === true || req.body?.enabled === 1 || req.body?.enabled === '1' || req.body?.enabled === 'true';
+    db.setSnowEnabled(enabled);
+    scheduleNeonSync('snow_settings');
+    broadcast({ type: 'snow_updated', enabled });
+    res.json({
+      success: true,
+      enabled,
+      snowEnabled: enabled,
+      message: enabled
+        ? 'Qishki qor rejimi barcha foydalanuvchilar uchun yoqildi.'
+        : "Qishki qor rejimi barcha foydalanuvchilar uchun o'chirildi."
+    });
+  } catch (err) {
+    console.error('Snow toggle xatoligi:', err);
+    res.status(500).json({ success: false, message: 'Qishki qor sozlamasini saqlashda xatolik.' });
+  }
+});
 
 // 6j. Update league settings (name, season, limit, registration_open, paid_entry_enabled, match_duration, rules, payment cards)
 router.put('/league/settings', (req, res) => {

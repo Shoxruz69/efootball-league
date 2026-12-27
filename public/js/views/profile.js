@@ -95,6 +95,57 @@ const ProfileView = {
     }
   },
 
+  renderSnowCardHtml() {
+    const userOn = window.WinterSnow ? WinterSnow.isUserEnabled() : (localStorage.getItem('ef_winter_snow') !== 'off');
+    const globalOn = window.WinterSnow ? WinterSnow.isGlobalEnabled() : true;
+    const effectiveOn = userOn && globalOn;
+    const onLabel = this.tr('ui.profile.snowOn', 'Yoqilgan');
+    const offLabel = this.tr('ui.profile.snowOff', "O'chirilgan");
+    const subText = !globalOn
+      ? this.tr('ui.profile.snowDisabledGlobal', "Admin tomonidan vaqtincha o'chirilgan")
+      : this.tr('ui.profile.snowSub', 'Qor yog‘ishi va tokchalarda koptok o‘yini');
+
+    return `
+      <div class="white-card profile-sound-card" id="profileSnowCard">
+        <div style="flex:1;min-width:0;">
+          <small style="color:var(--cyan);font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
+            ${UI.icon('snowflake', 13)}
+            <span>${this.escape(this.tr('ui.profile.snowTitle', 'Qishki qor'))}</span>
+          </small>
+          <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">
+            ${this.escape(subText)}
+          </div>
+        </div>
+        <button
+          type="button"
+          class="sound-toggle-btn ${effectiveOn ? 'is-on' : ''}"
+          id="btnToggleWinterSnow"
+          aria-pressed="${effectiveOn ? 'true' : 'false'}"
+          ${!globalOn ? 'disabled style="opacity:0.55;cursor:not-allowed;"' : ''}
+          onclick="ProfileView.toggleWinterSnow()"
+        >
+          ${UI.icon('snowflake', 14)}
+          <span>${this.escape(effectiveOn ? onLabel : offLabel)}</span>
+        </button>
+      </div>
+    `;
+  },
+
+  toggleWinterSnow() {
+    if (!window.WinterSnow) return;
+    if (!WinterSnow.isGlobalEnabled()) {
+      UI.toast("Qishki qor rejimi admin tomonidan vaqtincha o'chirilgan.", 'info');
+      return;
+    }
+    const nextEnabled = !WinterSnow.isUserEnabled();
+    WinterSnow.setEnabled(nextEnabled);
+    try { window.UISound?.tap(); } catch (e) {}
+    const card = document.getElementById('profileSnowCard');
+    if (card) {
+      card.outerHTML = this.renderSnowCardHtml();
+    }
+  },
+
   async loadProfile() {
     const area = document.getElementById('profileCardsArea');
     if (!area) return;
@@ -123,6 +174,7 @@ const ProfileView = {
           </button>
         </div>
         ${this.renderSoundCardHtml()}
+        ${this.renderSnowCardHtml()}
       `;
       return;
     }
@@ -312,6 +364,7 @@ const ProfileView = {
           </div>
           ${langCardHtml}
           ${this.renderSoundCardHtml()}
+          ${this.renderSnowCardHtml()}
           ${puskasCardHtml}
           ${quickShortcutsHtml}
           ${adminEntryCardHtml}
@@ -377,7 +430,7 @@ const ProfileView = {
         </div>
 
         <!-- VIP Card (Price-Free: Perks & Quota + Black/Gold Foil Sweep) -->
-        <div class="white-card vip-profile-card vip-profile-card-extended vip-foil-sheen ${isVip ? 'is-vip-active' : ''}">
+        <div class="white-card vip-profile-card vip-profile-card-extended vip-foil-sheen ${isVip ? 'is-vip-active' : ''}" data-snow-ledge="profile-vip">
           <div class="vip-profile-head-row">
             <div style="flex:1;min-width:0;">
               <small style="color:#ffd166;font-weight:700;letter-spacing:0.6px;display:inline-flex;align-items:center;gap:5px;">
@@ -419,6 +472,7 @@ const ProfileView = {
 
         ${langCardHtml}
         ${this.renderSoundCardHtml()}
+        ${this.renderSnowCardHtml()}
         ${puskasCardHtml}
         ${quickShortcutsHtml}
 

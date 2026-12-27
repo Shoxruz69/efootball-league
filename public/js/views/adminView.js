@@ -282,6 +282,10 @@ const AdminView = {
           group_moderation_enabled: overview.notificationSettings.group_moderation_enabled !== false
         };
       }
+      if (typeof overview.snowEnabled === 'boolean') {
+        this.state.snowEnabled = overview.snowEnabled;
+        window.WinterSnow?.setGlobalEnabled?.(overview.snowEnabled);
+      }
       if (overview.subscriptionSettings) {
         this.state.subscriptionSettings = overview.subscriptionSettings;
       }
@@ -4068,6 +4072,20 @@ const AdminView = {
               <span class="admin-switch-slider"></span>
             </span>
           </label>
+
+          <label class="admin-switch-row" id="adminWinterSnowToggleRow">
+            <div>
+              <strong style="display:inline-flex;align-items:center;gap:5px;">
+                ${UI.icon('snowflake', 14)}
+                <span>Qishki qor rejimi (Barchaga)</span>
+              </strong>
+              <small>Mini App bo'ylab qor yog'ishi va tokchalarda koptok fizikasi (1 bosishda barchaga o'chadi)</small>
+            </div>
+            <span class="admin-switch">
+              <input type="checkbox" id="setWinterSnowGlobal" ${this.state.snowEnabled !== false ? 'checked' : ''} onchange="AdminView.toggleGlobalSnow()" />
+              <span class="admin-switch-slider"></span>
+            </span>
+          </label>
         </div>
       </div>
 
@@ -4314,6 +4332,27 @@ const AdminView = {
       if (evEl) evEl.checked = prev.events_enabled;
       if (modEl) modEl.checked = prev.group_moderation_enabled;
       UI.toast(err.message || 'Sozlamani saqlab bo‘lmadi', 'error');
+    }
+  },
+
+  async toggleGlobalSnow() {
+    const el = document.getElementById('setWinterSnowGlobal');
+    const prev = this.state.snowEnabled !== false;
+    const next = el ? Boolean(el.checked) : !prev;
+    this.state.snowEnabled = next;
+
+    try {
+      const res = await API.adminUpdateSnow(next);
+      const finalVal = typeof res.enabled === 'boolean' ? res.enabled : next;
+      this.state.snowEnabled = finalVal;
+      if (el) el.checked = finalVal;
+      window.WinterSnow?.setGlobalEnabled?.(finalVal);
+      try { window.UISound?.tap(); } catch (e) {}
+      UI.toast(res.message || (finalVal ? 'Qishki qor rejimi yoqildi' : "Qishki qor rejimi barchaga o'chirildi"), 'success', 2800);
+    } catch (err) {
+      this.state.snowEnabled = prev;
+      if (el) el.checked = prev;
+      UI.toast(err.message || 'Qishki qor sozlamasini saqlab bo‘lmadi', 'error');
     }
   },
 

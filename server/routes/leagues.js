@@ -78,6 +78,7 @@ router.get('/', (req, res) => {
     }
     res.json({
       success: true,
+      snowEnabled: db.getSnowEnabled(),
       leagues,
       userLeagueCode
     });

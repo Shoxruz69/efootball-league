@@ -256,6 +256,7 @@ router.get('/me', requireAuth, (req, res) => {
           postponeQuota: postponeQuotaUnreg
         },
         paidEntryEnabled,
+        snowEnabled: db.getSnowEnabled(),
         paymentStatus: latestPayment ? latestPayment.status : 'none',
         payment: latestPayment || null,
         vipPayment: latestVipPayment || null,
@@ -349,6 +350,7 @@ router.get('/me', requireAuth, (req, res) => {
         postponeQuota
       },
       paidEntryEnabled,
+      snowEnabled: db.getSnowEnabled(),
       paymentStatus: 'approved',
       payment: latestPayment || null,
       vipPayment: latestVipPayment || null,

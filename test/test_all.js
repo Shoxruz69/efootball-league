@@ -2809,9 +2809,56 @@ async function runTests() {
     assert(adminJs.includes('btnPosterTypeTopScorers') && adminJs.includes('btnPosterTypeUcl') && adminJs.includes('btnPosterTypeChallenge'), 'AdminView Kanal Posteri bo‘limida 3 ta yangi poster tugmasi bo‘lishi shart');
     assert(adminJs.includes('posterPlayoffStageSelect') && adminJs.includes("PosterGenerator.openPlayoffPoster('UCL'") && adminJs.includes("PosterGenerator.openPlayoffPoster('CHALLENGE'") && adminJs.includes('PosterGenerator.openTopScorersPoster(leagueCode)'), 'AdminView 3 ta yangi posterni to‘g‘ri chaqirishi shart');
     assert(apiJs.includes('getPlayoffs(type') && apiJs.includes('/api/playoffs/'), 'api.js GET /api/playoffs/:type metodiga ega bo‘lishi shart');
-    assert(indexHtml.includes('posterGenerator.js?v=20261224_40') && indexHtml.includes('adminView.js?v=20261224_40'), 'index.html cache-buster versiyasi yangilangan bo‘lishi shart');
+    assert(/posterGenerator\.js\?v=\d+_\d+/.test(indexHtml) && /adminView\.js\?v=\d+_\d+/.test(indexHtml), 'index.html cache-buster versiyasi yangilangan bo‘lishi shart');
 
     console.log('✅ Test 43: Murojaat Reply himoyasi, haqiqiy sendVoice/chat tarixi routeri va 3 ta HD 1080×1350 (ChL, Chellenj, To‘purarlar) poster tasdiqlandi');
+  }
+
+  // TEST 44: Interactive 60fps Winter Snow Physics (`public/js/snow.js`), Ledges,
+  //          `UISound.snowDrop()`, Player & Admin Global ON/OFF (`POST /api/admin/snow`, WS `snow_updated`)
+  {
+    const fsMod = require('fs');
+    const path = require('path');
+    const realDbModule = require('../server/db');
+
+    // 44.1 — Backend system_settings (`snow_enabled`) default ON, toggle OFF/ON
+    assert.strictEqual(realDbModule.getSnowEnabled(db), true, 'Default snow_enabled true bo‘lishi shart');
+    realDbModule.setSnowEnabled(false, db);
+    assert.strictEqual(realDbModule.getSnowEnabled(db), false, 'setSnowEnabled(false) saqlanishi shart');
+    realDbModule.setSnowEnabled(true, db);
+    assert.strictEqual(realDbModule.getSnowEnabled(db), true, 'setSnowEnabled(true) saqlanishi shart');
+
+    // 44.2 — Backend routes wire `snowEnabled` & `POST /api/admin/snow` + WS broadcast + Neon sync
+    const adminRouteSrc = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'admin.js'), 'utf8');
+    const partRouteSrc = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'participants.js'), 'utf8');
+    const leaguesRouteSrc = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'leagues.js'), 'utf8');
+    assert(adminRouteSrc.includes("router.post('/snow'") && adminRouteSrc.includes("scheduleNeonSync('snow_settings')") && adminRouteSrc.includes("type: 'snow_updated'"), 'POST /api/admin/snow Neon sync va WS broadcast bilan ishlashi shart');
+    assert(partRouteSrc.includes('snowEnabled: db.getSnowEnabled()'), 'GET /api/participants/me (/api/user/me) snowEnabled qaytarishi shart');
+    assert(leaguesRouteSrc.includes('snowEnabled: db.getSnowEnabled()'), 'GET /api/leagues snowEnabled qaytarishi shart');
+
+    // 44.3 — Frontend snow.js physics, constraints (0 blur, 0 HapticFeedback, 0 box-shadow anim, passive listeners, prefers-reduced-motion)
+    const snowJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'snow.js'), 'utf8');
+    const soundJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'sound.js'), 'utf8');
+    const profileJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'profile.js'), 'utf8');
+    const adminViewJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'adminView.js'), 'utf8');
+    const standingsJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'standings.js'), 'utf8');
+    const paymentGateJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'paymentGate.js'), 'utf8');
+    const appJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const indexHtml = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+
+    assert(snowJs.includes('winterSnowCanvas') && snowJs.includes("pointerEvents = 'none'") && snowJs.includes('prefers-reduced-motion: reduce'), 'snow.js yagona canvas, pointer-events:none va prefers-reduced-motion ni qo‘llashi shart');
+    assert(snowJs.includes('quadraticCurveTo') && snowJs.includes('GRAVITY = 0.42') && snowJs.includes('MAX_DRIFT_PX = 13') && snowJs.includes('ef_winter_snow'), 'snow.js 1D heightmap (max 13px), quadraticCurveTo, gravitatsiya va ef_winter_snow kalitiga ega bo‘lishi shart');
+    assert(snowJs.includes('document.hidden') && snowJs.includes('{ passive: true }') && snowJs.includes('snowDrop'), 'snow.js document.hidden pauza, passive pointer va UISound.snowDrop() ga ega bo‘lishi shart');
+    assert(!/HapticFeedback|backdrop-filter|filter:\s*blur|shadowBlur|preventDefault/i.test(snowJs), 'snow.js da blur, shadowBlur, HapticFeedback yoki scroll-blocking preventDefault bo‘lmasligi shart');
+    assert(soundJs.includes('snowDrop()') && soundJs.includes('0.035'), 'sound.js yumshoq UISound.snowDrop() (gain 0.035) ga ega bo‘lishi shart');
+    assert(profileJs.includes('btnToggleWinterSnow') && profileJs.includes('toggleWinterSnow()') && profileJs.includes('data-snow-ledge="profile-vip"'), 'ProfileView da Qishki qor ON/OFF tugmasi va VIP karta tokchasi bo‘lishi shart');
+    assert(standingsJs.includes('data-snow-ledge="cup-ucl"') && standingsJs.includes('data-snow-ledge="cup-challenge"') && standingsJs.includes('data-snow-ledge="hall-of-champions"'), 'Standings bannerlarida data-snow-ledge bo‘lishi shart');
+    assert(paymentGateJs.includes('data-snow-ledge="premiere-countdown"'), 'Premyera sanoq kartasida data-snow-ledge bo‘lishi shart');
+    assert(adminViewJs.includes('setWinterSnowGlobal') && adminViewJs.includes('toggleGlobalSnow()'), 'Admin Panel -> Qoidalar va Sozlama ichida Qishki qor (Barchaga) tugmasi bo‘lishi shart');
+    assert(appJs.includes("t === 'snow_updated'") && appJs.includes('WinterSnow?.onViewChange') && appJs.includes('WinterSnow?.setGlobalEnabled'), 'app.js WS snow_updated, onViewChange va global holatni boshqarishi shart');
+    assert(indexHtml.includes('js/snow.js?v=20261228_41'), 'index.html snow.js ni cache-buster bilan ulashi shart');
+
+    console.log('✅ Test 44: 60fps WinterSnow canvas fizikasi, tokchalar, UISound.snowDrop(), O‘yinchi & Admin global ON/OFF va WS snow_updated tasdiqlandi');
   }
 
   console.log('\n==========================================');

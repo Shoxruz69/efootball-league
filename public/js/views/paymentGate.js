@@ -561,7 +561,7 @@ const PaymentGateView = {
           : this.tr('ui.premiere.publicCountdown', 'Yangi mavsum ochilishigacha:'));
 
       playCardHtml = `
-        <div class="pg-premiere-card" id="pgPremiereCountdownCard">
+        <div class="pg-premiere-card" id="pgPremiereCountdownCard" data-snow-ledge="premiere-countdown">
           <div class="pg-premiere-head">
             <span class="pg-premiere-pill">
               ${UI.icon('sparkles', 13)}

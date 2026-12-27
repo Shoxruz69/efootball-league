@@ -536,6 +536,7 @@ const App = {
     if (content) {
       PaymentGateView.render(content, { initialStep, forceStep });
     }
+    try { window.WinterSnow?.onViewChange?.(); } catch (e) { }
   },
 
   enterSpectatorMode() {
@@ -615,6 +616,7 @@ const App = {
       } else if (viewName === 'admin' && window.AdminView) {
         AdminView.render(content);
       }
+      try { window.WinterSnow?.onViewChange?.(); } catch (e) { }
     } catch (err) {
       console.error(`[App.navigateTo] Error rendering ${viewName}:`, err);
       const tr = (k, f) => (window.I18n ? I18n.t(k, {}, f) : f);
@@ -674,6 +676,9 @@ const App = {
         const lgs = await API.getLeagues();
         const aLg = (lgs?.leagues || []).find(l => l.code === 'A');
         if (aLg) this.paidEntryEnabled = Boolean(aLg.paid_entry_enabled);
+        if (typeof lgs?.snowEnabled === 'boolean') {
+          window.WinterSnow?.setGlobalEnabled?.(lgs.snowEnabled);
+        }
       } catch (e) { }
       this.renderHeaderUser();
       return null;
@@ -688,6 +693,9 @@ const App = {
       }
       if (typeof res.paidEntryEnabled === 'boolean') {
         this.paidEntryEnabled = res.paidEntryEnabled;
+      }
+      if (typeof res.snowEnabled === 'boolean') {
+        window.WinterSnow?.setGlobalEnabled?.(res.snowEnabled);
       }
       if (res.language && window.I18n) {
         I18n.applyServerLanguage(res.language);
@@ -816,6 +824,20 @@ const App = {
     if (!t) return;
     // Invalidate SWR cache immediately on server push events
     window.API?.invalidateCache();
+    if (t === 'snow_updated') {
+      const enabled = Boolean(msg.enabled);
+      window.WinterSnow?.setGlobalEnabled?.(enabled);
+      if (window.AdminView?.state) {
+        AdminView.state.snowEnabled = enabled;
+        const cb = document.getElementById('setWinterSnowGlobal');
+        if (cb) cb.checked = enabled;
+      }
+      if (this.currentView === 'profile' && window.ProfileView) {
+        const snowCard = document.getElementById('profileSnowCard');
+        if (snowCard) snowCard.outerHTML = ProfileView.renderSnowCardHtml();
+      }
+      return;
+    }
     if (
       t === 'standings_updated' ||
       t === 'participants_updated' ||

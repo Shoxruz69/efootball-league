@@ -968,6 +968,30 @@ function setNotificationSettings({ reminders_enabled, events_enabled, group_mode
   return { reminders_enabled: nextRem, events_enabled: nextEvt, group_moderation_enabled: nextMod };
 }
 
+function getSnowEnabled(dbRef = null) {
+  const database = dbRef || db;
+  try {
+    const row = database.prepare("SELECT value FROM system_settings WHERE key = 'snow_enabled'").get();
+    if (!row || row.value === null || row.value === undefined || String(row.value).trim() === '') {
+      return true; // Default ON ('1')
+    }
+    const val = String(row.value).trim().toLowerCase();
+    return !(val === '0' || val === 'false' || val === 'off');
+  } catch (e) {
+    return true;
+  }
+}
+
+function setSnowEnabled(enabled, dbRef = null) {
+  const database = dbRef || db;
+  const val = enabled ? '1' : '0';
+  database.prepare(`
+    INSERT INTO system_settings (key, value) VALUES ('snow_enabled', ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value
+  `).run(val);
+  return Boolean(enabled);
+}
+
 function getGroupModerationEnabled() {
   return getNotificationSettings().group_moderation_enabled;
 }
@@ -1360,6 +1384,8 @@ db.getNotificationSettings = getNotificationSettings;
 db.setNotificationSettings = setNotificationSettings;
 db.getGroupModerationEnabled = getGroupModerationEnabled;
 db.setGroupModerationEnabled = setGroupModerationEnabled;
+db.getSnowEnabled = getSnowEnabled;
+db.setSnowEnabled = setSnowEnabled;
 db.logSystemError = logSystemError;
 db.logCommunityMessage = logCommunityMessage;
 db.pruneOldCommunityMessages = pruneOldCommunityMessages;

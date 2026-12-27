@@ -148,6 +148,59 @@
         peakGain: 0.06,
         delaySec: 0.055
       });
+    },
+
+    /**
+     * Gentle soft puff when a winter snowball lands & bursts (60ms, low gain 0.035)
+     */
+    snowDrop() {
+      try {
+        if (!this.isEnabled()) return;
+        const nowMs = Date.now();
+        if (nowMs - this._lastPlayTs < 80) return;
+        this._lastPlayTs = nowMs;
+
+        const ctx = this._ensureContext();
+        if (!ctx) return;
+
+        const now = ctx.currentTime;
+        const dur = 0.06;
+
+        // Soft filtered noise puff
+        const sampleLen = Math.max(256, Math.floor(ctx.sampleRate * dur));
+        const buf = ctx.createBuffer(1, sampleLen, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < sampleLen; i++) {
+          data[i] = (Math.random() * 2 - 1) * (1 - i / sampleLen);
+        }
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(680, now);
+        filter.frequency.exponentialRampToValueAtTime(190, now + dur);
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.035, now + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+        noise.start(now);
+        noise.stop(now + dur + 0.01);
+
+        // Subtle soft low sine thump
+        this._playTone({
+          type: 'sine',
+          startFreq: 210,
+          endFreq: 115,
+          durationMs: 55,
+          peakGain: 0.022
+        });
+      } catch (e) {}
     }
   };
 

@@ -51,6 +51,7 @@ const StandingsView = {
           type="button"
           class="cup-banner-card cup-banner-ucl"
           id="cupBannerUcl"
+          data-snow-ledge="cup-ucl"
           onclick="if(window.App) App.openPlayoffs('UCL')"
         >
           <svg class="cup-banner-art" viewBox="0 0 120 120" aria-hidden="true">
@@ -77,6 +78,7 @@ const StandingsView = {
           type="button"
           class="cup-banner-card cup-banner-challenge"
           id="cupBannerChallenge"
+          data-snow-ledge="cup-challenge"
           onclick="if(window.App) App.openPlayoffs('CHALLENGE')"
         >
           <svg class="cup-banner-art" viewBox="0 0 120 120" aria-hidden="true">
@@ -101,6 +103,7 @@ const StandingsView = {
         type="button"
         class="hoc-entry-banner hoc-pressable"
         id="hallOfChampionsEntryBanner"
+        data-snow-ledge="hall-of-champions"
         onclick="if(window.App) App.openHallOfChampions()"
       >
         <div class="hoc-entry-left">

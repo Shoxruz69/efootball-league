@@ -808,6 +808,12 @@ const API = {
       method: 'DELETE'
     });
   },
+  adminUpdateSnow(enabled) {
+    return this.request('/api/admin/snow', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: Boolean(enabled) })
+    });
+  },
   getSubscriptionStatus(refresh = false) {
     return this.request(`/api/subscription/status${refresh ? '?refresh=1' : ''}`);
   },
