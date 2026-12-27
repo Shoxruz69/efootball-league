@@ -24,6 +24,7 @@ const {
 const { scheduleNeonSync } = require('../services/neonSync');
 const { getTitlesForParticipant, getVipPostponeQuota } = require('../services/titlesService');
 const { getPremiereState } = require('../services/premiereService');
+const { getUserPlayoffParticipation } = require('../services/playoffService');
 const { t, getUserLang } = require('../services/i18n');
 
 // Get all participants of selected league (Public: NEVER exposes telegram_id)
@@ -210,6 +211,9 @@ router.get('/me', requireAuth, (req, res) => {
     const defaultLeague = resolveLeague(preferredCode || 'A');
     const paidEntryEnabled = Boolean(defaultLeague && defaultLeague.paid_entry_enabled === 1);
     const vipInfo = getUserVipStatus(telegramId);
+    const myPlayoffs = req.isAdmin
+      ? { ucl: true, challenge: true }
+      : getUserPlayoffParticipation(telegramId);
 
     // Find user's participant across active leagues (preferring requested league if specified)
     let participant = findUserParticipant(telegramId, preferredCode);
@@ -257,6 +261,7 @@ router.get('/me', requireAuth, (req, res) => {
         },
         paidEntryEnabled,
         snowEnabled: db.getSnowEnabled(),
+        myPlayoffs: { ucl: Boolean(myPlayoffs.ucl), challenge: Boolean(myPlayoffs.challenge) },
         paymentStatus: latestPayment ? latestPayment.status : 'none',
         payment: latestPayment || null,
         vipPayment: latestVipPayment || null,
@@ -351,6 +356,7 @@ router.get('/me', requireAuth, (req, res) => {
       },
       paidEntryEnabled,
       snowEnabled: db.getSnowEnabled(),
+      myPlayoffs: { ucl: Boolean(myPlayoffs.ucl), challenge: Boolean(myPlayoffs.challenge) },
       paymentStatus: 'approved',
       payment: latestPayment || null,
       vipPayment: latestVipPayment || null,

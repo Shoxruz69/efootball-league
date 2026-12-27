@@ -787,6 +787,9 @@ function resetPlayoffBracket(rawType, options = {}) {
   }
 
   database.prepare('DELETE FROM playoff_brackets WHERE type = ?').run(type);
+  try {
+    database.prepare('DELETE FROM playoff_rounds WHERE tournament_type = ?').run(type);
+  } catch (e) {}
 
   if (!skipSideEffects) {
     scheduleNeonSync('playoff_brackets');
@@ -1214,6 +1217,21 @@ function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participan
     WHERE type = ?
   `).run(status, JSON.stringify({ ...parsed, matches }), champion ? JSON.stringify(champion) : null, type);
 
+  // Auto-mark this stage 'completed' in playoff_rounds when every match in the stage is finished
+  try {
+    const stageKey = match.stage;
+    const rk = toRoundKey(stageKey);
+    const stageMatches = Object.values(matches).filter((m) => m && m.stage === stageKey);
+    const expectedCount = ROUND_EXPECTED_COUNTS[rk] || stageMatches.length;
+    if (stageMatches.length >= expectedCount && stageMatches.every((m) => m.status === 'finished')) {
+      database.prepare(`
+        UPDATE playoff_rounds
+        SET status = 'completed', completed_at = CURRENT_TIMESTAMP
+        WHERE tournament_type = ? AND season = ? AND round_key = ?
+      `).run(type, row.season || '1-Mavsum (2026)', rk);
+    }
+  } catch (e) {}
+
   let finalAwardResult = null;
   if (finalCompleted && champion) {
     finalAwardResult = handlePlayoffFinalCompleted(type, champion, row.season || '1-Mavsum (2026)', options);
@@ -1285,6 +1303,9 @@ function submitPlayoffMatchResult(
   const side = resolveParticipantSideInMatch(match, callerTelegramId, database);
   if (!isAdmin && !side) {
     throw Object.assign(new Error("Faqat ushbu pley-off o'yinida qatnashuvchi ikki o'yinchi natija yuklay oladi."), { statusCode: 403 });
+  }
+  if (!isAdmin && isPlayoffRoundLocked(type, row.season || '1-Mavsum (2026)', match.stage, database)) {
+    throw Object.assign(new Error('Bu bosqich hali admin tomonidan ochilmagan'), { statusCode: 403, code: 'ROUND_LOCKED' });
   }
 
   // Admin submission confirms immediately & advances bracket
@@ -1366,6 +1387,9 @@ function confirmPlayoffMatchResult(rawType, { match_id, callerTelegramId = null,
     if (!side) {
       throw Object.assign(new Error("Siz ushbu uchrashuv ishtirokchisi emassiz."), { statusCode: 403 });
     }
+    if (isPlayoffRoundLocked(type, row.season || '1-Mavsum (2026)', match.stage, database)) {
+      throw Object.assign(new Error('Bu bosqich hali admin tomonidan ochilmagan'), { statusCode: 403, code: 'ROUND_LOCKED' });
+    }
     if (match.submitted_by && match.submitted_by.side === side) {
       throw Object.assign(new Error("O'zingiz yuklagan natijani o'zingiz tasdiqlay olmaysiz — raqibingiz tasdiqlashi kerak."), { statusCode: 403 });
     }
@@ -1429,15 +1453,485 @@ function disputePlayoffMatchResult(rawType, { match_id, reason = '', callerTeleg
   };
 }
 
+const ROUND_KEYS = ['R16', 'QF', 'SF', 'F'];
+const ROUND_KEY_TO_STAGE = { R16: 'R16', QF: 'QF', SF: 'SF', F: 'FINAL' };
+const ROUND_KEY_LABELS = { R16: '1/8 Final', QF: '1/4 Final', SF: '1/2 Final', F: 'Final' };
+const ROUND_KEY_SHORT = { R16: '1/8', QF: '1/4', SF: '1/2', F: 'Final' };
+const ROUND_EXPECTED_COUNTS = { R16: 8, QF: 4, SF: 2, F: 1 };
+
+function toRoundKey(rawKey) {
+  const s = String(rawKey || '').trim().toUpperCase();
+  if (s === 'FINAL' || s === 'F') return 'F';
+  if (s === 'R16' || s === '1/8') return 'R16';
+  if (s === 'QF' || s === '1/4') return 'QF';
+  if (s === 'SF' || s === '1/2') return 'SF';
+  return null;
+}
+
+function toBracketStage(rawKey) {
+  const rk = toRoundKey(rawKey);
+  return rk ? ROUND_KEY_TO_STAGE[rk] : null;
+}
+
+/**
+ * Normalize datetime-local (Asia/Tashkent UTC+5) or ISO string into clean UTC+5 ISO string.
+ */
+function normalizeTashkentDeadlineInput(raw) {
+  if (!raw) return null;
+  const str = String(raw).trim();
+  if (!str) return null;
+  // Already includes timezone offset or Z
+  if (/[Zz]$|[+-]\d{2}:\d{2}$/.test(str)) {
+    const dt = new Date(str);
+    return Number.isFinite(dt.getTime()) ? str : null;
+  }
+  // HTML datetime-local format: "YYYY-MM-DDTHH:MM" (or with ":SS") -> treat strictly as Asia/Tashkent (+05:00)
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/.test(str)) {
+    const isoPart = str.replace(' ', 'T');
+    const withSec = isoPart.length === 16 ? `${isoPart}:00+05:00` : `${isoPart}+05:00`;
+    const dt = new Date(withSec);
+    return Number.isFinite(dt.getTime()) ? withSec : null;
+  }
+  const dt = new Date(str);
+  return Number.isFinite(dt.getTime()) ? dt.toISOString() : null;
+}
+
+/**
+ * Format deadline as "DD.MM HH:MM" strictly in Asia/Tashkent (UTC+5).
+ */
+function formatTashkentDeadline(isoStr) {
+  if (!isoStr) return '';
+  const dt = new Date(isoStr);
+  if (!Number.isFinite(dt.getTime())) return '';
+  // Convert to UTC+5 explicitly (no DST in Uzbekistan)
+  const uzMs = dt.getTime() + 5 * 3600 * 1000;
+  const u = new Date(uzMs);
+  const dd = String(u.getUTCDate()).padStart(2, '0');
+  const mm = String(u.getUTCMonth() + 1).padStart(2, '0');
+  const hh = String(u.getUTCHours()).padStart(2, '0');
+  const mi = String(u.getUTCMinutes()).padStart(2, '0');
+  return `${dd}.${mm} ${hh}:${mi}`;
+}
+
+function isPlayoffRoundLocked(rawType, season, stageOrRoundKey, database = db) {
+  const type = normalizePlayoffType(rawType);
+  const rk = toRoundKey(stageOrRoundKey);
+  if (!type || !rk) return false;
+  try {
+    const row = database.prepare(`
+      SELECT status FROM playoff_rounds
+      WHERE tournament_type = ? AND season = ? AND round_key = ?
+      LIMIT 1
+    `).get(type, season || '1-Mavsum (2026)', rk);
+    return Boolean(row && row.status === 'locked');
+  } catch (e) {
+    // Table absent in isolated legacy test DB -> default open
+    return false;
+  }
+}
+
+function getPlayoffRoundsForBracket(rawType, seasonOverride = null, database = db) {
+  const type = normalizePlayoffType(rawType);
+  if (!type) return [];
+
+  const bracketRow = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  const season = String(seasonOverride || bracketRow?.season || '1-Mavsum (2026)').trim();
+  let matches = {};
+  let hasPairings = false;
+  if (bracketRow?.bracket_json) {
+    try {
+      const parsed = JSON.parse(bracketRow.bracket_json || '{}');
+      matches = parsed.matches || {};
+      hasPairings = Object.values(matches).some((m) => m && (isRealTeam(m.home) || isRealTeam(m.away)));
+    } catch (e) {}
+  }
+
+  let existingRows = [];
+  try {
+    existingRows = database.prepare(`
+      SELECT id, tournament_type, season, round_key, status, deadline_at, started_at, completed_at
+      FROM playoff_rounds
+      WHERE tournament_type = ? AND season = ?
+    `).all(type, season);
+
+    // Non-locking safety: if an active bracket exists with pairings and has NO playoff_rounds rows yet, seed as 'open'
+    if (existingRows.length === 0 && hasPairings) {
+      const ins = database.prepare(`
+        INSERT OR IGNORE INTO playoff_rounds
+          (tournament_type, season, round_key, status, deadline_at, started_at, completed_at)
+        VALUES (?, ?, ?, 'open', NULL, CURRENT_TIMESTAMP, NULL)
+      `);
+      for (const rk of ROUND_KEYS) {
+        ins.run(type, season, rk);
+      }
+      existingRows = database.prepare(`
+        SELECT id, tournament_type, season, round_key, status, deadline_at, started_at, completed_at
+        FROM playoff_rounds
+        WHERE tournament_type = ? AND season = ?
+      `).all(type, season);
+    }
+  } catch (e) {
+    existingRows = [];
+  }
+
+  const byKey = new Map(existingRows.map((r) => [String(r.round_key).toUpperCase(), r]));
+  const allMatches = Object.values(matches);
+
+  const stageStats = {};
+  for (const rk of ROUND_KEYS) {
+    const stageName = ROUND_KEY_TO_STAGE[rk];
+    const stageList = allMatches.filter((m) => m && m.stage === stageName);
+    const totalMatches = ROUND_EXPECTED_COUNTS[rk];
+    const finishedCount = stageList.filter((m) => m.status === 'finished').length;
+    const readyCount = stageList.filter((m) => isRealTeam(m.home) && isRealTeam(m.away)).length;
+    const unfinishedCount = Math.max(0, totalMatches - finishedCount);
+    stageStats[rk] = { totalMatches, finishedCount, readyCount, unfinishedCount };
+  }
+
+  return ROUND_KEYS.map((rk, idx) => {
+    const row = byKey.get(rk);
+    const st = stageStats[rk];
+    const prevKey = idx > 0 ? ROUND_KEYS[idx - 1] : null;
+    const prevStats = prevKey ? stageStats[prevKey] : null;
+    // Default status: if bracket has pairings & no row -> 'open'; if no bracket -> 'locked'
+    let status = row ? row.status : (hasPairings ? 'open' : 'locked');
+    if (st.finishedCount >= st.totalMatches && st.totalMatches > 0 && status === 'open') {
+      status = 'completed';
+    }
+    return {
+      round_key: rk,
+      stage: ROUND_KEY_TO_STAGE[rk],
+      label: ROUND_KEY_LABELS[rk],
+      short_label: ROUND_KEY_SHORT[rk],
+      season,
+      tournament_type: type,
+      status,
+      deadline_at: row?.deadline_at || null,
+      deadline_formatted: row?.deadline_at ? formatTashkentDeadline(row.deadline_at) : null,
+      started_at: row?.started_at || null,
+      completed_at: row?.completed_at || null,
+      totalMatches: st.totalMatches,
+      finishedCount: st.finishedCount,
+      readyCount: st.readyCount,
+      unfinishedCount: st.unfinishedCount,
+      previousRoundKey: prevKey,
+      previousLabel: prevKey ? ROUND_KEY_LABELS[prevKey] : null,
+      previousUnfinishedCount: prevStats ? prevStats.unfinishedCount : 0
+    };
+  });
+}
+
+function getUserPlayoffParticipation(telegramId, database = db) {
+  const tg = String(telegramId || '').trim();
+  if (!tg) return { ucl: false, challenge: false, participantIds: [] };
+  let pIds = [];
+  try {
+    const rows = database.prepare("SELECT id FROM participants WHERE telegram_id = ? AND status != 'removed'").all(tg);
+    pIds = rows.map((r) => Number(r.id)).filter(Number.isFinite);
+  } catch (e) {
+    return { ucl: false, challenge: false, participantIds: [] };
+  }
+  if (pIds.length === 0) return { ucl: false, challenge: false, participantIds: [] };
+
+  const idSet = new Set(pIds);
+  const checkBracket = (type) => {
+    try {
+      const row = database.prepare('SELECT bracket_json FROM playoff_brackets WHERE type = ? LIMIT 1').get(type);
+      if (!row || !row.bracket_json) return false;
+      const parsed = JSON.parse(row.bracket_json || '{}');
+      const matches = Object.values(parsed.matches || {});
+      return matches.some((m) => (
+        m && (
+          (isRealTeam(m.home) && idSet.has(Number(m.home.participant_id))) ||
+          (isRealTeam(m.away) && idSet.has(Number(m.away.participant_id)))
+        )
+      ));
+    } catch (e) {
+      return false;
+    }
+  };
+
+  return {
+    ucl: checkBracket('UCL'),
+    challenge: checkBracket('CHALLENGE'),
+    participantIds: pIds
+  };
+}
+
+/**
+ * Send deduplicated Telegram SMS to resolved unfinished players in ONE specific playoff stage.
+ */
+async function sendPlayoffRoundSms(rawType, rawRoundKey, { deadline_at = null, mode = 'start' } = {}, options = {}) {
+  const database = options.dbRef || db;
+  const telegram = options.telegramRef !== undefined
+    ? options.telegramRef
+    : (getBotInstance()?.telegram || null);
+  const delayMs = options.delayMs !== undefined ? options.delayMs : 45;
+
+  const type = normalizePlayoffType(rawType);
+  const rk = toRoundKey(rawRoundKey);
+  if (!type || !rk) return { sent: 0, skipped: 0, pairsNotified: 0 };
+
+  const row = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  if (!row || !row.bracket_json) return { sent: 0, skipped: 0, pairsNotified: 0 };
+
+  const season = String(row.season || '1-Mavsum (2026)').trim();
+  const stageName = ROUND_KEY_TO_STAGE[rk];
+  let parsed = {};
+  try { parsed = JSON.parse(row.bracket_json || '{}'); } catch (e) { return { sent: 0, skipped: 0, pairsNotified: 0 }; }
+  const stageMatches = Object.values(parsed.matches || {}).filter((m) => m && m.stage === stageName);
+
+  const pLookup = database.prepare('SELECT id, telegram_id, username, first_name, player_name, club_name FROM participants WHERE id = ?');
+  const checkSentStmt = database.prepare(`
+    SELECT id FROM playoff_sent_messages
+    WHERE UPPER(playoff_type) = ? AND COALESCE(match_key, '') = ? AND chat_id = ?
+    LIMIT 1
+  `);
+  const insertSentStmt = database.prepare(`
+    INSERT INTO playoff_sent_messages (playoff_type, match_key, chat_id, message_id, created_at)
+    VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+  `);
+
+  const cupName = type === 'CHALLENGE' ? 'Chellenj Liga' : 'ChL';
+  const shortStage = ROUND_KEY_SHORT[rk] || rk;
+  const deadlineStr = deadline_at ? formatTashkentDeadline(deadline_at) : 'Belgilangan muddatgacha';
+
+  let sent = 0;
+  let skipped = 0;
+  let pairsNotified = 0;
+
+  for (const m of stageMatches) {
+    if (!m || m.status === 'finished' || m.status === 'bye' || m.status === 'empty') continue;
+    if (!isRealTeam(m.home) || !isRealTeam(m.away)) continue;
+
+    const pairKey = `${m.home.participant_id}_${m.away.participant_id}`;
+    const matchKey = mode === 'deadline'
+      ? `round_deadline:${season}:${rk}:${m.id}:${pairKey}:${deadlineStr}`
+      : `round_start:${season}:${rk}:${m.id}:${pairKey}`;
+
+    const hRow = pLookup.get(m.home.participant_id);
+    const aRow = pLookup.get(m.away.participant_id);
+    const hTg = String(hRow?.telegram_id || '').trim();
+    const aTg = String(aRow?.telegram_id || '').trim();
+
+    const recipients = [
+      { tg: hTg, opp: m.away, oppRow: aRow },
+      { tg: aTg, opp: m.home, oppRow: hRow }
+    ];
+
+    let sentForMatch = 0;
+    for (const rec of recipients) {
+      if (!/^\d+$/.test(rec.tg)) continue;
+      try {
+        if (checkSentStmt.get(type, matchKey, rec.tg)) {
+          skipped += 1;
+          continue;
+        }
+      } catch (e) {}
+
+      const oppClub = rec.opp.club_name || rec.oppRow?.club_name || 'Raqib';
+      const oppUserRaw = rec.opp.username || rec.oppRow?.username || '';
+      const oppCleanU = String(oppUserRaw).trim().replace(/^@+/, '');
+      const oppUserTag = oppCleanU ? `@${oppCleanU}` : (rec.opp.player_name || rec.oppRow?.player_name || '-');
+
+      const headerLine = mode === 'deadline'
+        ? `eFootball Superliga • ${cupName} (Deadline yangilandi)`
+        : `eFootball Superliga • ${cupName}`;
+
+      const text =
+        `${headerLine}\n` +
+        `Bosqich: ${shortStage}\n` +
+        `Sizning raqibingiz: ${oppClub} (${oppUserTag})\n` +
+        `Deadline: ${deadlineStr} (Toshkent vaqti)\n` +
+        `Sozlamalar: 15 minut • Extra/Penalti: Yoqilgan\n` +
+        `Natijani o‘z vaqtida Mini App’ga kiriting.`;
+
+      const inlineKeyboard = [];
+      if (oppCleanU) {
+        inlineKeyboard.push([{ text: `Raqibga yozish (@${oppCleanU})`, url: `https://t.me/${oppCleanU}` }]);
+      }
+      inlineKeyboard.push([createAppButton("O'yinlarni ochish", `${config.miniAppUrl}?view=matches`)]);
+
+      if (telegram && typeof telegram.sendMessage === 'function') {
+        try {
+          const sentMsg = await telegram.sendMessage(rec.tg, text, {
+            reply_markup: { inline_keyboard: inlineKeyboard }
+          });
+          sent += 1;
+          sentForMatch += 1;
+          try {
+            insertSentStmt.run(type, matchKey, rec.tg, Number(sentMsg?.message_id || 0));
+          } catch (e) {}
+        } catch (err) {
+          console.warn(`[PlayoffRoundSMS] ${rec.tg} ga SMS xatosi:`, err?.message || err);
+        }
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+    if (sentForMatch > 0) pairsNotified += 1;
+  }
+
+  return { sent, skipped, pairsNotified };
+}
+
+async function startPlayoffRound(rawType, rawRoundKey, { deadline_at = null, send_sms = true, force = false } = {}, options = {}) {
+  const database = options.dbRef || db;
+  const skipSideEffects = Boolean(options.skipSideEffects || options.dbRef);
+  const type = normalizePlayoffType(rawType);
+  const rk = toRoundKey(rawRoundKey);
+  if (!type || !rk) {
+    throw Object.assign(new Error("Noto'g'ri turnir yoki bosqich kaliti."), { statusCode: 400 });
+  }
+
+  const bracketRow = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  const season = String(bracketRow?.season || '1-Mavsum (2026)').trim();
+  const roundsBefore = getPlayoffRoundsForBracket(type, season, database);
+  const targetRound = roundsBefore.find((r) => r.round_key === rk);
+
+  // Sequential warning check if previous stage has unfinished matches
+  if (!force && targetRound && targetRound.previousRoundKey && targetRound.previousUnfinishedCount > 0) {
+    const err = new Error(`${targetRound.previousLabel}da ${targetRound.previousUnfinishedCount} ta o‘yin tugamagan. Baribir boshlaysizmi?`);
+    err.statusCode = 409;
+    err.requiresConfirm = true;
+    err.previousLabel = targetRound.previousLabel;
+    err.unfinishedCount = targetRound.previousUnfinishedCount;
+    throw err;
+  }
+
+  const normalizedDeadline = normalizeTashkentDeadlineInput(deadline_at) || targetRound?.deadline_at || null;
+
+  database.prepare(`
+    INSERT INTO playoff_rounds (tournament_type, season, round_key, status, deadline_at, started_at, completed_at)
+    VALUES (?, ?, ?, 'open', ?, CURRENT_TIMESTAMP, NULL)
+    ON CONFLICT(tournament_type, season, round_key) DO UPDATE SET
+      status = 'open',
+      deadline_at = COALESCE(excluded.deadline_at, playoff_rounds.deadline_at),
+      started_at = COALESCE(playoff_rounds.started_at, CURRENT_TIMESTAMP),
+      completed_at = NULL
+  `).run(type, season, rk, normalizedDeadline);
+
+  let smsResult = { sent: 0, skipped: 0, pairsNotified: 0 };
+  if (send_sms !== false && (!skipSideEffects || options.telegramRef)) {
+    smsResult = await sendPlayoffRoundSms(type, rk, { deadline_at: normalizedDeadline, mode: 'start' }, options);
+  }
+
+  if (!skipSideEffects) {
+    scheduleNeonSync('playoff_round_start');
+    try { broadcast({ type: 'playoffs_updated', playoffType: type }); } catch (e) {}
+  }
+
+  const rounds = getPlayoffRoundsForBracket(type, season, database);
+  return {
+    type,
+    season,
+    round_key: rk,
+    round: rounds.find((r) => r.round_key === rk),
+    rounds,
+    sms: smsResult
+  };
+}
+
+async function updatePlayoffRoundDeadline(rawType, rawRoundKey, { deadline_at = null, notify_players = false } = {}, options = {}) {
+  const database = options.dbRef || db;
+  const skipSideEffects = Boolean(options.skipSideEffects || options.dbRef);
+  const type = normalizePlayoffType(rawType);
+  const rk = toRoundKey(rawRoundKey);
+  if (!type || !rk) {
+    throw Object.assign(new Error("Noto'g'ri turnir yoki bosqich kaliti."), { statusCode: 400 });
+  }
+  const normalizedDeadline = normalizeTashkentDeadlineInput(deadline_at);
+  if (!normalizedDeadline) {
+    throw Object.assign(new Error("Deadline vaqtini to'g'ri kiriting."), { statusCode: 400 });
+  }
+
+  const bracketRow = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  const season = String(bracketRow?.season || '1-Mavsum (2026)').trim();
+
+  database.prepare(`
+    INSERT INTO playoff_rounds (tournament_type, season, round_key, status, deadline_at, started_at)
+    VALUES (?, ?, ?, 'open', ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(tournament_type, season, round_key) DO UPDATE SET
+      deadline_at = excluded.deadline_at
+  `).run(type, season, rk, normalizedDeadline);
+
+  let smsResult = { sent: 0, skipped: 0, pairsNotified: 0 };
+  if (notify_players && (!skipSideEffects || options.telegramRef)) {
+    smsResult = await sendPlayoffRoundSms(type, rk, { deadline_at: normalizedDeadline, mode: 'deadline' }, options);
+  }
+
+  if (!skipSideEffects) {
+    scheduleNeonSync('playoff_round_deadline');
+    try { broadcast({ type: 'playoffs_updated', playoffType: type }); } catch (e) {}
+  }
+
+  const rounds = getPlayoffRoundsForBracket(type, season, database);
+  return {
+    type,
+    season,
+    round_key: rk,
+    round: rounds.find((r) => r.round_key === rk),
+    rounds,
+    sms: smsResult
+  };
+}
+
+function closePlayoffRound(rawType, rawRoundKey, options = {}) {
+  const database = options.dbRef || db;
+  const skipSideEffects = Boolean(options.skipSideEffects || options.dbRef);
+  const type = normalizePlayoffType(rawType);
+  const rk = toRoundKey(rawRoundKey);
+  if (!type || !rk) {
+    throw Object.assign(new Error("Noto'g'ri turnir yoki bosqich kaliti."), { statusCode: 400 });
+  }
+
+  const bracketRow = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
+  const season = String(bracketRow?.season || '1-Mavsum (2026)').trim();
+
+  database.prepare(`
+    INSERT INTO playoff_rounds (tournament_type, season, round_key, status)
+    VALUES (?, ?, ?, 'locked')
+    ON CONFLICT(tournament_type, season, round_key) DO UPDATE SET
+      status = 'locked'
+  `).run(type, season, rk);
+
+  if (!skipSideEffects) {
+    scheduleNeonSync('playoff_round_close');
+    try { broadcast({ type: 'playoffs_updated', playoffType: type }); } catch (e) {}
+  }
+
+  const rounds = getPlayoffRoundsForBracket(type, season, database);
+  return {
+    type,
+    season,
+    round_key: rk,
+    round: rounds.find((r) => r.round_key === rk),
+    rounds
+  };
+}
+
 module.exports = {
   R16_IDS,
+  ROUND_KEYS,
+  ROUND_KEY_LABELS,
+  ROUND_KEY_SHORT,
   UEFA_4_LEAGUE_TEMPLATE,
   STAGE_LABELS_UZ,
   normalizePlayoffType,
+  toRoundKey,
+  toBracketStage,
+  normalizeTashkentDeadlineInput,
+  formatTashkentDeadline,
   isTbdSlot,
   isRealTeam,
   makeTbdSlot,
   getPlayoffBracket,
+  getPlayoffRoundsForBracket,
+  isPlayoffRoundLocked,
+  getUserPlayoffParticipation,
+  sendPlayoffRoundSms,
+  startPlayoffRound,
+  updatePlayoffRoundDeadline,
+  closePlayoffRound,
   generatePlayoffBracket,
   syncCompletedLeaguesToBrackets,
   resetPlayoffBracket,

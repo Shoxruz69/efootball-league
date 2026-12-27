@@ -87,7 +87,10 @@ const AdminView = {
     },
     reigningTitles: [],
     allActiveParticipants: [],
-    seasonPasses: []
+    seasonPasses: [],
+    playoffRoundsData: null,
+    playoffRoundsType: null,
+    playoffRoundsReqId: 0
   },
   _editMatchTechLoss: false,
 
@@ -153,6 +156,8 @@ const AdminView = {
                 onchange="AdminView.switchDivision(this.value)"
               >
                 ${['A', 'B', 'C', 'D'].map(c => `<option value="${c}" ${c === curCode ? 'selected' : ''}>${c} Liga</option>`).join('')}
+                <option value="UCL" ${curCode === 'UCL' ? 'selected' : ''}>ChL (Chempionlar Ligasi)</option>
+                <option value="CHALLENGE" ${curCode === 'CHALLENGE' ? 'selected' : ''}>Chellenj Liga</option>
               </select>
             </div>
             <button
@@ -239,13 +244,25 @@ const AdminView = {
     });
   },
 
+  isPlayoffDivision(code = null) {
+    const c = String(code || this.state.activeLeagueCode || '').toUpperCase();
+    return c === 'UCL' || c === 'CHALLENGE';
+  },
+
   switchDivision(code) {
-    if (!['A', 'B', 'C', 'D'].includes(code)) return;
+    if (!['A', 'B', 'C', 'D', 'UCL', 'CHALLENGE'].includes(code)) return;
     this.state.activeLeagueCode = code;
     this.state.drawUserEdited = false;
     this.state.matchRoundFilter = null;
-    if (window.App) App.setActiveLeague(code);
     try { window.UISound?.tab(); } catch (e) {}
+
+    if (code === 'UCL' || code === 'CHALLENGE') {
+      this.state.adminView = 'hub';
+      this.loadPlayoffAdminRounds(code, true);
+      return;
+    }
+
+    if (window.App) App.setActiveLeague(code);
     this.loadAdminData(true);
   },
 
@@ -348,6 +365,11 @@ const AdminView = {
     if (!bodyArea) return;
     const forceRefresh = Boolean(opts?.forceRefresh);
     const code = this.state.activeLeagueCode || 'A';
+
+    if (this.isPlayoffDivision(code)) {
+      await this.loadPlayoffAdminRounds(code, forceRefresh);
+      return;
+    }
 
     // 0ms Synchronous Cache-First Render (eliminates spinner flash on Admin Panel open)
     if (!forceRefresh && window.API?.getCachedAdminAuth && window.API?.getCachedAdminOverview) {
@@ -4884,6 +4906,302 @@ const AdminView = {
       const fresh = await API.adminGetAiKnowledge();
       this.renderAiKnowledgeModalBody(fresh);
     } catch (e) {}
+  },
+
+  // =========================================================================
+  // ADMIN PLAYOFF ROUND MANAGER (ChL & Chellenj Liga — 1/8, 1/4, 1/2, Final)
+  // =========================================================================
+  toTashkentDatetimeLocal(isoStr) {
+    const dt = isoStr ? new Date(isoStr) : null;
+    let ms;
+    if (dt && Number.isFinite(dt.getTime())) {
+      ms = dt.getTime() + 5 * 3600 * 1000;
+    } else {
+      // Default to tomorrow 23:30 Asia/Tashkent
+      const nowUz = new Date(Date.now() + 5 * 3600 * 1000);
+      nowUz.setUTCDate(nowUz.getUTCDate() + 1);
+      nowUz.setUTCHours(23, 30, 0, 0);
+      ms = nowUz.getTime();
+    }
+    const u = new Date(ms);
+    const y = u.getUTCFullYear();
+    const m = String(u.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(u.getUTCDate()).padStart(2, '0');
+    const hh = String(u.getUTCHours()).padStart(2, '0');
+    const mi = String(u.getUTCMinutes()).padStart(2, '0');
+    return `${y}-${m}-${d}T${hh}:${mi}`;
+  },
+
+  async loadPlayoffAdminRounds(type = 'UCL', forceRefresh = false) {
+    const norm = type === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
+    const bodyArea = document.getElementById('adminBodyArea');
+    if (!bodyArea) return;
+    const reqId = ++this.state.playoffRoundsReqId;
+
+    const leagueSelect = document.getElementById('adminLeagueDropdown');
+    if (leagueSelect && leagueSelect.value !== norm) {
+      leagueSelect.value = norm;
+    }
+
+    const title = norm === 'CHALLENGE' ? 'Chellenj Liga' : 'ChL (Chempionlar Ligasi)';
+    const topName = document.getElementById('adminTopLeagueName');
+    if (topName) topName.textContent = `${title} • Bosqichlar boshqaruvi`;
+
+    bodyArea.innerHTML = `
+      <div class="state-box" style="margin-top: 24px;">
+        <div class="spinner"></div>
+        <div class="loading-status-text" style="color: var(--text-secondary); font-size: 13px; margin-top: 8px;">
+          ${this.escape(title)} bosqichlari yuklanmoqda...
+        </div>
+      </div>
+    `;
+
+    try {
+      const auth = await API.checkAdminAuth(forceRefresh ? { forceRefresh: true } : {}).catch(() => ({ isAdmin: false }));
+      if (!auth || !auth.isAdmin) {
+        this.state.authorized = false;
+        bodyArea.innerHTML = `<div class="state-box"><h3 style="color:var(--loss);">Kirish taqiqlangan</h3></div>`;
+        return;
+      }
+      this.state.authorized = true;
+
+      const data = await API.adminGetPlayoffRounds(norm, { forceRefresh: true });
+      if (reqId !== this.state.playoffRoundsReqId || this.state.activeLeagueCode !== norm) return;
+
+      this.state.playoffRoundsType = norm;
+      this.state.playoffRoundsData = data;
+      this.renderPlayoffRoundsManager(bodyArea, data);
+    } catch (err) {
+      if (reqId !== this.state.playoffRoundsReqId) return;
+      bodyArea.innerHTML = `
+        <div class="state-box" style="margin-top: 20px;">
+          <h3 style="color: var(--loss);">Bosqichlarni yuklab bo'lmadi</h3>
+          <p>${this.escape(err.message || 'Server xatosi')}</p>
+          <button type="button" class="pill on" onclick="AdminView.loadPlayoffAdminRounds('${norm}', true)">Qayta urinish</button>
+        </div>
+      `;
+    }
+  },
+
+  renderPlayoffRoundsManager(container, data) {
+    if (!container || !data) return;
+    const type = data.type === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
+    const isCh = type === 'CHALLENGE';
+    const title = isCh ? 'Chellenj Liga' : 'ChL (Chempionlar Ligasi)';
+    const rounds = Array.isArray(data.rounds) ? data.rounds : [];
+
+    const cardsHtml = rounds.map((r) => {
+      const isLocked = r.status === 'locked';
+      const isCompleted = r.status === 'completed';
+      const isOpen = r.status === 'open';
+
+      let badgeHtml = '';
+      if (isLocked) {
+        badgeHtml = `<span class="admin-pf-status-badge is-locked">${UI.icon('lock', 12)} <span>Ochilmagan (Yopiq)</span></span>`;
+      } else if (isCompleted) {
+        badgeHtml = `<span class="admin-pf-status-badge is-completed">${UI.icon('check-circle', 12)} <span>Yakunlangan</span></span>`;
+      } else {
+        const dlPart = r.deadline_formatted ? ` • Deadline: ${this.escape(r.deadline_formatted)}` : '';
+        badgeHtml = `<span class="admin-pf-status-badge is-open">${UI.icon('clock', 12)} <span>Ochiq${dlPart}</span></span>`;
+      }
+
+      const pct = r.totalMatches > 0 ? Math.min(100, Math.round((r.finishedCount / r.totalMatches) * 100)) : 0;
+      const inputVal = this.toTashkentDatetimeLocal(r.deadline_at);
+
+      return `
+        <div class="admin-pf-round-card ${isOpen ? 'is-open' : (isCompleted ? 'is-completed' : 'is-locked')}" id="adminPfRoundCard_${this.escape(r.round_key)}">
+          <div class="admin-pf-round-head">
+            <div class="admin-pf-round-title-wrap">
+              <strong>${this.escape(r.label)}</strong>
+              <span class="admin-pf-round-progress-txt">${r.finishedCount}/${r.totalMatches} tasdiqlangan • ${r.readyCount}/${r.totalMatches} juftlik tayyor</span>
+            </div>
+            ${badgeHtml}
+          </div>
+
+          <div class="admin-pf-progress-bar" aria-hidden="true">
+            <div class="admin-pf-progress-fill" style="width:${pct}%;"></div>
+          </div>
+
+          <div class="admin-pf-deadline-row">
+            <label class="admin-pf-input-label" for="pfDeadlineInput_${this.escape(r.round_key)}">
+              ${UI.icon('calendar', 13)}
+              <span>Deadline (Toshkent vaqti)</span>
+            </label>
+            <input
+              type="datetime-local"
+              class="form-control admin-pf-deadline-input"
+              id="pfDeadlineInput_${this.escape(r.round_key)}"
+              value="${this.escape(inputVal)}"
+            />
+          </div>
+
+          ${isOpen ? `
+            <label class="admin-pf-notify-check">
+              <input type="checkbox" id="pfNotifyDeadline_${this.escape(r.round_key)}" />
+              <span>O‘yinchilarga yangilangan vaqt haqida SMS yuborish</span>
+            </label>
+          ` : ''}
+
+          <div class="admin-pf-round-actions">
+            ${isLocked ? `
+              <button
+                type="button"
+                class="pill on admin-pf-btn-primary"
+                id="btnStartPfRound_${this.escape(r.round_key)}"
+                onclick="AdminView.startPlayoffRound('${type}', '${this.escape(r.round_key)}', ${r.previousUnfinishedCount || 0}, '${this.escape(r.previousLabel || '')}', this)"
+              >
+                ${UI.icon('send', 14)}
+                <span>Start berish va SMS yuborish</span>
+              </button>
+            ` : `
+              <button
+                type="button"
+                class="pill on admin-pf-btn-primary"
+                id="btnDeadlinePfRound_${this.escape(r.round_key)}"
+                onclick="AdminView.updatePlayoffRoundDeadline('${type}', '${this.escape(r.round_key)}', this)"
+              >
+                ${UI.icon('clock', 14)}
+                <span>Deadline yangilash</span>
+              </button>
+              <button
+                type="button"
+                class="pill admin-pf-btn-secondary"
+                onclick="AdminView.startPlayoffRound('${type}', '${this.escape(r.round_key)}', 0, '', this, true)"
+              >
+                ${UI.icon('send', 13)}
+                <span>SMS yuborish</span>
+              </button>
+              <button
+                type="button"
+                class="pill admin-pf-btn-danger"
+                id="btnClosePfRound_${this.escape(r.round_key)}"
+                onclick="AdminView.closePlayoffRound('${type}', '${this.escape(r.round_key)}', this)"
+              >
+                ${UI.icon('lock', 13)}
+                <span>Bosqichni yopish</span>
+              </button>
+            `}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    container.innerHTML = `
+      <div class="admin-pf-manager-wrap motion-view-enter" id="adminPlayoffManagerRoot">
+        <div class="admin-hub-hero admin-pf-hero ${isCh ? 'is-challenge' : 'is-ucl'}">
+          <div class="admin-hub-hero-info">
+            <span class="admin-eyebrow">PLEY-OFF BOSHQARUVI</span>
+            <h2>${this.escape(title)}</h2>
+            <div class="admin-hub-meta-pills">
+              <span class="admin-hub-pill">${this.escape(data.season || '1-Mavsum (2026)')}</span>
+              <span class="admin-hub-pill is-accent">15 min • Extra/Pen</span>
+              ${data.champion ? `<span class="admin-hub-pill">${this.escape(data.champion.club_name)}</span>` : ''}
+            </div>
+          </div>
+          <div class="admin-pf-hero-badge" aria-hidden="true">${UI.icon(isCh ? 'shield' : 'trophy', 26)}</div>
+        </div>
+
+        <div class="admin-quick-tools-row">
+          <button type="button" class="admin-quick-tool-btn is-preview" onclick="if(window.PlayoffBracketView) PlayoffBracketView.openFullScreenOverlay('${type}')">
+            ${UI.icon('git-branch', 15)}
+            <span>Setkani ko‘rish</span>
+          </button>
+          <button type="button" class="admin-quick-tool-btn is-ai" onclick="if(window.Celebration) Celebration.preview('${type}')">
+            ${UI.icon('award', 15)}
+            <span>Taqdirlash (Test)</span>
+          </button>
+        </div>
+
+        ${!data.exists ? `
+          <div class="admin-card" style="margin-top:10px;text-align:center;">
+            <p style="margin:0 0 10px;color:var(--text-secondary);font-size:13px;">
+              Ushbu turnir uchun pley-off setkasi hali yaratilmagan. Avval A/B/C/D ligadan "Taqvim va Import" bo‘limi orqali setkani yarating.
+            </p>
+          </div>
+        ` : ''}
+
+        <div class="admin-pf-rounds-list" id="adminPlayoffRoundsList">
+          ${cardsHtml}
+        </div>
+      </div>
+    `;
+  },
+
+  async startPlayoffRound(type, roundKey, prevUnfinishedCount = 0, prevLabel = '', btnEl = null, forceSkipWarn = false) {
+    let force = Boolean(forceSkipWarn);
+    if (!force && prevUnfinishedCount > 0 && prevLabel) {
+      const ok = await UI.confirm(
+        `${prevLabel}da ${prevUnfinishedCount} ta o‘yin tugamagan. Baribir boshlaysizmi?`,
+        { title: 'Ketma-ketlik ogohlantirishi', confirmText: 'Baribir boshlash', cancelText: 'Bekor qilish' }
+      );
+      if (!ok) return;
+      force = true;
+    }
+
+    const inputEl = document.getElementById(`pfDeadlineInput_${roundKey}`);
+    const deadline_at = inputEl?.value ? inputEl.value.trim() : null;
+    if (btnEl) btnEl.disabled = true;
+
+    try {
+      const res = await API.adminStartPlayoffRound(type, roundKey, {
+        deadline_at,
+        send_sms: true,
+        force
+      });
+      try { window.UISound?.success(); } catch (e) {}
+      UI.toast(res.message || 'Bosqich ochildi!', 'success', 4200);
+      await this.loadPlayoffAdminRounds(type, true);
+    } catch (err) {
+      if (err.status === 409 || err.data?.requiresConfirm) {
+        const msg = err.message || `${prevLabel || 'Oldingi bosqich'}da tugamagan o‘yinlar bor. Baribir boshlaysizmi?`;
+        const ok = await UI.confirm(msg, { title: 'Ketma-ketlik ogohlantirishi', confirmText: 'Baribir boshlash', cancelText: 'Bekor qilish' });
+        if (ok) {
+          return this.startPlayoffRound(type, roundKey, 0, '', btnEl, true);
+        }
+      } else {
+        UI.toast(err.message || 'Bosqichni ochishda xatolik', 'error');
+      }
+      if (btnEl) btnEl.disabled = false;
+    }
+  },
+
+  async updatePlayoffRoundDeadline(type, roundKey, btnEl = null) {
+    const inputEl = document.getElementById(`pfDeadlineInput_${roundKey}`);
+    const notifyEl = document.getElementById(`pfNotifyDeadline_${roundKey}`);
+    const deadline_at = inputEl?.value ? inputEl.value.trim() : '';
+    if (!deadline_at) {
+      UI.toast('Deadline vaqtini tanlang.', 'error');
+      return;
+    }
+    const notify_players = Boolean(notifyEl?.checked);
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const res = await API.adminUpdatePlayoffDeadline(type, roundKey, { deadline_at, notify_players });
+      try { window.UISound?.success(); } catch (e) {}
+      UI.toast(res.message || 'Deadline yangilandi!', 'success', 3800);
+      await this.loadPlayoffAdminRounds(type, true);
+    } catch (err) {
+      UI.toast(err.message || 'Deadlineni yangilashda xatolik', 'error');
+      if (btnEl) btnEl.disabled = false;
+    }
+  },
+
+  async closePlayoffRound(type, roundKey, btnEl = null) {
+    const ok = await UI.confirm(
+      'Ushbu bosqichni yopasizmi? Yopiq bosqichga o‘yinchilar natija kirita olmaydi.',
+      { title: 'Bosqichni yopish', confirmText: 'Yopish', cancelText: 'Bekor qilish', danger: true }
+    );
+    if (!ok) return;
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const res = await API.adminClosePlayoffRound(type, roundKey);
+      try { window.UISound?.tap(); } catch (e) {}
+      UI.toast(res.message || 'Bosqich yopildi.', 'info', 3500);
+      await this.loadPlayoffAdminRounds(type, true);
+    } catch (err) {
+      UI.toast(err.message || 'Bosqichni yopishda xatolik', 'error');
+      if (btnEl) btnEl.disabled = false;
+    }
   },
 
   escape(str) {

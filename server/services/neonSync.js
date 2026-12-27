@@ -201,6 +201,11 @@ const TABLES_CONFIG = [
     name: 'pending_celebrations',
     pk: 'id',
     cols: ['id', 'telegram_id', 'tournament_type', 'season', 'club_name', 'club_code', 'username', 'seen_at', 'created_at']
+  },
+  {
+    name: 'playoff_rounds',
+    pk: 'id',
+    cols: ['id', 'tournament_type', 'season', 'round_key', 'status', 'deadline_at', 'started_at', 'completed_at']
   }
 ];
 
@@ -631,6 +636,18 @@ const PG_SCHEMA_SQL = `
     UNIQUE(telegram_id, tournament_type, season)
   );
 
+  CREATE TABLE IF NOT EXISTS playoff_rounds (
+    id INTEGER PRIMARY KEY,
+    tournament_type TEXT NOT NULL,
+    season TEXT NOT NULL,
+    round_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'locked',
+    deadline_at TEXT,
+    started_at TEXT,
+    completed_at TEXT,
+    UNIQUE(tournament_type, season, round_key)
+  );
+
   ALTER TABLE playoff_sent_messages ADD COLUMN IF NOT EXISTS match_key TEXT DEFAULT '';
   ALTER TABLE ai_daily_reports ADD COLUMN IF NOT EXISTS admin_msg_ids_json TEXT DEFAULT '[]';
   ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS admin_msg_ids_json TEXT DEFAULT '[]';
@@ -822,6 +839,10 @@ async function initNeonSync(sqliteDb) {
       if (typeof sqliteDb.backfillBotUsersFromParticipants === 'function') {
         backfilledBotUsers = sqliteDb.backfillBotUsersFromParticipants();
       }
+      let createdPlayoffRounds = 0;
+      if (typeof sqliteDb.ensurePlayoffRoundsForActiveBrackets === 'function') {
+        createdPlayoffRounds = sqliteDb.ensurePlayoffRoundsForActiveBrackets(sqliteDb);
+      }
 
       statusState.connected = true;
       statusState.hydratedFromNeon = true;
@@ -830,10 +851,10 @@ async function initNeonSync(sqliteDb) {
       initialized = true;
       console.log(
         `[NeonSync] Hydrated SQLite from Neon Lakebase Postgres: ` +
-        `${loaded.leagues.length} leagues, ${loaded.participants.length} participants, ${loaded.matches.length} matches, ${loaded.puskas_goals.length} puskas, ${(loaded.bot_users || []).length} bot_users (+${backfilledBotUsers} migrated).`
+        `${loaded.leagues.length} leagues, ${loaded.participants.length} participants, ${loaded.matches.length} matches, ${loaded.puskas_goals.length} puskas, ${(loaded.bot_users || []).length} bot_users (+${backfilledBotUsers} migrated, +${createdPlayoffRounds} playoff_rounds).`
       );
-      if (backfilledBotUsers > 0 || rulesUpgraded) {
-        scheduleNeonSync(rulesUpgraded ? 'upgrade_default_rules' : 'backfill_bot_users');
+      if (backfilledBotUsers > 0 || rulesUpgraded || createdPlayoffRounds > 0) {
+        scheduleNeonSync(rulesUpgraded ? 'upgrade_default_rules' : (createdPlayoffRounds > 0 ? 'migrate_playoff_rounds' : 'backfill_bot_users'));
       }
     } else {
       // Brand-new Neon database -> seed initial local divisions into Neon

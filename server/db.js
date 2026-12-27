@@ -570,6 +570,18 @@ function initSchema() {
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(telegram_id, tournament_type, season)
     );
+
+    CREATE TABLE IF NOT EXISTS playoff_rounds (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      tournament_type TEXT NOT NULL, -- 'UCL' | 'CHALLENGE'
+      season TEXT NOT NULL,
+      round_key TEXT NOT NULL, -- 'R16' | 'QF' | 'SF' | 'F'
+      status TEXT NOT NULL DEFAULT 'locked', -- 'locked' | 'open' | 'completed'
+      deadline_at DATETIME DEFAULT NULL,
+      started_at DATETIME DEFAULT NULL,
+      completed_at DATETIME DEFAULT NULL,
+      UNIQUE(tournament_type, season, round_key)
+    );
   `);
 
   // Safe additive column migrations for existing databases
@@ -1536,10 +1548,56 @@ function ackPendingCelebration(id, telegramId, database = db) {
   }
 }
 
+function ensurePlayoffRoundsForActiveBrackets(database = db) {
+  let created = 0;
+  try {
+    const brackets = database.prepare('SELECT type, season, status, bracket_json FROM playoff_brackets').all();
+    const roundKeys = ['R16', 'QF', 'SF', 'F'];
+    const checkCountStmt = database.prepare(
+      'SELECT COUNT(*) AS cnt FROM playoff_rounds WHERE tournament_type = ? AND season = ?'
+    );
+    const insertStmt = database.prepare(`
+      INSERT OR IGNORE INTO playoff_rounds
+        (tournament_type, season, round_key, status, deadline_at, started_at, completed_at)
+      VALUES (?, ?, ?, 'open', NULL, CURRENT_TIMESTAMP, NULL)
+    `);
+
+    for (const b of brackets) {
+      const type = String(b.type || '').toUpperCase();
+      if (type !== 'UCL' && type !== 'CHALLENGE') continue;
+      const season = String(b.season || '1-Mavsum (2026)').trim();
+      const existingCount = Number(checkCountStmt.get(type, season)?.cnt || 0);
+      if (existingCount >= 4) continue;
+
+      // Current active season brackets already have pairings up to Final: keep all 4 stages OPEN on migration!
+      let hasPairings = false;
+      try {
+        const parsed = JSON.parse(b.bracket_json || '{}');
+        const matches = Object.values(parsed.matches || {});
+        hasPairings = matches.some((m) => m && ((m.home && !m.home.is_tbd) || (m.away && !m.away.is_tbd)));
+      } catch (e) {}
+
+      if (hasPairings || existingCount > 0) {
+        for (const rk of roundKeys) {
+          const info = insertStmt.run(type, season, rk);
+          if (info.changes > 0) created += 1;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[DB] ensurePlayoffRoundsForActiveBrackets warning:', err.message);
+  }
+  return created;
+}
+
+// Run safe non-locking migration for existing active playoff brackets on startup
+ensurePlayoffRoundsForActiveBrackets(db);
+
 db.restoreCompletedLeagueParticipants = restoreCompletedLeagueParticipants;
 db.deriveClubCode = deriveClubCode;
 db.enqueuePendingCelebration = enqueuePendingCelebration;
 db.getPendingCelebrations = getPendingCelebrations;
 db.ackPendingCelebration = ackPendingCelebration;
+db.ensurePlayoffRoundsForActiveBrackets = ensurePlayoffRoundsForActiveBrackets;
 
 module.exports = db;

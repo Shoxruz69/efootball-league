@@ -628,6 +628,10 @@ const API = {
     });
   },
 
+  getPlayoffMatches(type = 'UCL', opts = {}) {
+    return this.request(`/api/playoffs/${encodeURIComponent(type)}?scope=matches`, opts);
+  },
+
   // Playoff Result Submissions (ChL & Challenge)
   submitPlayoffResult(type, formData) {
     return this.request(`/api/playoffs/${encodeURIComponent(type)}/submit-result`, {
@@ -649,6 +653,26 @@ const API = {
   },
   adminNotifyPlayoffs(type) {
     return this.request(`/api/admin/playoffs/${encodeURIComponent(type)}/notify`, {
+      method: 'POST'
+    });
+  },
+  adminGetPlayoffRounds(type = 'UCL', opts = {}) {
+    return this.request(`/api/admin/playoffs/${encodeURIComponent(type)}/rounds`, { forceRefresh: true, ...opts });
+  },
+  adminStartPlayoffRound(type, roundKey, payload = {}) {
+    return this.request(`/api/admin/playoffs/${encodeURIComponent(type)}/rounds/${encodeURIComponent(roundKey)}/start`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+  adminUpdatePlayoffDeadline(type, roundKey, payload = {}) {
+    return this.request(`/api/admin/playoffs/${encodeURIComponent(type)}/rounds/${encodeURIComponent(roundKey)}/deadline`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
+  adminClosePlayoffRound(type, roundKey) {
+    return this.request(`/api/admin/playoffs/${encodeURIComponent(type)}/rounds/${encodeURIComponent(roundKey)}/close`, {
       method: 'POST'
     });
   },

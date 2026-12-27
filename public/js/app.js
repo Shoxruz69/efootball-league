@@ -20,6 +20,7 @@ const App = {
   activePlayoffType: 'UCL',
   _userManuallyPickedLeague: false,
   currentUser: null,
+  myPlayoffs: { ucl: false, challenge: false },
   isAdmin: false,
   _adminVerifiedByServer: false,
   playerPreviewMode: false,
@@ -86,6 +87,11 @@ const App = {
         if (this.currentUser?.league_code && ['A', 'B', 'C', 'D'].includes(this.currentUser.league_code)) {
           this.activeLeagueCode = this.currentUser.league_code;
         }
+      }
+      const savedPlayoffs = localStorage.getItem('efootball_my_playoffs');
+      if (savedPlayoffs) {
+        const parsedP = JSON.parse(savedPlayoffs);
+        this.myPlayoffs = { ucl: Boolean(parsedP?.ucl), challenge: Boolean(parsedP?.challenge) };
       }
       this.isAdmin = localStorage.getItem('efootball_is_admin') === '1';
     } catch (e) { }
@@ -696,6 +702,12 @@ const App = {
         this.isAdmin = Boolean(res.isAdmin);
         this._adminVerifiedByServer = Boolean(res.isAdmin);
       }
+      if (res.myPlayoffs && typeof res.myPlayoffs === 'object') {
+        this.myPlayoffs = {
+          ucl: Boolean(res.myPlayoffs.ucl),
+          challenge: Boolean(res.myPlayoffs.challenge)
+        };
+      }
       if (typeof res.paidEntryEnabled === 'boolean') {
         this.paidEntryEnabled = res.paidEntryEnabled;
       }
@@ -713,11 +725,16 @@ const App = {
 
       try {
         localStorage.setItem('efootball_current_user', JSON.stringify(this.currentUser));
+        localStorage.setItem('efootball_my_playoffs', JSON.stringify(this.myPlayoffs));
         if (!this.playerPreviewMode) {
           localStorage.setItem('efootball_is_admin', this.isAdmin ? '1' : '0');
         }
       } catch (e) { }
       this.renderHeaderUser();
+
+      if (this.currentView === 'matches' && window.MatchesView?.refreshAllowedTabsUI) {
+        MatchesView.refreshAllowedTabsUI();
+      }
 
       if (this.currentView === 'standings' && window.StandingsView) {
         StandingsView.updateLeagueHeaderBar();

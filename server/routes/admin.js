@@ -30,6 +30,11 @@ const { getClubById, resolveClub, CLUBS, CLUB_CATEGORIES } = require('../../data
 const { buildGroupTables, enrichCupMatch } = require('./cups');
 const {
   normalizePlayoffType,
+  getPlayoffBracket,
+  getPlayoffRoundsForBracket,
+  startPlayoffRound,
+  updatePlayoffRoundDeadline,
+  closePlayoffRound,
   generatePlayoffBracket,
   advancePlayoffMatch,
   resetPlayoffBracket,
@@ -3414,6 +3419,92 @@ router.post('/playoffs/:type/advance', (req, res) => {
     const status = err.statusCode || 500;
     console.error('Pley-off g‘olibini o‘tkazishda xatolik:', err);
     res.status(status).json({ success: false, message: err.message || 'G‘olibni o‘tkazishda xatolik.' });
+  }
+});
+
+// 10d. Admin Playoff Round Management (R16, QF, SF, F — status, deadline, start+SMS, close)
+router.get('/playoffs/:type/rounds', (req, res) => {
+  try {
+    const type = normalizePlayoffType(req.params.type);
+    if (!type) {
+      return res.status(400).json({ success: false, message: "Pley-off turi faqat 'UCL' yoki 'CHALLENGE' bo‘lishi kerak." });
+    }
+    const bracket = getPlayoffBracket(type);
+    const rounds = getPlayoffRoundsForBracket(type, bracket.season);
+    res.json({
+      success: true,
+      type,
+      season: bracket.season || '1-Mavsum (2026)',
+      exists: Boolean(bracket.exists),
+      champion: bracket.champion || null,
+      rounds
+    });
+  } catch (err) {
+    console.error('Pley-off bosqichlarini olishda xatolik:', err);
+    res.status(500).json({ success: false, message: err.message || 'Bosqichlarni yuklashda xatolik.' });
+  }
+});
+
+router.post('/playoffs/:type/rounds/:roundKey/start', async (req, res) => {
+  try {
+    const { deadline_at = null, send_sms = true, force = false } = req.body || {};
+    const result = await startPlayoffRound(req.params.type, req.params.roundKey, {
+      deadline_at,
+      send_sms: send_sms !== false,
+      force: Boolean(force)
+    });
+    const smsCount = result.sms?.sent || 0;
+    res.json({
+      success: true,
+      ...result,
+      message: smsCount > 0
+        ? `${result.round?.label || result.round_key} ochildi! ${smsCount} ta o‘yinchiga SMS yuborildi.`
+        : `${result.round?.label || result.round_key} ochildi!`
+    });
+  } catch (err) {
+    const status = err.statusCode || 500;
+    return res.status(status).json({
+      success: false,
+      requiresConfirm: Boolean(err.requiresConfirm),
+      previousLabel: err.previousLabel || null,
+      unfinishedCount: err.unfinishedCount || 0,
+      message: err.message || 'Bosqichni ochishda xatolik.'
+    });
+  }
+});
+
+router.put('/playoffs/:type/rounds/:roundKey/deadline', async (req, res) => {
+  try {
+    const { deadline_at = null, notify_players = false } = req.body || {};
+    const result = await updatePlayoffRoundDeadline(req.params.type, req.params.roundKey, {
+      deadline_at,
+      notify_players: Boolean(notify_players)
+    });
+    const smsCount = result.sms?.sent || 0;
+    res.json({
+      success: true,
+      ...result,
+      message: notify_players && smsCount > 0
+        ? `Deadline yangilandi va ${smsCount} ta o‘yinchiga xabar yuborildi.`
+        : 'Deadline muvaffaqiyatli yangilandi.'
+    });
+  } catch (err) {
+    const status = err.statusCode || 500;
+    res.status(status).json({ success: false, message: err.message || 'Deadlineni yangilashda xatolik.' });
+  }
+});
+
+router.post('/playoffs/:type/rounds/:roundKey/close', (req, res) => {
+  try {
+    const result = closePlayoffRound(req.params.type, req.params.roundKey);
+    res.json({
+      success: true,
+      ...result,
+      message: `${result.round?.label || result.round_key} yopildi (qulflandi).`
+    });
+  } catch (err) {
+    const status = err.statusCode || 500;
+    res.status(status).json({ success: false, message: err.message || 'Bosqichni yopishda xatolik.' });
   }
 });
 

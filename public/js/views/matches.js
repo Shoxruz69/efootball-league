@@ -16,6 +16,7 @@ const MatchesView = {
   currentRound: null,
   allRounds: [],
   activeTab: null, // 'A' | 'B' | 'C' | 'D' | 'UCL' | 'CHALLENGE'
+  _activeRequestId: 0,
   playoffStage: 'R16',
   playoffData: null,
   playoffSelectedFile: null,
@@ -232,18 +233,75 @@ const MatchesView = {
     `;
   },
 
-  async render(container) {
-    const myLeagueCode = window.App?.currentUser?.league_code;
+  getAllowedTabs() {
     const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
-    const defaultCode = isAdmin
-      ? (window.App?.activeLeagueCode || 'A')
+    if (isAdmin) {
+      return ['A', 'B', 'C', 'D', 'UCL', 'CHALLENGE'];
+    }
+    const tabs = [];
+    const myLeagueCode = window.App?.currentUser?.league_code
+      ? String(window.App.currentUser.league_code).toUpperCase()
+      : null;
+    if (myLeagueCode && ['A', 'B', 'C', 'D'].includes(myLeagueCode)) {
+      tabs.push(myLeagueCode);
+    }
+    const mp = window.App?.myPlayoffs || { ucl: false, challenge: false };
+    if (mp.ucl) tabs.push('UCL');
+    if (mp.challenge) tabs.push('CHALLENGE');
+    return tabs;
+  },
+
+  renderLeagueSwitcherTabsHtml(allowedTabs = null) {
+    const tabs = Array.isArray(allowedTabs) ? allowedTabs : this.getAllowedTabs();
+    if (tabs.length === 0) return '';
+    return tabs.map((c) => {
+      if (c === 'UCL') {
+        return `
+          <button type="button" class="league-tab-btn is-playoff-ucl ${this.activeTab === 'UCL' ? 'active' : ''}" data-league-code="UCL" id="matchesTabUcl" onclick="MatchesView.switchLeague('UCL')">
+            ${UI.icon('trophy', 13)}
+            <span>${this.escape(this.tr('ui.playoff.chlShort', 'ChL'))}</span>
+          </button>
+        `;
+      }
+      if (c === 'CHALLENGE') {
+        return `
+          <button type="button" class="league-tab-btn is-playoff-ch ${this.activeTab === 'CHALLENGE' ? 'active' : ''}" data-league-code="CHALLENGE" id="matchesTabChallenge" onclick="MatchesView.switchLeague('CHALLENGE')">
+            ${UI.icon('shield', 13)}
+            <span>${this.escape(this.tr('ui.playoff.challengeShort', 'Chellenj'))}</span>
+          </button>
+        `;
+      }
+      return `<button type="button" class="league-tab-btn ${this.activeTab === c ? 'active' : ''}" data-league-code="${c}" onclick="MatchesView.switchLeague('${c}')">${this.escape(this.fmtLeague(c))}</button>`;
+    }).join('');
+  },
+
+  refreshAllowedTabsUI() {
+    const bar = document.getElementById('matchesLeagueSwitcher');
+    if (!bar) return;
+    const allowed = this.getAllowedTabs();
+    if (allowed.length > 0 && !allowed.includes(this.activeTab)) {
+      this.activeTab = allowed[0];
+    }
+    bar.innerHTML = this.renderLeagueSwitcherTabsHtml(allowed);
+    bar.style.display = allowed.length > 0 ? '' : 'none';
+  },
+
+  async render(container) {
+    const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
+    const allowedTabs = this.getAllowedTabs();
+    const myLeagueCode = window.App?.currentUser?.league_code
+      ? String(window.App.currentUser.league_code).toUpperCase()
+      : null;
+    const defaultCode = allowedTabs.length > 0
+      ? (isAdmin && window.App?.activeLeagueCode && allowedTabs.includes(App.activeLeagueCode) ? App.activeLeagueCode : allowedTabs[0])
       : (myLeagueCode || window.App?.activeLeagueCode || 'A');
-    if (!this.activeTab || (!['A', 'B', 'C', 'D', 'UCL', 'CHALLENGE'].includes(this.activeTab))) {
+
+    if (!this.activeTab || (allowedTabs.length > 0 && !allowedTabs.includes(this.activeTab))) {
       this.activeTab = defaultCode;
     }
     const isPlayoffTab = this.activeTab === 'UCL' || this.activeTab === 'CHALLENGE';
-    const code = isPlayoffTab ? defaultCode : this.activeTab;
-    const hasCached = !isPlayoffTab && Boolean(window.API?.getCachedMatches && API.getCachedMatches(code));
+    const code = isPlayoffTab ? (myLeagueCode || 'A') : this.activeTab;
+    const hasCached = !isPlayoffTab && allowedTabs.length > 0 && Boolean(window.API?.getCachedMatches && API.getCachedMatches(code));
 
     container.innerHTML = `
       <section class="view-section">
@@ -257,18 +315,8 @@ const MatchesView = {
             : `${this.fmtLeague(code)} • ${this.tr('ui.matches.subtitle', 'Joriy tur uchrashuvi va natija kiritish')}`)}</p>
         </div>
 
-        <div class="league-switcher-bar matches-comp-tabs" id="matchesLeagueSwitcher">
-          ${['A', 'B', 'C', 'D'].map(c => `
-            <button type="button" class="league-tab-btn ${this.activeTab === c ? 'active' : ''}" data-league-code="${c}" onclick="MatchesView.switchLeague('${c}')">${this.escape(this.fmtLeague(c))}</button>
-          `).join('')}
-          <button type="button" class="league-tab-btn is-playoff-ucl ${this.activeTab === 'UCL' ? 'active' : ''}" data-league-code="UCL" id="matchesTabUcl" onclick="MatchesView.switchLeague('UCL')">
-            ${UI.icon('trophy', 13)}
-            <span>${this.escape(this.tr('ui.playoff.chlShort', 'ChL'))}</span>
-          </button>
-          <button type="button" class="league-tab-btn is-playoff-ch ${this.activeTab === 'CHALLENGE' ? 'active' : ''}" data-league-code="CHALLENGE" id="matchesTabChallenge" onclick="MatchesView.switchLeague('CHALLENGE')">
-            ${UI.icon('shield', 13)}
-            <span>${this.escape(this.tr('ui.playoff.challengeShort', 'Chellenj'))}</span>
-          </button>
+        <div class="league-switcher-bar matches-comp-tabs" id="matchesLeagueSwitcher" style="${allowedTabs.length === 0 ? 'display:none;' : ''}">
+          ${this.renderLeagueSwitcherTabsHtml(allowedTabs)}
         </div>
 
         <!-- Round / Stage Selector Chips -->
@@ -290,23 +338,57 @@ const MatchesView = {
       </section>
     `;
 
+    if (!isAdmin && allowedTabs.length === 0) {
+      const chipsBar = document.getElementById('roundChipsBar');
+      const listContainer = document.getElementById('matchesList');
+      if (chipsBar) chipsBar.innerHTML = '';
+      if (listContainer) {
+        listContainer.innerHTML = `
+          <div class="state-box">
+            ${UI.icon('lock', 26)}
+            <h3>${this.escape(this.tr('ui.matches.registerFirstTitle', "Avval turnirdan ro'yxatdan o'ting"))}</h3>
+            <p>${this.escape(this.tr('ui.matches.noScheduleGuestDesc', "Turnirda qatnashish va o'yinlaringizni ko'rish uchun klub tanlab ro'yxatdan o'ting."))}</p>
+            <button class="pill on" onclick="App.showRegisterModal('${this.escape(code)}')" type="button">
+              ${this.escape(this.tr('ui.profile.registerBtn', "Ro'yxatdan o'tish"))}
+            </button>
+          </div>
+        `;
+      }
+      return;
+    }
+
     if (isPlayoffTab) {
-      await this.loadPlayoffMatches(this.activeTab);
+      await this.loadPlayoffMatches(this.activeTab, true);
     } else {
       await this.loadMatches();
     }
   },
 
   switchLeague(code) {
-    if (!['A', 'B', 'C', 'D', 'UCL', 'CHALLENGE'].includes(code)) return;
+    const allowed = this.getAllowedTabs();
+    if (!allowed.includes(code)) return;
+    if (this.activeTab === code && this.playoffData) return;
+
     this.activeTab = code;
+    this._activeRequestId += 1;
+    this.playoffData = null;
+
     try { window.UISound?.tab(); } catch (e) {}
     document.querySelectorAll('#matchesLeagueSwitcher .league-tab-btn').forEach(b => {
       b.classList.toggle('active', b.getAttribute('data-league-code') === code);
     });
+
+    // Clear previous cards immediately before loading to eliminate stale-tab flicker & race conditions
+    const listContainer = document.getElementById('matchesList');
+    const chipsBar = document.getElementById('roundChipsBar');
+    if (chipsBar) chipsBar.innerHTML = '';
+    if (listContainer) {
+      listContainer.innerHTML = `<div style="padding:32px 16px;text-align:center;"><div class="spinner"></div></div>`;
+    }
+
     if (code === 'UCL' || code === 'CHALLENGE') {
       this.playoffStage = null;
-      this.loadPlayoffMatches(code);
+      this.loadPlayoffMatches(code, true);
       return;
     }
     if (window.App) App.setActiveLeague(code);
@@ -319,6 +401,7 @@ const MatchesView = {
     const chipsBar = document.getElementById('roundChipsBar');
     const subEl = document.getElementById('matchesSubtitle');
     const norm = type === 'CHALLENGE' ? 'CHALLENGE' : 'UCL';
+    const reqId = ++this._activeRequestId;
     const title = norm === 'CHALLENGE'
       ? this.tr('ui.cups.challengeTab', 'Chellenj Liga')
       : this.tr('ui.cups.uclTab', 'Chempionlar Ligasi');
@@ -327,16 +410,21 @@ const MatchesView = {
       subEl.textContent = `${title} • ${this.tr('ui.matches.playoffRulesMini', '15 minut • Extra/Pen: Yoqilgan')}`;
     }
 
-    if (listContainer && !this.playoffData) {
+    this.playoffData = null;
+    if (listContainer) {
       listContainer.innerHTML = `<div style="padding:32px 16px;text-align:center;"><div class="spinner"></div></div>`;
     }
 
     try {
-      const data = await API.getPlayoffBracket(norm, forceRefresh ? { forceRefresh: true } : {});
-      if (window.App?.currentView !== 'matches' || this.activeTab !== norm) return;
+      const data = await (API.getPlayoffMatches
+        ? API.getPlayoffMatches(norm, forceRefresh ? { forceRefresh: true } : {})
+        : API.getPlayoffBracket(norm, forceRefresh ? { forceRefresh: true } : {}));
+      // Strict race-condition guard: discard stale response if user switched tabs
+      if (reqId !== this._activeRequestId || window.App?.currentView !== 'matches' || this.activeTab !== norm) return;
       this.playoffData = data;
-      this.renderPlayoffMatchesView(data, { listContainer, chipsBar });
+      this.renderPlayoffMatchesView(data, { listContainer: document.getElementById('matchesList'), chipsBar: document.getElementById('roundChipsBar') });
     } catch (err) {
+      if (reqId !== this._activeRequestId || window.App?.currentView !== 'matches' || this.activeTab !== norm) return;
       if (listContainer) {
         listContainer.innerHTML = `
           <div class="state-box">
@@ -367,30 +455,55 @@ const MatchesView = {
     const myIds = new Set((data?.myParticipantIds || []).map(Number));
     if (window.App?.currentUser?.id) myIds.add(Number(window.App.currentUser.id));
 
+    const roundsByKey = data?.roundsByKey || {};
+    const getRoundMeta = (stageKey) => {
+      const rk = stageKey === 'FINAL' ? 'F' : stageKey;
+      return roundsByKey[stageKey] || roundsByKey[rk] || null;
+    };
+
+    const isMatchMine = (m) => Boolean(
+      m && (
+        (m.home && !m.home.is_tbd && myIds.has(Number(m.home.participant_id))) ||
+        (m.away && !m.away.is_tbd && myIds.has(Number(m.away.participant_id)))
+      )
+    );
+
+    const filterListForRole = (arr) => {
+      const raw = Array.isArray(arr) ? arr.filter((m) => m && m.status !== 'empty') : [];
+      return isAdmin ? raw : raw.filter(isMatchMine);
+    };
+
     const stageDefs = [
-      { key: 'R16', label: this.tr('ui.matches.stageR16', '1/8 Final'), list: Array.isArray(data?.R16) ? data.R16 : [] },
-      { key: 'QF', label: this.tr('ui.matches.stageQF', '1/4 Final'), list: Array.isArray(data?.QF) ? data.QF : [] },
-      { key: 'SF', label: this.tr('ui.matches.stageSF', '1/2 Final'), list: Array.isArray(data?.SF) ? data.SF : [] },
-      { key: 'FINAL', label: this.tr('ui.matches.stageFinal', 'Final'), list: data?.FINAL ? [data.FINAL] : [] }
+      { key: 'R16', roundKey: 'R16', label: this.tr('ui.matches.stageR16', '1/8 Final'), list: filterListForRole(data?.R16) },
+      { key: 'QF', roundKey: 'QF', label: this.tr('ui.matches.stageQF', '1/4 Final'), list: filterListForRole(data?.QF) },
+      { key: 'SF', roundKey: 'SF', label: this.tr('ui.matches.stageSF', '1/2 Final'), list: filterListForRole(data?.SF) },
+      { key: 'FINAL', roundKey: 'F', label: this.tr('ui.matches.stageFinal', 'Final'), list: filterListForRole(data?.FINAL ? [data.FINAL] : []) }
     ];
 
     // Pick first stage with active playable matches by default
     if (!this.playoffStage || !stageDefs.some(s => s.key === this.playoffStage)) {
       const preferred = stageDefs.find(s => s.list.some(m => m && m.home && m.away && !m.home.is_tbd && !m.away.is_tbd && m.status !== 'finished'))
-        || stageDefs.find(s => s.list.some(m => m && (m.home || m.away)))
+        || stageDefs.find(s => s.list.length > 0)
         || stageDefs[0];
       this.playoffStage = preferred.key;
     }
 
     if (chipsBar) {
       chipsBar.innerHTML = `
-        ${stageDefs.map(s => `
-          <button
-            type="button"
-            class="pill ${this.playoffStage === s.key ? 'on' : ''}"
-            onclick="MatchesView.selectPlayoffStage('${s.key}')"
-          >${this.escape(s.label)}</button>
-        `).join('')}
+        ${stageDefs.map(s => {
+          const rMeta = getRoundMeta(s.key);
+          const isLocked = Boolean(rMeta && rMeta.status === 'locked');
+          return `
+            <button
+              type="button"
+              class="pill ${this.playoffStage === s.key ? 'on' : ''} ${isLocked ? 'is-stage-locked' : ''}"
+              onclick="MatchesView.selectPlayoffStage('${s.key}')"
+            >
+              ${isLocked ? UI.icon('lock', 12) : ''}
+              <span>${this.escape(s.label)}</span>
+            </button>
+          `;
+        }).join('')}
         <button
           type="button"
           class="pill"
@@ -417,19 +530,37 @@ const MatchesView = {
     }
 
     const activeStageObj = stageDefs.find(s => s.key === this.playoffStage) || stageDefs[0];
-    const items = activeStageObj.list.filter(m => m && m.status !== 'empty');
+    const activeRoundMeta = getRoundMeta(activeStageObj.key);
+    const isStageLocked = Boolean(activeRoundMeta && activeRoundMeta.status === 'locked');
+    const items = activeStageObj.list;
 
     const rulesBarHtml = `
       <div class="playoff-rules-inline-bar">
         <span>${UI.icon('clock', 13)} ${this.escape(this.tr('ui.matches.playoffRulesBar', '15 minut • Extra/Penalti: Yoqilgan'))}</span>
+        ${activeRoundMeta?.deadline_formatted && !isStageLocked
+          ? `<span class="playoff-deadline-mini">${UI.icon('calendar', 12)} Deadline: ${this.escape(activeRoundMeta.deadline_formatted)}</span>`
+          : ''}
         ${data.champion ? `<span class="playoff-champ-mini">${UI.icon('trophy', 13)} ${this.escape(data.champion.club_name)}</span>` : ''}
       </div>
+      ${isStageLocked ? `
+        <div class="playoff-stage-locked-banner">
+          ${UI.icon('lock', 15)}
+          <span>Admin hali boshlamagan</span>
+        </div>
+      ` : ''}
     `;
 
     if (items.length === 0) {
       listContainer.innerHTML = rulesBarHtml + `
         <div class="state-box">
-          <p>${this.escape(this.tr('ui.playoff.stageEmpty', "Ushbu bosqich juftliklari hali shakllanmagan."))}</p>
+          ${UI.icon(type === 'CHALLENGE' ? 'shield' : 'trophy', 24)}
+          <p>${this.escape(isAdmin
+            ? this.tr('ui.playoff.stageEmpty', "Ushbu bosqich juftliklari hali shakllanmagan.")
+            : this.tr('ui.playoff.myStageEmpty', "Ushbu bosqichda sizning o‘yiningiz yo‘q. Boshqa juftliklarni Setka orqali kuzatishingiz mumkin."))}</p>
+          <button type="button" class="pill" style="border-color:rgba(25,201,255,0.38);color:var(--cyan);" onclick="if(window.PlayoffBracketView) PlayoffBracketView.openFullScreenOverlay('${type}')">
+            ${UI.icon('git-branch', 13)}
+            <span>${this.escape(type === 'CHALLENGE' ? 'Chellenj Setkasi' : 'ChL Setkasi')}</span>
+          </button>
         </div>
       `;
       return;
@@ -452,9 +583,10 @@ const MatchesView = {
       const isAwaiting = !isFinished && subStatus === 'awaiting_confirmation';
       const isDisputed = !isFinished && subStatus === 'disputed';
       const submittedByMe = Boolean(m.submitted_by && mySide && m.submitted_by.side === mySide);
-      const canConfirm = isAwaiting && ((isParticipant && !submittedByMe) || isAdmin);
-      const canDispute = isAwaiting && isParticipant && !submittedByMe;
-      const canSubmit = bothReal && !isFinished && (
+      const lockedForPlayer = isStageLocked && !isAdmin;
+      const canConfirm = !lockedForPlayer && isAwaiting && ((isParticipant && !submittedByMe) || isAdmin);
+      const canDispute = !lockedForPlayer && isAwaiting && isParticipant && !submittedByMe;
+      const canSubmit = !lockedForPlayer && bothReal && !isFinished && (
         (isParticipant && (subStatus === 'none' || isDisputed)) ||
         isAdmin
       );
@@ -543,6 +675,9 @@ const MatchesView = {
                 ${UI.icon('camera', 13)}
                 <span>${this.escape(this.tr('ui.matches.uploadResultBtn', 'Natija yuklash'))}</span>
               </button>
+            ` : ''}
+            ${lockedForPlayer && !isFinished ? `
+              <span class="pf-locked-note">${UI.icon('lock', 12)} <span>Admin hali boshlamagan</span></span>
             ` : ''}
           </div>
         </div>
@@ -743,6 +878,7 @@ const MatchesView = {
       : (isAdmin
         ? (window.App?.activeLeagueCode || 'A')
         : (myLeagueCode || window.App?.activeLeagueCode || 'A'));
+    const reqId = ++this._activeRequestId;
 
     // 0ms Synchronous Cache-First Render (no spinner flash on tab switch)
     const cachedData = window.API?.getCachedMatches ? API.getCachedMatches(activeCode) : null;
@@ -750,9 +886,9 @@ const MatchesView = {
       const cachedHash = API.hashPayload(cachedData);
       this.applyMatchesPayload(cachedData, activeCode, { listContainer, chipsBar, subEl, fromCache: true });
 
-      // Silent background revalidation; update DOM ONLY if payload changed
+      // Silent background revalidation; update DOM ONLY if payload changed and tab still matches
       API.getLeagueMatches(activeCode, {}, { forceRefresh: true, silent: true }).then((freshData) => {
-        if (window.App?.currentView !== 'matches') return;
+        if (reqId !== this._activeRequestId || window.App?.currentView !== 'matches' || this.activeTab !== activeCode) return;
         const freshHash = API.hashPayload(freshData);
         if (freshHash !== cachedHash && document.getElementById('matchesList')) {
           this.applyMatchesPayload(freshData, activeCode, {
@@ -768,9 +904,10 @@ const MatchesView = {
 
     try {
       const data = await API.getLeagueMatches(activeCode);
-      if (window.App?.currentView !== 'matches') return;
+      if (reqId !== this._activeRequestId || window.App?.currentView !== 'matches' || this.activeTab !== activeCode) return;
       this.applyMatchesPayload(data, activeCode, { listContainer, chipsBar, subEl, fromCache: false });
     } catch (err) {
+      if (reqId !== this._activeRequestId || window.App?.currentView !== 'matches' || this.activeTab !== activeCode) return;
       console.error('Matches loading error:', err);
       if (listContainer) {
         listContainer.innerHTML = `

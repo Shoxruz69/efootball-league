@@ -11,6 +11,7 @@ const { sendTelegramNotification, createAppButton, escapeHtml } = require('../se
 const {
   STAGE_LABELS_UZ,
   getPlayoffBracket,
+  getPlayoffRoundsForBracket,
   normalizePlayoffType,
   submitPlayoffMatchResult,
   confirmPlayoffMatchResult,
@@ -82,8 +83,9 @@ function handleOptionalScreenshot(req, res, next) {
 
 /**
  * GET /api/playoffs/:type
- * Public endpoint returning UEFA symmetric Road-to-Final bracket ('UCL' | 'CHALLENGE').
- * Enriches caller's own participant IDs (myParticipantIds) when authenticated; NEVER exposes raw telegram_id.
+ * - Default (Bracket view / Setka): returns full UEFA symmetric Road-to-Final bracket for everyone + `rounds` metadata.
+ * - `?scope=matches` (O'yinlar tab): for NON-ADMIN users, strictly returns ONLY the caller's own matches!
+ *   Admins (`req.isAdmin`) see all matches across all stages.
  */
 router.get('/:type', (req, res) => {
   try {
@@ -95,15 +97,68 @@ router.get('/:type', (req, res) => {
       });
     }
     const data = getPlayoffBracket(type);
+    const rounds = getPlayoffRoundsForBracket(type, data.season);
+    const roundsByKey = {};
+    rounds.forEach((r) => {
+      roundsByKey[r.round_key] = r;
+      roundsByKey[r.stage] = r;
+    });
+
     let myParticipantIds = [];
     if (req.telegramUser?.id && !req.isAdminSession) {
       const tg = String(req.telegramUser.id).trim();
       const rows = db.prepare("SELECT id FROM participants WHERE telegram_id = ? AND status != 'removed'").all(tg);
       myParticipantIds = rows.map(r => Number(r.id)).filter(Number.isFinite);
     }
+
+    const mySet = new Set(myParticipantIds);
+    const isMatchMine = (m) => Boolean(
+      m && (
+        (m.home && !m.home.is_tbd && mySet.has(Number(m.home.participant_id))) ||
+        (m.away && !m.away.is_tbd && mySet.has(Number(m.away.participant_id)))
+      )
+    );
+
+    const allStageMatches = [
+      ...(Array.isArray(data.R16) ? data.R16 : []),
+      ...(Array.isArray(data.QF) ? data.QF : []),
+      ...(Array.isArray(data.SF) ? data.SF : []),
+      ...(data.FINAL ? [data.FINAL] : [])
+    ];
+    const isParticipantInTournament = Boolean(req.isAdmin || allStageMatches.some(isMatchMine));
+
+    const scopeMatchesOnly = String(req.query.scope || '').toLowerCase() === 'matches';
+    if (scopeMatchesOnly && !req.isAdmin) {
+      const filteredR16 = (Array.isArray(data.R16) ? data.R16 : []).filter(isMatchMine);
+      const filteredQF = (Array.isArray(data.QF) ? data.QF : []).filter(isMatchMine);
+      const filteredSF = (Array.isArray(data.SF) ? data.SF : []).filter(isMatchMine);
+      const filteredFinal = data.FINAL && isMatchMine(data.FINAL) ? data.FINAL : null;
+      const filteredById = {};
+      [...filteredR16, ...filteredQF, ...filteredSF, ...(filteredFinal ? [filteredFinal] : [])].forEach((m) => {
+        if (m && m.id) filteredById[m.id] = m;
+      });
+      return res.json({
+        ...data,
+        R16: filteredR16,
+        QF: filteredQF,
+        SF: filteredSF,
+        FINAL: filteredFinal,
+        matchesById: filteredById,
+        restrictedView: true,
+        isParticipantInTournament,
+        myParticipantIds,
+        rounds,
+        roundsByKey
+      });
+    }
+
     res.json({
       ...data,
-      myParticipantIds
+      restrictedView: false,
+      isParticipantInTournament,
+      myParticipantIds,
+      rounds,
+      roundsByKey
     });
   } catch (err) {
     console.error('Pley-off setkasini olishda xatolik:', err);

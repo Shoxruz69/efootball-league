@@ -1384,6 +1384,9 @@ async function runTests() {
   assert.strictEqual(act2.rateLimited, true);
   assert.strictEqual(sentPings.length, 1, '30 daqiqa ichida qayta eslatma ketmasligi shart');
 
+  // Reset synthetic test user's daily quota in local dev DB so Test 25 stays idempotent across 20+ test runs/day
+  try { appDb.prepare("DELETE FROM support_usage WHERE telegram_id = '999888777'").run(); } catch (e) {}
+
   // Verify askSupportAi sends voice audioBase64 as inlineData part to Gemini
   let capturedAudioPart = null;
   const fakeOggB64 = Buffer.from('OggS_FAKE_VOICE_NOTE_AUDIO_STREAM_BYTES_FOR_UNIT_TEST_123456').toString('base64');
@@ -3051,6 +3054,206 @@ async function runTests() {
     assert(/js\/celebration\.js\?v=\d+_\d+/.test(indexHtml), 'index.html celebration.js ni ulagan bo‘lishi shart');
 
     console.log('✅ Test 45: ChL & Chellenj Taqdirlash animatsiyasi (pending_celebrations, Neon sync, WS, 1x ko‘rsatish, 0-emoji/0-blur, fanfare & Admin Test) tasdiqlandi');
+  }
+
+  // TEST 46: Matches Strict Privacy (own league + own ChL/Challenge only + race guard) &
+  //          Playoff Round Management (`playoff_rounds`, active-season open migration, 403 lock,
+  //          sequential warning, Start + Deadline + deduplicated SMS, Admin Panel UI)
+  {
+    const fsMod = require('fs');
+    const path = require('path');
+    const realDbModule = require('../server/db');
+    const neonSync = require('../server/services/neonSync');
+    const {
+      getPlayoffRoundsForBracket,
+      isPlayoffRoundLocked,
+      getUserPlayoffParticipation,
+      startPlayoffRound,
+      updatePlayoffRoundDeadline,
+      closePlayoffRound,
+      submitPlayoffMatchResult,
+      formatTashkentDeadline,
+      normalizeTashkentDeadlineInput
+    } = require('../server/services/playoffService');
+
+    // 46.1 — Real DB schema & NeonSync inclusion
+    const prTable = realDbModule.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='playoff_rounds'").get();
+    assert(prTable, 'playoff_rounds jadvali server/db.js da yaratilgan bo‘lishi shart');
+    assert(neonSync.TABLES_CONFIG.some((t) => t.name === 'playoff_rounds'), 'playoff_rounds NeonSync TABLES_CONFIG da bo‘lishi shart');
+
+    // Tashkent deadline normalization & formatting
+    const normDl = normalizeTashkentDeadlineInput('2026-12-30T23:30');
+    assert.strictEqual(normDl, '2026-12-30T23:30:00+05:00');
+    assert.strictEqual(formatTashkentDeadline(normDl), '30.12 23:30');
+
+    // 46.2 — Isolated DB: active bracket migration keeps all 4 rounds OPEN (never locks current season!)
+    const memDb = new Database(':memory:');
+    memDb.exec(`
+      CREATE TABLE participants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, league_id INTEGER, telegram_id TEXT, username TEXT,
+        first_name TEXT, player_name TEXT, club_name TEXT, status TEXT DEFAULT 'active'
+      );
+      CREATE TABLE playoff_brackets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT UNIQUE, season TEXT, status TEXT,
+        bracket_json TEXT, champion_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE playoff_rounds (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tournament_type TEXT NOT NULL,
+        season TEXT NOT NULL,
+        round_key TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'locked',
+        deadline_at DATETIME DEFAULT NULL,
+        started_at DATETIME DEFAULT NULL,
+        completed_at DATETIME DEFAULT NULL,
+        UNIQUE(tournament_type, season, round_key)
+      );
+      CREATE TABLE playoff_sent_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playoff_type TEXT NOT NULL,
+        match_key TEXT DEFAULT '',
+        chat_id TEXT NOT NULL,
+        message_id INTEGER NOT NULL DEFAULT 0,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+
+    const p1 = Number(memDb.prepare("INSERT INTO participants (league_id, telegram_id, username, first_name, player_name, club_name) VALUES (1, '555001', 'player_rm', 'RM', '@player_rm', 'Real Madrid')").run().lastInsertRowid);
+    const p2 = Number(memDb.prepare("INSERT INTO participants (league_id, telegram_id, username, first_name, player_name, club_name) VALUES (1, '555002', 'player_bar', 'BAR', '@player_bar', 'Barcelona')").run().lastInsertRowid);
+    const p3 = Number(memDb.prepare("INSERT INTO participants (league_id, telegram_id, username, first_name, player_name, club_name) VALUES (2, '555003', 'player_ch', 'CH', '@player_ch', 'Borussia Dortmund')").run().lastInsertRowid);
+
+    const uclMatches = {
+      L_R16_1: {
+        id: 'L_R16_1', stage: 'R16', label: '1/8 Final #1', status: 'ready',
+        home: { participant_id: p1, club_name: 'Real Madrid', username: 'player_rm', player_name: '@player_rm' },
+        away: { participant_id: p2, club_name: 'Barcelona', username: 'player_bar', player_name: '@player_bar' }
+      },
+      L_QF_1: {
+        id: 'L_QF_1', stage: 'QF', label: '1/4 Final #1', status: 'ready',
+        home: { participant_id: p1, club_name: 'Real Madrid', username: 'player_rm', player_name: '@player_rm' },
+        away: { participant_id: p2, club_name: 'Barcelona', username: 'player_bar', player_name: '@player_bar' }
+      }
+    };
+    memDb.prepare("INSERT INTO playoff_brackets (type, season, status, bracket_json) VALUES ('UCL', 'Mavsum-46', 'active', ?)")
+      .run(JSON.stringify({ type: 'UCL', matches: uclMatches }));
+
+    const chMatches = {
+      L_R16_1: {
+        id: 'L_R16_1', stage: 'R16', label: '1/8 Final #1', status: 'ready',
+        home: { participant_id: p3, club_name: 'Borussia Dortmund', username: 'player_ch', player_name: '@player_ch' },
+        away: { is_tbd: true, club_name: 'Kutilmoqda' }
+      }
+    };
+    memDb.prepare("INSERT INTO playoff_brackets (type, season, status, bracket_json) VALUES ('CHALLENGE', 'Mavsum-46', 'active', ?)")
+      .run(JSON.stringify({ type: 'CHALLENGE', matches: chMatches }));
+
+    // Migration must create all 4 stages as 'open' (NOT locked!)
+    const migCount = realDbModule.ensurePlayoffRoundsForActiveBrackets(memDb);
+    assert.strictEqual(migCount, 8, 'Ikkala aktiv turnir uchun 4+4=8 ta playoff_rounds ochiq yaratilishi shart');
+    const roundsAfterMig = getPlayoffRoundsForBracket('UCL', 'Mavsum-46', memDb);
+    assert.strictEqual(roundsAfterMig.length, 4);
+    assert(roundsAfterMig.every((r) => r.status === 'open'), 'Joriy mavsum bosqichlari migration paytida YOPILMASLIGI (open) shart');
+
+    // 46.3 — Strict user playoff participation lookup
+    const u1Part = getUserPlayoffParticipation('555001', memDb);
+    assert.strictEqual(u1Part.ucl, true);
+    assert.strictEqual(u1Part.challenge, false);
+    const u3Part = getUserPlayoffParticipation('555003', memDb);
+    assert.strictEqual(u3Part.ucl, false);
+    assert.strictEqual(u3Part.challenge, true);
+    const outsiderPart = getUserPlayoffParticipation('555999', memDb);
+    assert.strictEqual(outsiderPart.ucl, false);
+    assert.strictEqual(outsiderPart.challenge, false);
+
+    // 46.4 — Closing a round locks it & blocks non-admin submit-result with 403
+    closePlayoffRound('UCL', 'QF', { dbRef: memDb, skipSideEffects: true });
+    assert.strictEqual(isPlayoffRoundLocked('UCL', 'Mavsum-46', 'QF', memDb), true, 'Yopilgan QF locked bo‘lishi shart');
+
+    let lockedErr = null;
+    try {
+      submitPlayoffMatchResult('UCL', {
+        match_id: 'L_QF_1',
+        home_score: 2,
+        away_score: 1,
+        callerTelegramId: '555001',
+        isAdmin: false
+      }, { dbRef: memDb, skipSideEffects: true });
+    } catch (e) {
+      lockedErr = e;
+    }
+    assert(lockedErr && lockedErr.statusCode === 403 && lockedErr.message.includes('hali admin tomonidan ochilmagan'), 'Yopiq bosqichga non-admin submit 403 qaytarishi shart');
+
+    // 46.5 — Sequential warning when starting QF while R16 has unfinished matches
+    let seqWarnErr = null;
+    try {
+      await startPlayoffRound('UCL', 'QF', { deadline_at: '2026-12-30T23:30', send_sms: false, force: false }, { dbRef: memDb, skipSideEffects: true });
+    } catch (e) {
+      seqWarnErr = e;
+    }
+    assert(seqWarnErr && seqWarnErr.statusCode === 409 && seqWarnErr.requiresConfirm === true && seqWarnErr.message.includes('1/8 Finalda'), 'Oldingi bosqich tugamaganda 409 ogohlantirish chiqishi shart');
+
+    // 46.6 — Start with force:true + deduplicated SMS via mock telegram
+    const sentMessages = [];
+    const mockTelegram = {
+      async sendMessage(chatId, text) {
+        sentMessages.push({ chatId: String(chatId), text });
+        return { message_id: 900 + sentMessages.length };
+      }
+    };
+    const startRes = await startPlayoffRound('UCL', 'QF', {
+      deadline_at: '2026-12-30T23:30',
+      send_sms: true,
+      force: true
+    }, { dbRef: memDb, skipSideEffects: true, telegramRef: mockTelegram, delayMs: 0 });
+    assert.strictEqual(startRes.round.status, 'open');
+    assert.strictEqual(startRes.round.deadline_formatted, '30.12 23:30');
+    assert.strictEqual(startRes.sms.sent, 2, 'Ikkala o‘yinchiga ham SMS ketishi shart');
+    assert(sentMessages[0].text.includes('eFootball Superliga • ChL') && sentMessages[0].text.includes('Bosqich: 1/4') && sentMessages[0].text.includes('Deadline: 30.12 23:30 (Toshkent vaqti)') && sentMessages[0].text.includes('15 minut • Extra/Penalti: Yoqilgan'), 'Bot SMS matni aniq formatda bo‘lishi shart');
+
+    // Second start must send 0 duplicate SMS!
+    const startResDup = await startPlayoffRound('UCL', 'QF', {
+      deadline_at: '2026-12-30T23:30',
+      send_sms: true,
+      force: true
+    }, { dbRef: memDb, skipSideEffects: true, telegramRef: mockTelegram, delayMs: 0 });
+    assert.strictEqual(startResDup.sms.sent, 0, 'playoff_sent_messages orqali takroriy SMS yuborilmasligi shart');
+
+    // Deadline update with notify_players:true
+    const dlRes = await updatePlayoffRoundDeadline('UCL', 'QF', {
+      deadline_at: '2026-12-31T21:00',
+      notify_players: true
+    }, { dbRef: memDb, skipSideEffects: true, telegramRef: mockTelegram, delayMs: 0 });
+    assert.strictEqual(dlRes.round.deadline_formatted, '31.12 21:00');
+    assert.strictEqual(dlRes.sms.sent, 2, 'Yangilangan deadline SMS yuborilishi shart');
+    memDb.close();
+
+    // 46.7 — Frontend & Route strict compliance checks
+    const matchesJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'matches.js'), 'utf8');
+    const adminViewJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'adminView.js'), 'utf8');
+    const playoffsRoute = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'playoffs.js'), 'utf8');
+    const adminRoute = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'admin.js'), 'utf8');
+
+    assert(playoffsRoute.includes('req.query.scope') && playoffsRoute.includes("=== 'matches'") && playoffsRoute.includes('filteredR16'), 'GET /api/playoffs/:type?scope=matches serverda ham boshqa juftliklarni filtrlaydigan bo‘lishi shart');
+    assert(adminRoute.includes("router.get('/playoffs/:type/rounds'") && adminRoute.includes("router.post('/playoffs/:type/rounds/:roundKey/start'") && adminRoute.includes("router.put('/playoffs/:type/rounds/:roundKey/deadline'") && adminRoute.includes("router.post('/playoffs/:type/rounds/:roundKey/close'"), 'Admin playoff round endpointlari to‘liq ulangan bo‘lishi shart');
+    assert(matchesJs.includes('getAllowedTabs()') && matchesJs.includes('_activeRequestId') && matchesJs.includes('getPlayoffMatches') && matchesJs.includes('Admin hali boshlamagan'), 'MatchesView qat’iy tablar, race-condition himoyasi va locked holatiga ega bo‘lishi shart');
+    assert(adminViewJs.includes('ChL (Chempionlar Ligasi)') && adminViewJs.includes('Chellenj Liga') && adminViewJs.includes('Start berish va SMS yuborish') && adminViewJs.includes('Deadline yangilash') && adminViewJs.includes('Bosqichni yopish'), 'AdminView ChL/Chellenj bosqich boshqaruviga ega bo‘lishi shart');
+
+    // 46.8 — VM test of MatchesView.getAllowedTabs() strict matrix (B+ChL, B+Challenge, B only, Admin)
+    const vmMod = require('vm');
+    const mockApp = { currentUser: { league_code: 'B' }, myPlayoffs: { ucl: true, challenge: false }, isAdmin: false, isEffectiveAdmin: () => false };
+    const sb = { window: { App: mockApp }, App: mockApp };
+    vmMod.createContext(sb);
+    vmMod.runInContext(`${matchesJs}; globalThis._MV = MatchesView;`, sb);
+    assert.deepStrictEqual(Array.from(sb._MV.getAllowedTabs()), ['B', 'UCL'], 'B Liga + ChL o‘yinchisi faqat B Liga va ChL ko‘rishi shart');
+    mockApp.myPlayoffs = { ucl: false, challenge: true };
+    assert.deepStrictEqual(Array.from(sb._MV.getAllowedTabs()), ['B', 'CHALLENGE'], 'B Liga + Chellenj o‘yinchisi faqat B Liga va Chellenj ko‘rishi shart');
+    mockApp.myPlayoffs = { ucl: false, challenge: false };
+    assert.deepStrictEqual(Array.from(sb._MV.getAllowedTabs()), ['B'], 'Pley-offsiz B Liga o‘yinchisi faqat B Liga ko‘rishi shart');
+    mockApp.isAdmin = true;
+    mockApp.isEffectiveAdmin = () => true;
+    assert.deepStrictEqual(Array.from(sb._MV.getAllowedTabs()), ['A', 'B', 'C', 'D', 'UCL', 'CHALLENGE'], 'Admin barcha 6 tabni ko‘rishi shart');
+
+    console.log('✅ Test 46: O‘yinlar qat’iy maxfiyligi, playoff_rounds (open migration, 403 qulf, ketma-ket ogohlantirish, Start+Deadline+SMS) va Admin boshqaruvi tasdiqlandi');
   }
 
   console.log('\n==========================================');

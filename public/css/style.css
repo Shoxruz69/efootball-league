@@ -12144,6 +12144,251 @@ body.snow-off .card-snow-canvas {
 }
 
 /* --------------------------------------------------------------------------
+   Playoff Stage Lock & Admin Playoff Round Manager (360px-safe, 0 emojis)
+   -------------------------------------------------------------------------- */
+.playoff-deadline-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(25, 201, 255, 0.14);
+  border: 1px solid rgba(25, 201, 255, 0.34);
+  color: #7dd3fc;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.playoff-stage-locked-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pf-locked-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #94a3b8;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.chips-scroll-bar .pill.is-stage-locked {
+  opacity: 0.78;
+}
+
+.admin-pf-manager-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 24px;
+}
+
+.admin-pf-hero-badge {
+  width: 52px;
+  height: 52px;
+  border-radius: 15px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(25, 201, 255, 0.14);
+  border: 1px solid rgba(25, 201, 255, 0.36);
+  color: #38bdf8;
+}
+
+.admin-pf-hero.is-ucl .admin-pf-hero-badge {
+  background: rgba(245, 197, 66, 0.16);
+  border-color: rgba(245, 197, 66, 0.42);
+  color: #f8d262;
+}
+
+.admin-pf-rounds-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-pf-round-card {
+  padding: 13px 12px;
+  border-radius: 15px;
+  background: #10131e;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.admin-pf-round-card.is-open {
+  border-color: rgba(25, 201, 255, 0.36);
+}
+
+.admin-pf-round-card.is-completed {
+  border-color: rgba(45, 224, 138, 0.36);
+}
+
+.admin-pf-round-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.admin-pf-round-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.admin-pf-round-title-wrap strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.admin-pf-round-progress-txt {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.admin-pf-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.admin-pf-status-badge.is-locked {
+  background: rgba(148, 163, 184, 0.14);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: #cbd5e1;
+}
+
+.admin-pf-status-badge.is-open {
+  background: rgba(25, 201, 255, 0.15);
+  border: 1px solid rgba(25, 201, 255, 0.4);
+  color: #7dd3fc;
+}
+
+.admin-pf-status-badge.is-completed {
+  background: rgba(45, 224, 138, 0.15);
+  border: 1px solid rgba(45, 224, 138, 0.38);
+  color: #2de08a;
+}
+
+.admin-pf-progress-bar {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.admin-pf-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #1569ff 0%, #19c9ff 100%);
+  transition: width 220ms ease;
+}
+
+.admin-pf-round-card.is-completed .admin-pf-progress-fill {
+  background: linear-gradient(90deg, #16a34a 0%, #2de08a 100%);
+}
+
+.admin-pf-deadline-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.admin-pf-input-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.admin-pf-deadline-input {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  padding: 9px 10px;
+  color-scheme: dark;
+}
+
+.admin-pf-notify-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.admin-pf-notify-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: #19c9ff;
+  flex-shrink: 0;
+}
+
+.admin-pf-round-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.admin-pf-btn-primary {
+  flex: 1 1 160px;
+  min-height: 38px;
+  justify-content: center;
+  font-size: 12px;
+}
+
+.admin-pf-btn-secondary {
+  flex: 1 1 110px;
+  min-height: 38px;
+  justify-content: center;
+  font-size: 12px;
+  border-color: rgba(25, 201, 255, 0.34);
+  color: #7dd3fc;
+}
+
+.admin-pf-btn-danger {
+  flex: 1 1 110px;
+  min-height: 38px;
+  justify-content: center;
+  font-size: 12px;
+  border-color: rgba(255, 77, 109, 0.35);
+  color: #ff8097;
+}
+
+/* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
