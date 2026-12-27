@@ -1,18 +1,13 @@
 /**
- * eFootball Superliga — Interactive 60fps Winter Snow Physics Engine (`window.WinterSnow`)
- * - Single lightweight fixed <canvas id="winterSnowCanvas"> (zero per-flake DOM nodes)
- * - Strictly `pointer-events: none` + passive pointer listeners (0% scroll/tap interference)
- * - Pure 2D canvas fill (zero CSS blur, zero shadow animation, zero vibration)
- * - Respects `@media (prefers-reduced-motion: reduce)` and pauses RAF on `document.hidden`
- * - Claude-style Physics:
- *   1) Per-frame live `getBoundingClientRect()` on cached 3-6 ledge DOM elements -> 1:1 scroll-locked!
- *   2) Persistent `ledgeStateMap` keyed by stable ID (`nav`, `chl`, `challenge`, `hall`, `vip`, `premiere`)
- *      preserving swept `bins` & `restingBalls` across tab switches (`Jadval -> O'yinlar -> Jadval`)
- *   3) Resting snowballs stay on ledges on release, can be re-grabbed, and merge on contact
- *      (`r = Math.min(24, Math.sqrt(r1*r1 + r2*r2))`)
- *   4) Snowballs fall ONLY when pushed past a ledge's left/right edge (`x < left - 2 || x > right + 2`)
- *   5) Soft, graceful winter fall (`vy += 0.14`, `maxVy = 4.2`, air drag `vx *= 0.985`) + 8-12 sparks + `UISound.snowDrop()`
- *   6) Cleared snow patches gradually refill naturally (`+0.012 px/frame`, max `11px`) + falling flakes (max `13px`)
+ * eFootball Superliga — Ultra-Light 60fps Interactive Winter Snow (`window.WinterSnow`)
+ * - Native GPU-anchored `.card-snow-cap` SVG caps inside scrollable cards (0% scroll flicker)
+ * - Single fixed <canvas id="winterSnowCanvas"> ONLY for falling flakes + fixed `#bottomNav` ledge
+ * - Pre-rendered offscreen sprites (`16x16` flakeSprite + `64x64` ballSprite) — zero per-frame gradients
+ * - Auto low-end phone optimization (`dpr = 1`, `22-26` flakes) + Auto Frame-Budget Guard (`>26ms` -> 18)
+ * - ZERO getBoundingClientRect() inside requestAnimationFrame (zero layout thrashing)
+ * - Reliable touchstart/touchmove({passive:false})/touchend + desktop mouse drag with `dragLocked`
+ * - Rolling, inertia (`0.92^dt`), snowball merging (`sqrt(r1^2 + r2^2)`, max 26px),
+ *   edge-only soft gravity (`vy += 0.14*dt`, `maxVy = 4.2`, `vx *= 0.985^dt`), 8-spark burst & `UISound.snowDrop()`
  */
 (function () {
   const STORAGE_KEY = 'ef_winter_snow';
@@ -20,68 +15,136 @@
   const MAX_DRIFT_PX = 13;
   const NATURAL_FILL_MAX = 11;
   const NATURAL_FILL_RATE = 0.012;
-  const MAX_BALL_R = 24;
-  const LEDGE_HIT_BAND = 22;
+  const MAX_BALL_R = 26;
   const GRAVITY = 0.14;
   const MAX_VY = 4.2;
   const AIR_DRAG = 0.985;
+  const ROLL_FRICTION = 0.92;
   const BURST_LIFE_MS = 550;
+  const BURST_POOL_SIZE = 48;
 
-  // Persistent across all view/tab changes: id -> { id, bins: Float32Array, restingBalls: [{ relX, r, angle }] }
-  const ledgeStateMap = new Map();
+  // Crisp vector snow cap SVG injected inside scrollable cards (0% scroll jitter, zero duplicate <defs> IDs)
+  const CARD_SNOW_CAP_SVG =
+    '<svg viewBox="0 0 240 12" preserveAspectRatio="none" aria-hidden="true">' +
+    '<path d="M0,12 C12,4 28,2 48,5 C68,8 84,1 108,4 C132,7 152,1 178,4 C202,7 222,3 240,12 Z" fill="#e6f4ff" fill-opacity="0.92"/>' +
+    '<path d="M2,10.5 C14,3.5 29,2 48,4.6 C68,7.4 84,1.2 108,3.8 C132,6.5 152,1.2 178,3.8 C202,6.5 221,3 238,10.5 L238,11.6 C220,6.5 200,8.5 178,6.4 C152,4.4 132,8.8 108,6.2 C84,4.2 68,9.2 48,7 C29,4.8 14,6.4 2,11.6 Z" fill="#ffffff" fill-opacity="0.98"/>' +
+    '</svg>';
 
-  function resolveCanonicalLedgeKey(el, fallbackIdx) {
-    if (!el) return `ledge-${fallbackIdx}`;
-    const elId = String(el.id || '');
-    const attr = String(el.getAttribute ? (el.getAttribute('data-snow-ledge') || '') : '');
-    if (elId === 'bottomNav' || attr === 'nav' || attr === 'bottom-nav') return 'nav';
-    if (elId === 'cupBannerUcl' || attr === 'cup-ucl' || attr === 'chl') return 'chl';
-    if (elId === 'cupBannerChallenge' || attr === 'cup-challenge' || attr === 'challenge') return 'challenge';
-    if (elId === 'hallOfChampionsEntryBanner' || attr === 'hall-of-champions' || attr === 'hall') return 'hall';
-    if (attr === 'profile-vip' || attr === 'vip' || (el.classList && el.classList.contains('vip-profile-card'))) return 'vip';
-    if (elId === 'pgPremiereCountdownCard' || attr === 'premiere-countdown' || attr === 'premiere') return 'premiere';
-    return attr || elId || `ledge-${fallbackIdx}`;
-  }
+  // Low-end device detection (<= 4 CPU cores OR <= 4 GB RAM)
+  const isLowEnd = Boolean(
+    (typeof navigator !== 'undefined' && navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+    (typeof navigator !== 'undefined' && navigator.deviceMemory && navigator.deviceMemory <= 4)
+  );
+
+  // Persistent `#bottomNav` snowdrift & resting snowballs across ALL tabs (Jadval <-> O'yinlar <-> Profil <-> Admin)
+  const navState = {
+    bins: new Float32Array(0),
+    restingBalls: [], // [{ x, r, vx, angle }] — x is relative to nav.left!
+    lastWidth: 0
+  };
 
   function ballRadiusToMass(r) {
     const base = Math.max(0, r - 3.0) / 1.15;
     return base * base;
   }
 
+  function createFlakeSprite() {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 16;
+      c.height = 16;
+      const g = c.getContext('2d');
+      if (!g) return null;
+      const grad = g.createRadialGradient(8, 8, 1, 8, 8, 7.5);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
+      grad.addColorStop(0.55, 'rgba(236, 248, 255, 0.88)');
+      grad.addColorStop(1, 'rgba(220, 240, 255, 0)');
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 16, 16);
+      return c;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function createBallSprite() {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const g = c.getContext('2d');
+      if (!g) return null;
+      const r = 30;
+      const grad = g.createRadialGradient(32 - r * 0.3, 32 - r * 0.32, r * 0.12, 32, 32, r);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.68, '#eaf5ff');
+      grad.addColorStop(1, 'rgba(182, 222, 255, 0.96)');
+
+      g.beginPath();
+      g.arc(32, 32, r, 0, Math.PI * 2);
+      g.fillStyle = grad;
+      g.fill();
+
+      // Subtle snow highlights & dimples so rolling rotation is clearly visible
+      g.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      g.beginPath();
+      g.arc(32 - r * 0.3, 32 - r * 0.28, r * 0.22, 0, Math.PI * 2);
+      g.fill();
+
+      g.fillStyle = 'rgba(155, 202, 242, 0.55)';
+      g.beginPath();
+      g.arc(32 + r * 0.28, 32 + r * 0.24, r * 0.16, 0, Math.PI * 2);
+      g.fill();
+
+      g.fillStyle = 'rgba(170, 212, 246, 0.42)';
+      g.beginPath();
+      g.arc(32 - r * 0.14, 32 + r * 0.36, r * 0.12, 0, Math.PI * 2);
+      g.fill();
+      return c;
+    } catch (e) {
+      return null;
+    }
+  }
+
   const WinterSnow = {
     _canvas: null,
     _ctx: null,
+    _flakeSprite: null,
+    _ballSprite: null,
+    _driftGrad: null,
     _rafId: null,
     _observer: null,
-    _rescanTimers: [],
+    _capTimer: null,
     _initialized: false,
     _bound: false,
-    _domDirty: true,
-    _pausedHidden: false,
     _reducedMotion: false,
     _globalEnabled: true,
     _userEnabled: true,
+    _isLowEnd: isLowEnd,
     _vw: 0,
     _vh: 0,
     _dpr: 1,
-    _lastFrameTs: 0,
+    _lastTime: 0,
     _frameCount: 0,
+    _slowStreak: 0,
+    _throttled: false,
+    _activeFlakeCount: 0,
 
-    // Persistent state map (exposed for diagnostics/QA)
-    ledgeStateMap,
+    // Cached `#bottomNav` geometry (updated ONLY on init / resize / orientationchange / view change — NEVER inside RAF!)
+    _nav: { left: 10, right: 350, top: 680, width: 340, visible: false },
 
-    // Cached DOM ledge element refs (3-6 items, queried only when DOM changes!)
-    _domTargets: [], // [{ id, el, persistent }]
+    // Exposed persistent state for diagnostics/QA
+    navState,
 
-    // Per-frame live visible ledges with exact current getBoundingClientRect()
-    _visibleLedges: new Map(), // id -> { id, el, persistent, left, right, top, width, state }
-
-    // Entities
+    // Pre-allocated pools (zero per-frame heap allocations!)
     _flakes: [],
-    _activeBall: null,  // { ledgeId, x, y, r, mass, vx, angle }
-    _fallingBalls: [],  // [{ x, y, r, vx, vy, angle }]
-    _bursts: [],        // [{ x, y, r, vx, vy, lifeMs, maxLifeMs, alpha }]
-    _drag: null,        // { pointerId, ledgeId, startX, startY, lastX, lastY, active, vx, grabbedBallIdx }
+    _activeBall: null, // { x, r, mass, vx, angle } — x is viewport clientX while dragging
+    _fallingBalls: [], // [{ x, y, r, vx, vy, angle }]
+    _burstPool: [],    // Fixed-size pool of 48 spark objects
+    _burstCursor: 0,
+
+    // Unified Touch + Mouse drag controller
+    _drag: null, // { mode: 'touch'|'mouse', touchId, startX, startY, lastX, lastY, locked, vx, grabbedIdx }
 
     isUserEnabled() {
       try {
@@ -100,23 +163,25 @@
     },
 
     getState() {
-      let totalRestingBalls = 0;
-      for (const st of ledgeStateMap.values()) {
-        totalRestingBalls += (st.restingBalls ? st.restingBalls.length : 0);
+      let activeBursts = 0;
+      for (let i = 0; i < this._burstPool.length; i++) {
+        if (this._burstPool[i].active) activeBursts++;
       }
       return {
         enabled: this.isEnabled(),
         globalEnabled: this._globalEnabled,
         userEnabled: this._userEnabled,
         reducedMotion: this._reducedMotion,
+        isLowEnd: this._isLowEnd,
+        dpr: this._dpr,
+        throttled: this._throttled,
         running: Boolean(this._rafId),
-        flakeCount: this._flakes.length,
-        ledgeCount: this._visibleLedges.size,
-        persistedLedges: ledgeStateMap.size,
-        restingBallCount: totalRestingBalls,
+        flakeCount: this._activeFlakeCount,
+        navVisible: this._nav.visible,
+        restingBallCount: navState.restingBalls.length,
         hasActiveBall: Boolean(this._activeBall),
         fallingCount: this._fallingBalls.length,
-        burstCount: this._bursts.length
+        burstCount: activeBursts
       };
     },
 
@@ -126,12 +191,17 @@
 
       this._userEnabled = this.isUserEnabled();
       this._detectReducedMotion();
+      this._initBurstPool();
+      this._flakeSprite = createFlakeSprite();
+      this._ballSprite = createBallSprite();
       this._ensureCanvas();
       this._resizeCanvas();
       this._seedFlakes();
+      this._measureBottomNav();
+      this._syncCardSnowCaps();
+      this._syncBodySnowClass();
       this._bindEvents();
       this._bindDomObserver();
-      this.refreshLedges();
 
       if (this.isEnabled() && !document.hidden) {
         this._startLoop();
@@ -162,35 +232,55 @@
     },
 
     /**
-     * Called on tab/view changes (`App.navigateTo`, `openPaymentGate`):
-     * NEVER wipes `ledgeStateMap`! Preserves swept `bins` & `restingBalls` for every card ledge
-     * so returning to `Jadval` or `Profil` restores the exact snow state & snowballs!
+     * Called on view/tab changes (`App.navigateTo`, `openPaymentGate`):
+     * - Preserves `#bottomNav` `bins` & `restingBalls` 100% intact across ALL views!
+     * - Re-checks `#bottomNav` visibility (e.g. hidden in Admin Panel) & injects `.card-snow-cap` on newly mounted cards.
      */
     onViewChange() {
       if (this._activeBall) {
-        this._parkBallOnLedge(this._activeBall);
+        this._parkActiveBall(this._activeBall, 0);
         this._activeBall = null;
       }
       this._drag = null;
-      this._domDirty = true;
-      this._refreshDomTargets();
-      this._syncVisibleLedgesPerFrame();
-      this._scheduleDomRescans();
+      this._measureBottomNav();
+      this._syncCardSnowCaps();
+      clearTimeout(this._capTimer);
+      this._capTimer = setTimeout(() => {
+        this._measureBottomNav();
+        this._syncCardSnowCaps();
+      }, 140);
     },
 
     refreshLedges() {
-      this._domDirty = true;
-      this._refreshDomTargets();
-      this._syncVisibleLedgesPerFrame();
+      this._measureBottomNav();
+      this._syncCardSnowCaps();
     },
 
-    _scheduleDomRescans() {
-      for (const tid of this._rescanTimers) clearTimeout(tid);
-      this._rescanTimers = [];
-      if (!this.isEnabled()) return;
-      this._rescanTimers.push(setTimeout(() => this.refreshLedges(), 80));
-      this._rescanTimers.push(setTimeout(() => this.refreshLedges(), 280));
-      this._rescanTimers.push(setTimeout(() => this.refreshLedges(), 650));
+    _syncBodySnowClass() {
+      try {
+        if (document.body && document.body.classList) {
+          document.body.classList.toggle('snow-off', !this.isEnabled());
+        }
+      } catch (e) {}
+    },
+
+    /**
+     * Inject ultra-light native GPU `.card-snow-cap` inside ChL, Challenge, Hall of Champions, VIP, Premiere cards.
+     * Moves 1:1 with native compositor scrolling (0% flicker, 0% JS scroll cost!).
+     */
+    _syncCardSnowCaps() {
+      try {
+        const cards = document.querySelectorAll('[data-snow-ledge], .cup-banner-card, .hoc-entry-banner, .vip-profile-card, #pgPremiereCountdownCard');
+        for (let i = 0; i < cards.length; i++) {
+          const card = cards[i];
+          if (!card || card.querySelector(':scope > .card-snow-cap')) continue;
+          const cap = document.createElement('span');
+          cap.className = 'card-snow-cap';
+          cap.setAttribute('aria-hidden', 'true');
+          cap.innerHTML = CARD_SNOW_CAP_SVG;
+          card.appendChild(cap);
+        }
+      } catch (e) {}
     },
 
     _bindDomObserver() {
@@ -198,8 +288,14 @@
       try {
         const root = document.getElementById('mainContent') || document.body;
         if (!root) return;
+        let scheduled = false;
         this._observer = new MutationObserver(() => {
-          this._domDirty = true;
+          if (scheduled) return;
+          scheduled = true;
+          setTimeout(() => {
+            scheduled = false;
+            this._syncCardSnowCaps();
+          }, 80);
         });
         this._observer.observe(root, { childList: true, subtree: true });
       } catch (e) {}
@@ -220,6 +316,14 @@
           mq.addListener(onChange);
         }
       } catch (e) {}
+    },
+
+    _initBurstPool() {
+      this._burstPool = [];
+      for (let i = 0; i < BURST_POOL_SIZE; i++) {
+        this._burstPool.push({ active: false, x: 0, y: 0, r: 2, vx: 0, vy: 0, lifeMs: 0, alpha: 1 });
+      }
+      this._burstCursor = 0;
     },
 
     _ensureCanvas() {
@@ -245,7 +349,8 @@
       if (!this._canvas || !this._ctx) return;
       const vw = Math.max(window.innerWidth || 360, 1);
       const vh = Math.max(window.innerHeight || 640, 1);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // Low-end phone cap: dpr = 1; mid/high-end: max 1.5
+      const dpr = this._isLowEnd ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
 
       if (vw === this._vw && vh === this._vh && dpr === this._dpr) return;
       this._vw = vw;
@@ -260,59 +365,143 @@
     },
 
     _targetFlakeCount() {
+      if (this._throttled) return 18;
+      if (this._isLowEnd) {
+        const w = this._vw || window.innerWidth || 360;
+        return Math.max(22, Math.min(26, Math.round(w / 16)));
+      }
       const w = this._vw || window.innerWidth || 390;
-      return Math.max(35, Math.min(50, Math.round(w / 8.5)));
+      return Math.max(36, Math.min(44, Math.round(w / 10)));
     },
 
-    _createFlake(randomY = false) {
+    _createFlake(randomY) {
       const vw = this._vw || window.innerWidth || 390;
       const vh = this._vh || window.innerHeight || 720;
-      const r = 1.2 + Math.random() * 2.2;
+      const r = 1.4 + Math.random() * 2.2;
       return {
         x: Math.random() * vw,
-        y: randomY ? Math.random() * vh : (-6 - Math.random() * 48),
+        y: randomY ? Math.random() * vh : (-8 - Math.random() * 44),
         r,
-        vy: 0.45 + Math.random() * 0.9,
-        vx: (Math.random() - 0.45) * 0.36,
-        phase: Math.random() * Math.PI * 2,
-        freq: 0.012 + Math.random() * 0.02,
-        amp: 0.18 + Math.random() * 0.38,
-        alpha: 0.35 + Math.random() * 0.5
+        vy: 0.45 + Math.random() * 0.85,
+        vx: (Math.random() - 0.45) * 0.34,
+        phase: Math.random() * 6.283,
+        freq: 0.012 + Math.random() * 0.018,
+        amp: 0.16 + Math.random() * 0.34,
+        alpha: 0.38 + Math.random() * 0.48
       };
     },
 
-    _seedFlakes(preserveExisting = false) {
+    _seedFlakes(preserveExisting) {
       const target = this._targetFlakeCount();
       if (!preserveExisting || this._flakes.length === 0) {
         this._flakes = [];
         for (let i = 0; i < target; i++) {
           this._flakes.push(this._createFlake(true));
         }
+      } else {
+        while (this._flakes.length < target) {
+          this._flakes.push(this._createFlake(true));
+        }
+      }
+      this._activeFlakeCount = Math.min(target, this._flakes.length);
+    },
+
+    /**
+     * Measure `#bottomNav` ONCE on init / resize / orientationchange / viewChange.
+     * NEVER called inside `requestAnimationFrame`!
+     */
+    _measureBottomNav() {
+      const nav = document.getElementById('bottomNav');
+      const vw = this._vw || window.innerWidth || 390;
+      const vh = this._vh || window.innerHeight || 720;
+
+      if (!nav) {
+        this._nav.visible = false;
         return;
       }
-      while (this._flakes.length < target) {
-        this._flakes.push(this._createFlake(true));
+
+      const style = window.getComputedStyle ? window.getComputedStyle(nav) : nav.style;
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) {
+        this._nav.visible = false;
+        return;
       }
-      if (this._flakes.length > target) {
-        this._flakes.length = target;
+
+      const rect = nav.getBoundingClientRect();
+      if (rect.width < 40 || rect.height < 16 || rect.top < 54 || rect.top > vh) {
+        this._nav.visible = false;
+        return;
+      }
+
+      const left = Math.max(4, Math.round(rect.left + 10));
+      const right = Math.min(vw - 4, Math.round(rect.right - 10));
+      const width = Math.max(40, right - left);
+      const top = Math.round(rect.top);
+
+      this._nav.left = left;
+      this._nav.right = right;
+      this._nav.top = top;
+      this._nav.width = width;
+      this._nav.visible = true;
+
+      // Rebuild cached snowdrift gradient once whenever nav.top changes
+      if (this._ctx) {
+        const g = this._ctx.createLinearGradient(0, top - MAX_DRIFT_PX, 0, top + 2);
+        g.addColorStop(0, '#ffffff');
+        g.addColorStop(0.55, 'rgba(238, 248, 255, 0.95)');
+        g.addColorStop(1, 'rgba(220, 238, 255, 0.85)');
+        this._driftGrad = g;
+      }
+
+      // Initialize or smoothly resample persistent `#bottomNav` bins
+      const binCount = Math.max(4, Math.ceil(width / BIN_SIZE));
+      if (navState.bins.length === 0) {
+        const bins = new Float32Array(binCount);
+        const phaseA = Math.random() * 6.283;
+        for (let i = 0; i < binCount; i++) {
+          const t = i / Math.max(1, binCount - 1);
+          const edgeFade = Math.sin(t * Math.PI);
+          const wave = 0.55 + 0.45 * Math.sin(t * 7.5 + phaseA);
+          bins[i] = Math.min(NATURAL_FILL_MAX, (2.6 + 2.6 * wave) * Math.pow(edgeFade, 0.45));
+        }
+        navState.bins = bins;
+        navState.lastWidth = width;
+      } else if (Math.abs(navState.bins.length - binCount) > 2) {
+        const nextBins = new Float32Array(binCount);
+        const oldLen = navState.bins.length;
+        const oldW = Math.max(1, navState.lastWidth || (oldLen * BIN_SIZE));
+        for (let i = 0; i < binCount; i++) {
+          const srcIdx = Math.min(oldLen - 1, Math.floor((i / binCount) * oldLen));
+          nextBins[i] = navState.bins[srcIdx];
+        }
+        navState.bins = nextBins;
+        const ratio = width / oldW;
+        for (let j = 0; j < navState.restingBalls.length; j++) {
+          const rb = navState.restingBalls[j];
+          rb.x = Math.max(2, Math.min(width - 2, rb.x * ratio));
+        }
+        navState.lastWidth = width;
+      } else {
+        navState.lastWidth = width;
       }
     },
 
     _syncRunState() {
+      this._syncBodySnowClass();
       if (this.isEnabled() && !document.hidden) {
         this._ensureCanvas();
         this._resizeCanvas();
-        if (this._flakes.length === 0) this._seedFlakes();
-        this.refreshLedges();
+        if (this._flakes.length === 0) this._seedFlakes(false);
+        this._measureBottomNav();
+        this._syncCardSnowCaps();
         this._startLoop();
       } else {
         this._stopLoop();
         if (this._activeBall) {
-          this._parkBallOnLedge(this._activeBall);
+          this._parkActiveBall(this._activeBall, 0);
           this._activeBall = null;
         }
-        this._fallingBalls = [];
-        this._bursts = [];
+        this._fallingBalls.length = 0;
+        for (let i = 0; i < this._burstPool.length; i++) this._burstPool[i].active = false;
         this._drag = null;
         this._clearCanvas();
       }
@@ -320,26 +509,35 @@
 
     _startLoop() {
       if (this._rafId) return;
-      this._lastFrameTs = performance.now();
+      this._lastTime = performance.now();
+      this._slowStreak = 0;
       const tick = (now) => {
         if (!this.isEnabled() || document.hidden) {
           this._rafId = null;
           if (!this.isEnabled()) this._clearCanvas();
           return;
         }
-        const rawDt = now - (this._lastFrameTs || now);
-        this._lastFrameTs = now;
-        const dtMs = Math.min(Math.max(rawDt, 4), 50);
-        const dtScale = dtMs / 16.6667;
 
-        // 1. Live 1:1 scroll-locked rect sync BEFORE updating & drawing!
-        if (this._domDirty) {
-          this._refreshDomTargets();
+        const rawDt = now - (this._lastTime || now);
+        this._lastTime = now;
+
+        // Auto Frame-Budget Guard: >26ms for 15 consecutive frames -> throttle to 18 flakes!
+        if (!this._throttled) {
+          if (rawDt > 26 && rawDt < 150) {
+            this._slowStreak++;
+            if (this._slowStreak >= 15) {
+              this._throttled = true;
+              this._activeFlakeCount = Math.min(this._activeFlakeCount, 18);
+            }
+          } else {
+            this._slowStreak = 0;
+          }
         }
-        this._syncVisibleLedgesPerFrame();
 
-        // 2. Physics step + render
-        this._update(dtMs, dtScale);
+        const dt = Math.min(Math.max(rawDt / 16.67, 0.25), 2.5);
+        const dtMs = Math.min(Math.max(rawDt, 4), 42);
+
+        this._update(dtMs, dt);
         this._draw();
         this._rafId = requestAnimationFrame(tick);
       };
@@ -358,221 +556,102 @@
       this._ctx.clearRect(0, 0, this._vw || this._canvas.width, this._vh || this._canvas.height);
     },
 
-    /**
-     * Refresh the tiny cached list of DOM ledge elements (3-6 nodes max).
-     * Runs ONLY on init, view change, or DOM mutation (never on scroll!).
-     */
-    _refreshDomTargets() {
-      this._domDirty = false;
-      const seenEls = new Set();
-      const seenKeys = new Set();
-      const targets = [];
-
-      const nav = document.getElementById('bottomNav');
-      if (nav) {
-        seenEls.add(nav);
-        seenKeys.add('nav');
-        targets.push({ id: 'nav', el: nav, persistent: true });
-      }
-
-      const nodes = document.querySelectorAll('[data-snow-ledge], .cup-banner-card, .hoc-entry-banner, .vip-profile-card, #pgPremiereCountdownCard');
-      nodes.forEach((el, idx) => {
-        if (!el || seenEls.has(el)) return;
-        seenEls.add(el);
-        const id = resolveCanonicalLedgeKey(el, idx);
-        if (seenKeys.has(id)) return;
-        seenKeys.add(id);
-        targets.push({ id, el, persistent: false });
-      });
-
-      this._domTargets = targets;
-    },
-
-    /**
-     * Get or initialize persistent `{ bins, restingBalls }` state for a ledge ID in `ledgeStateMap`.
-     */
-    _getOrCreateLedgeState(id, width, persistent) {
-      const binCount = Math.max(4, Math.ceil(width / BIN_SIZE));
-      let st = ledgeStateMap.get(id);
-      if (st) {
-        // Resample bins smoothly ONLY if ledge width changed noticeably (e.g. viewport orientation change)
-        if (Math.abs(st.bins.length - binCount) > 2) {
-          const nextBins = new Float32Array(binCount);
-          const oldLen = st.bins.length;
-          const oldWidth = Math.max(1, st.lastWidth || (oldLen * BIN_SIZE));
-          for (let i = 0; i < binCount; i++) {
-            const srcIdx = Math.min(oldLen - 1, Math.floor((i / binCount) * oldLen));
-            nextBins[i] = st.bins[srcIdx];
-          }
-          st.bins = nextBins;
-          // Proportionally preserve resting snowball positions on width resize
-          const ratio = width / oldWidth;
-          for (const b of st.restingBalls) {
-            b.relX = Math.max(2, Math.min(width - 2, b.relX * ratio));
-          }
-        }
-        st.lastWidth = width;
-        return st;
-      }
-
-      // First-ever creation for this ledge ID -> soft natural undulating starter snow layer
-      const bins = new Float32Array(binCount);
-      const baseMin = persistent ? 2.6 : 1.8;
-      const baseVar = persistent ? 2.6 : 1.9;
-      const phaseA = Math.random() * 6.28;
-      for (let i = 0; i < binCount; i++) {
-        const t = i / Math.max(1, binCount - 1);
-        const edgeFade = Math.sin(t * Math.PI);
-        const wave = 0.55 + 0.45 * Math.sin(t * 7.5 + phaseA);
-        bins[i] = Math.min(NATURAL_FILL_MAX, (baseMin + baseVar * wave) * Math.pow(edgeFade, 0.45));
-      }
-      st = { id, bins, restingBalls: [], lastWidth: width };
-      ledgeStateMap.set(id, st);
-      return st;
-    },
-
-    /**
-     * Runs at the start of EVERY `requestAnimationFrame` (< 0.05ms for 3-5 elements).
-     * Guarantees 1:1 scroll-locked coordinates for every card snowdrift & resting snowball!
-     */
-    _syncVisibleLedgesPerFrame() {
-      const vw = this._vw || window.innerWidth || 390;
-      const vh = this._vh || window.innerHeight || 720;
-      const nextVisible = new Map();
-      let foundDisconnected = false;
-
-      for (let i = 0; i < this._domTargets.length; i++) {
-        const target = this._domTargets[i];
-        const el = target.el;
-        if (!el || el.isConnected === false) {
-          foundDisconnected = true;
-          continue;
-        }
-
-        const rect = el.getBoundingClientRect();
-        if (rect.width < 40 || rect.height < 16) continue;
-        // Hide smoothly once card top scrolls above sticky header (54px) or below viewport
-        if (rect.top < 54 || rect.top > vh - 2 || rect.right <= 8 || rect.left >= vw - 8) continue;
-
-        if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) continue;
-
-        const inset = target.persistent ? 10 : 12;
-        const left = Math.max(2, rect.left + inset);
-        const right = Math.min(vw - 2, rect.right - inset);
-        const width = right - left;
-        if (width < 32) continue;
-
-        const state = this._getOrCreateLedgeState(target.id, width, target.persistent);
-        nextVisible.set(target.id, {
-          id: target.id,
-          el,
-          persistent: target.persistent,
-          left,
-          right,
-          top: rect.top,
-          width,
-          state
-        });
-      }
-
-      if (foundDisconnected) {
-        this._domDirty = true;
-      }
-      this._visibleLedges = nextVisible;
-
-      // Keep active snowball vertically glued to its ledge even if page scrolls mid-drag
-      if (this._activeBall) {
-        const ledge = this._visibleLedges.get(this._activeBall.ledgeId);
-        if (ledge) {
-          this._activeBall.y = ledge.top - this._activeBall.r * 0.85;
-        }
-      }
-    },
-
-    _addSnowToLedge(ledge, hitX, flakeR) {
-      const bins = ledge.state.bins;
+    _addSnowToNav(hitX, flakeR) {
+      const bins = navState.bins;
       const len = bins.length;
       if (len === 0) return;
-      const idx = Math.floor((hitX - ledge.left) / BIN_SIZE);
+      const idx = Math.floor((hitX - this._nav.left) / BIN_SIZE);
       if (idx < 0 || idx >= len) return;
 
       const weight = 0.36 + flakeR * 0.22;
-      const spread = [
-        { offset: -2, factor: 0.25 },
-        { offset: -1, factor: 0.65 },
-        { offset: 0, factor: 1.15 },
-        { offset: 1, factor: 0.65 },
-        { offset: 2, factor: 0.25 }
-      ];
-      for (const sp of spread) {
-        const k = idx + sp.offset;
+      const offsets = [-2, -1, 0, 1, 2];
+      const factors = [0.25, 0.65, 1.15, 0.65, 0.25];
+      for (let s = 0; s < 5; s++) {
+        const k = idx + offsets[s];
         if (k >= 0 && k < len) {
-          const edgeCap = (k === 0 || k === len - 1) ? MAX_DRIFT_PX * 0.45 : MAX_DRIFT_PX;
-          bins[k] = Math.min(edgeCap, bins[k] + weight * sp.factor);
+          const cap = (k === 0 || k === len - 1) ? MAX_DRIFT_PX * 0.45 : MAX_DRIFT_PX;
+          const nextVal = bins[k] + weight * factors[s];
+          bins[k] = nextVal > cap ? cap : nextVal;
         }
-      }
-
-      const lo = Math.max(1, idx - 3);
-      const hi = Math.min(len - 2, idx + 3);
-      for (let i = lo; i <= hi; i++) {
-        const avg = (bins[i - 1] + bins[i] * 2 + bins[i + 1]) * 0.25;
-        bins[i] = bins[i] * 0.72 + avg * 0.28;
       }
     },
 
-    _findLedgeAndBallNearPoint(clientX, clientY) {
-      let bestLedge = null;
-      let bestDist = LEDGE_HIT_BAND + 1;
-      let grabbedBallIdx = -1;
-
-      // 1. First check direct touch on any existing resting snowball (even tall 24px snowballs!)
-      for (const ledge of this._visibleLedges.values()) {
-        const balls = ledge.state.restingBalls;
-        for (let i = balls.length - 1; i >= 0; i--) {
-          const b = balls[i];
-          const bx = ledge.left + b.relX;
-          const by = ledge.top - b.r * 0.85;
-          const d = Math.hypot(clientX - bx, clientY - by);
-          if (d <= Math.max(b.r + 14, 24)) {
-            return { ledge, grabbedBallIdx: i };
-          }
+    _scoopBinsRange(xMinViewport, xMaxViewport) {
+      const bins = navState.bins;
+      const len = bins.length;
+      if (len === 0) return 0;
+      const bStart = Math.max(0, Math.floor((xMinViewport - this._nav.left) / BIN_SIZE));
+      const bEnd = Math.min(len - 1, Math.floor((xMaxViewport - this._nav.left) / BIN_SIZE));
+      let scooped = 0;
+      for (let b = bStart; b <= bEnd; b++) {
+        const h = bins[b];
+        if (h > 0.05) {
+          const take = h * 0.94;
+          bins[b] = h - take;
+          scooped += take;
         }
       }
-
-      // 2. Otherwise check within ±22px vertical band of any visible ledge top edge
-      for (const ledge of this._visibleLedges.values()) {
-        if (clientX < ledge.left - 16 || clientX > ledge.right + 16) continue;
-        const dist = Math.abs(clientY - ledge.top);
-        if (dist <= LEDGE_HIT_BAND && dist < bestDist) {
-          bestLedge = ledge;
-          bestDist = dist;
-        }
-      }
-      return bestLedge ? { ledge: bestLedge, grabbedBallIdx } : null;
+      return scooped;
     },
 
     /**
-     * Merge any overlapping resting snowballs on a ledge into a single larger ball.
+     * Check if touch/click point is inside `#bottomNav` grab zone (`-36px` above to `+12px` below nav.top)
+     * OR within `r + 22px` of any resting snowball on `#bottomNav`.
      */
-    _mergeRestingBallsOnState(state, width) {
-      const balls = state.restingBalls;
-      if (!balls || balls.length < 2) return;
-      let mergedAny = true;
-      while (mergedAny) {
-        mergedAny = false;
-        for (let i = 0; i < balls.length && !mergedAny; i++) {
+    _hitTestNavGrab(clientX, clientY) {
+      if (!this._nav.visible) return null;
+      const nav = this._nav;
+      const balls = navState.restingBalls;
+
+      // 1. Direct touch on any resting snowball (generous r + 22px radius)
+      for (let i = balls.length - 1; i >= 0; i--) {
+        const b = balls[i];
+        const bx = nav.left + b.x;
+        const by = nav.top - b.r * 0.85;
+        const dx = clientX - bx;
+        const dy = clientY - by;
+        const hitR = b.r + 22;
+        if (dx * dx + dy * dy <= hitR * hitR) {
+          return { grabbedIdx: i };
+        }
+      }
+
+      // 2. `#bottomNav` top snow lip (-36px above to +12px below nav.top)
+      if (
+        clientX >= nav.left - 14 &&
+        clientX <= nav.right + 14 &&
+        clientY >= nav.top - 36 &&
+        clientY <= nav.top + 12
+      ) {
+        return { grabbedIdx: -1 };
+      }
+
+      return null;
+    },
+
+    /**
+     * Merge any overlapping resting snowballs on `#bottomNav` into one bigger snowball (`max 26px`).
+     */
+    _mergeRestingBalls() {
+      const balls = navState.restingBalls;
+      if (balls.length < 2) return;
+      const width = this._nav.width || navState.lastWidth || 300;
+      let merged = true;
+      while (merged) {
+        merged = false;
+        for (let i = 0; i < balls.length && !merged; i++) {
           for (let j = i + 1; j < balls.length; j++) {
             const a = balls[i];
             const b = balls[j];
-            if (Math.abs(a.relX - b.relX) <= (a.r + b.r) * 0.88) {
+            if (Math.abs(a.x - b.x) < a.r + b.r * 0.85) {
               const wA = a.r * a.r;
               const wB = b.r * b.r;
-              const newR = Math.min(MAX_BALL_R, Math.sqrt(wA + wB));
-              const newRelX = (a.relX * wA + b.relX * wB) / Math.max(1, wA + wB);
-              a.r = newR;
-              a.relX = Math.max(2, Math.min((width || state.lastWidth || 200) - 2, newRelX));
+              const totalW = Math.max(1, wA + wB);
+              a.r = Math.min(MAX_BALL_R, Math.sqrt(wA + wB));
+              a.x = Math.max(0, Math.min(width, (a.x * wA + b.x * wB) / totalW));
+              a.vx = (a.vx * wA + b.vx * wB) / totalW;
               balls.splice(j, 1);
-              mergedAny = true;
+              merged = true;
               break;
             }
           }
@@ -580,69 +659,215 @@
       }
     },
 
-    /**
-     * Park an active snowball onto its ledge's persistent `restingBalls` list (never disappears!).
-     */
-    _parkBallOnLedge(ball) {
+    _parkActiveBall(ball, releaseVx) {
       if (!ball) return;
-      const ledge = this._visibleLedges.get(ball.ledgeId);
-      const state = ledge ? ledge.state : ledgeStateMap.get(ball.ledgeId);
-      if (!state) return;
-
-      const width = ledge ? ledge.width : (state.lastWidth || 200);
-      const relX = ledge
-        ? Math.max(2, Math.min(width - 2, ball.x - ledge.left))
-        : Math.max(2, Math.min(width - 2, width * 0.5));
-
-      state.restingBalls.push({
-        relX,
+      const width = this._nav.width || navState.lastWidth || 300;
+      const relX = Math.max(0, Math.min(width, ball.x - this._nav.left));
+      const safeVx = Math.max(-7, Math.min(7, Number.isFinite(releaseVx) ? releaseVx : 0));
+      navState.restingBalls.push({
+        x: relX,
         r: Math.max(3.2, Math.min(MAX_BALL_R, ball.r)),
+        vx: Math.abs(safeVx) > 0.25 ? safeVx : 0,
         angle: ball.angle || 0
       });
-      this._mergeRestingBallsOnState(state, width);
+      this._mergeRestingBalls();
     },
 
-    /**
-     * Launch snowball into gravity-driven slow fall ONLY when pushed past left/right edge!
-     */
-    _releaseActiveBall(rawVx, edgeDir) {
-      const ball = this._activeBall;
-      if (!ball) return;
-      this._activeBall = null;
-
-      let vx = Math.max(-2.6, Math.min(2.6, (Number.isFinite(rawVx) ? rawVx : ball.vx) * 0.45));
-      if (edgeDir < 0 && vx > -0.65) vx = -0.65;
-      if (edgeDir > 0 && vx < 0.65) vx = 0.65;
-
+    _launchFallingBall(viewportX, r, rawVx, angle, edgeDir) {
+      let vx = Math.max(-1.4, Math.min(1.4, (Number.isFinite(rawVx) ? rawVx : 0) * 0.3));
+      if (edgeDir < 0 && vx > -0.45) vx = -0.45;
+      if (edgeDir > 0 && vx < 0.45) vx = 0.45;
+      const vw = this._vw || window.innerWidth || 390;
+      const startX = Math.max(Math.min(r, 14), Math.min(vw - Math.min(r, 14), viewportX));
       this._fallingBalls.push({
-        x: ball.x,
-        y: ball.y,
-        r: ball.r,
+        x: startX,
+        y: this._nav.top - r * 0.85,
+        r,
         vx,
-        vy: -0.45, // Gentle little roll-off hop before soft gravity
-        angle: ball.angle || 0
+        vy: -0.35,
+        angle: angle || 0
       });
     },
 
-    _spawnBurst(x, y, ballRadius) {
-      const count = 8 + Math.floor(Math.random() * 5); // 8 .. 12 sparks
+    _spawnBurst(x, y, ballR) {
+      const count = 8; // Clean 8-spark burst using pre-allocated ring pool (zero GC!)
+      const pool = this._burstPool;
+      const len = pool.length;
       for (let i = 0; i < count; i++) {
-        const spreadAngle = -Math.PI + (Math.PI * (i + 0.5)) / count + (Math.random() - 0.5) * 0.35;
-        const speed = 1.3 + Math.random() * (1.9 + ballRadius * 0.1);
-        this._bursts.push({
-          x: x + (Math.random() - 0.5) * ballRadius * 0.7,
-          y: y - 2,
-          r: 1.4 + Math.random() * 2.2,
-          vx: Math.cos(spreadAngle) * speed,
-          vy: Math.sin(spreadAngle) * speed - 0.5,
-          lifeMs: BURST_LIFE_MS,
-          maxLifeMs: BURST_LIFE_MS,
-          alpha: 0.75 + Math.random() * 0.25
-        });
+        const p = pool[this._burstCursor];
+        this._burstCursor = (this._burstCursor + 1) % len;
+        const ang = -Math.PI + (Math.PI * (i + 0.5)) / count + (Math.random() - 0.5) * 0.3;
+        const spd = 1.2 + Math.random() * (1.8 + ballR * 0.08);
+        p.active = true;
+        p.x = x + (Math.random() - 0.5) * ballR * 0.6;
+        p.y = y - 2;
+        p.r = 1.5 + Math.random() * 1.9;
+        p.vx = Math.cos(ang) * spd;
+        p.vy = Math.sin(ang) * spd - 0.45;
+        p.lifeMs = BURST_LIFE_MS;
+        p.alpha = 0.75 + Math.random() * 0.25;
       }
       try {
         window.UISound?.snowDrop?.();
       } catch (e) {}
+    },
+
+    _beginDrag(mode, touchId, clientX, clientY) {
+      if (!this.isEnabled() || !this._nav.visible) return;
+      if (document.querySelector('.modal-overlay.show')) return;
+      const hit = this._hitTestNavGrab(clientX, clientY);
+      if (!hit) return;
+
+      this._drag = {
+        mode,
+        touchId,
+        startX: clientX,
+        startY: clientY,
+        lastX: clientX,
+        lastY: clientY,
+        locked: false,
+        vx: 0,
+        grabbedIdx: hit.grabbedIdx,
+        grabbedBallRef: hit.grabbedIdx >= 0 ? navState.restingBalls[hit.grabbedIdx] : null
+      };
+    },
+
+    _moveDrag(clientX, clientY, rawEvent) {
+      const drag = this._drag;
+      if (!drag) return;
+      if (!this.isEnabled() || !this._nav.visible) {
+        if (this._activeBall) {
+          this._parkActiveBall(this._activeBall, 0);
+          this._activeBall = null;
+        }
+        this._drag = null;
+        return;
+      }
+
+      const totalDx = clientX - drag.startX;
+      const totalDy = clientY - drag.startY;
+      const stepX = clientX - drag.lastX;
+
+      if (!drag.locked) {
+        const grabbedBall = drag.grabbedIdx >= 0;
+        const absDx = Math.abs(totalDx);
+        const absDy = Math.abs(totalDy);
+
+        // First 5px horizontal drag -> lock drag immediately and prevent browser cancellation!
+        if (absDx > 5 && (grabbedBall || absDx >= absDy * 0.9)) {
+          drag.locked = true;
+          if (rawEvent && rawEvent.cancelable) {
+            rawEvent.preventDefault();
+          }
+
+          const balls = navState.restingBalls;
+          let resolvedIdx = -1;
+          if (grabbedBall) {
+            if (drag.grabbedBallRef) resolvedIdx = balls.indexOf(drag.grabbedBallRef);
+            if (resolvedIdx < 0 && drag.grabbedIdx < balls.length) resolvedIdx = drag.grabbedIdx;
+          }
+          if (resolvedIdx >= 0) {
+            const existing = balls.splice(resolvedIdx, 1)[0];
+            this._activeBall = {
+              x: clientX,
+              r: existing.r,
+              mass: ballRadiusToMass(existing.r),
+              vx: 0,
+              angle: existing.angle || 0
+            };
+          } else {
+            this._activeBall = {
+              x: clientX,
+              r: 3.4,
+              mass: ballRadiusToMass(3.4),
+              vx: 0,
+              angle: 0
+            };
+          }
+        } else if (!grabbedBall && absDy > 10 && absDy > absDx) {
+          // Clearly vertical scroll -> yield 100% cleanly
+          this._drag = null;
+          return;
+        } else {
+          return;
+        }
+      } else if (rawEvent && rawEvent.cancelable) {
+        // Keep browser from cancelling horizontal thumb drag (prevents pointercancel!)
+        rawEvent.preventDefault();
+      }
+
+      const ball = this._activeBall;
+      if (ball) {
+        const prevX = drag.lastX;
+        const xMin = prevX < clientX ? prevX : clientX;
+        const xMax = prevX > clientX ? prevX : clientX;
+
+        // 1. Scoop snow bins along swept span
+        const scooped = this._scoopBinsRange(xMin, xMax);
+        if (scooped > 0) {
+          ball.mass += scooped * 0.92;
+          const grownR = Math.min(MAX_BALL_R, 3.0 + Math.sqrt(ball.mass) * 1.15);
+          if (grownR > ball.r) ball.r = grownR;
+        }
+
+        // 2. Roll 1:1 with finger/cursor
+        ball.x = clientX;
+        ball.angle += stepX / Math.max(3, ball.r);
+        ball.vx = ball.vx * 0.45 + stepX * 0.55;
+        drag.vx = ball.vx;
+
+        // 3. Merge with any resting snowball touched on `#bottomNav`!
+        const balls = navState.restingBalls;
+        for (let i = balls.length - 1; i >= 0; i--) {
+          const other = balls[i];
+          const otherX = this._nav.left + other.x;
+          const crossed = (otherX >= xMin - other.r && otherX <= xMax + other.r);
+          const touching = Math.abs(ball.x - otherX) < (ball.r + other.r * 0.85);
+          if (crossed || touching) {
+            const mergedR = Math.min(MAX_BALL_R, Math.sqrt(ball.r * ball.r + other.r * other.r));
+            ball.r = mergedR;
+            ball.mass = ballRadiusToMass(mergedR);
+            balls.splice(i, 1);
+          }
+        }
+
+        // 4. Edge-only fall: left (`x < nav.left`) or right (`x > nav.right`) edge!
+        if (clientX < this._nav.left) {
+          this._activeBall = null;
+          this._drag = null;
+          this._launchFallingBall(clientX, ball.r, ball.vx, ball.angle, -1);
+          return;
+        }
+        if (clientX > this._nav.right) {
+          this._activeBall = null;
+          this._drag = null;
+          this._launchFallingBall(clientX, ball.r, ball.vx, ball.angle, 1);
+          return;
+        }
+      }
+
+      drag.lastX = clientX;
+      drag.lastY = clientY;
+    },
+
+    _endDrag() {
+      const drag = this._drag;
+      if (!drag) return;
+      const ball = this._activeBall;
+      const vx = drag.vx || 0;
+      this._drag = null;
+      this._activeBall = null;
+
+      if (ball) {
+        if (ball.x < this._nav.left) {
+          this._launchFallingBall(ball.x, ball.r, vx, ball.angle, -1);
+        } else if (ball.x > this._nav.right) {
+          this._launchFallingBall(ball.x, ball.r, vx, ball.angle, 1);
+        } else {
+          // Release with inertia onto `#bottomNav` restingBalls (never disappears!)
+          this._parkActiveBall(ball, vx * 0.85);
+        }
+      }
     },
 
     _bindEvents() {
@@ -654,257 +879,123 @@
         clearTimeout(resizeTimer);
         resizeTimer = setTimeout(() => {
           this._resizeCanvas();
-          if (this.isEnabled()) this.refreshLedges();
+          this._measureBottomNav();
         }, 120);
       };
       window.addEventListener('resize', onResize, { passive: true });
       window.addEventListener('orientationchange', onResize, { passive: true });
 
       document.addEventListener('visibilitychange', () => {
-        this._pausedHidden = Boolean(document.hidden);
         if (document.hidden) {
           this._stopLoop();
         } else if (this.isEnabled()) {
-          this._lastFrameTs = performance.now();
-          this.refreshLedges();
+          this._lastTime = performance.now();
+          this._measureBottomNav();
           this._startLoop();
         }
       });
 
-      // Non-blocking passive pointer listeners (ZERO scroll blocking or tap blocking!)
-      document.addEventListener('pointerdown', (ev) => {
-        if (!this.isEnabled() || ev.isPrimary === false) return;
-        if (document.querySelector('.modal-overlay.show')) return;
-        this._syncVisibleLedgesPerFrame();
-        const hit = this._findLedgeAndBallNearPoint(ev.clientX, ev.clientY);
-        if (!hit) return;
-
-        this._drag = {
-          pointerId: ev.pointerId,
-          ledgeId: hit.ledge.id,
-          startX: ev.clientX,
-          startY: ev.clientY,
-          lastX: ev.clientX,
-          lastY: ev.clientY,
-          active: false,
-          vx: 0,
-          grabbedBallIdx: hit.grabbedBallIdx
-        };
+      // Touch events (reliable on Android & iOS WebViews, zero pointercancel dropouts!)
+      document.addEventListener('touchstart', (ev) => {
+        if (!ev.touches || ev.touches.length !== 1) return;
+        const t = ev.touches[0];
+        this._beginDrag('touch', t.identifier, t.clientX, t.clientY);
       }, { passive: true });
 
-      document.addEventListener('pointermove', (ev) => {
-        if (!this._drag || ev.pointerId !== this._drag.pointerId) return;
-        if (!this.isEnabled()) {
-          this._drag = null;
-          this._activeBall = null;
-          return;
-        }
-
-        const ledge = this._visibleLedges.get(this._drag.ledgeId);
-        if (!ledge) {
-          if (this._activeBall) {
-            this._parkBallOnLedge(this._activeBall);
-            this._activeBall = null;
-          }
-          this._drag = null;
-          return;
-        }
-
-        const totalDx = ev.clientX - this._drag.startX;
-        const totalDy = ev.clientY - this._drag.startY;
-        const stepX = ev.clientX - this._drag.lastX;
-
-        if (!this._drag.active) {
-          const grabbedExisting = this._drag.grabbedBallIdx >= 0;
-          // Vertical scroll -> yield immediately without interfering!
-          const isVerticalScroll = grabbedExisting
-            ? (Math.abs(totalDy) > 18 && Math.abs(totalDy) > Math.abs(totalDx) * 1.4)
-            : (Math.abs(totalDy) > 10 && Math.abs(totalDy) >= Math.abs(totalDx));
-          if (isVerticalScroll) {
-            this._drag = null;
-            return;
-          }
-          // Horizontal sweep along ledge -> lift existing resting ball OR start new ball!
-          const horizReady = grabbedExisting
-            ? (Math.abs(totalDx) >= 5)
-            : (Math.abs(totalDx) >= 6 && Math.abs(totalDx) > Math.abs(totalDy));
-          if (horizReady) {
-            this._drag.active = true;
-            const balls = ledge.state.restingBalls;
-            if (this._drag.grabbedBallIdx >= 0 && this._drag.grabbedBallIdx < balls.length) {
-              const grabbed = balls.splice(this._drag.grabbedBallIdx, 1)[0];
-              this._activeBall = {
-                ledgeId: ledge.id,
-                x: ev.clientX,
-                y: ledge.top - grabbed.r * 0.85,
-                r: grabbed.r,
-                mass: ballRadiusToMass(grabbed.r),
-                vx: 0,
-                angle: grabbed.angle || 0
-              };
-            } else {
-              this._activeBall = {
-                ledgeId: ledge.id,
-                x: ev.clientX,
-                y: ledge.top - 4,
-                r: 3.2,
-                mass: ballRadiusToMass(3.2),
-                vx: 0,
-                angle: 0
-              };
-            }
-          } else {
-            return;
+      document.addEventListener('touchmove', (ev) => {
+        if (!this._drag || this._drag.mode !== 'touch') return;
+        let t = null;
+        for (let i = 0; i < ev.touches.length; i++) {
+          if (ev.touches[i].identifier === this._drag.touchId) {
+            t = ev.touches[i];
+            break;
           }
         }
+        if (!t) return;
+        this._moveDrag(t.clientX, t.clientY, ev);
+      }, { passive: false });
 
-        if (this._activeBall && Math.abs(stepX) > 0.15) {
-          const prevX = this._drag.lastX;
-          const currX = ev.clientX;
-          const xMin = Math.min(prevX, currX);
-          const xMax = Math.max(prevX, currX);
-          const bins = ledge.state.bins;
-
-          // 1. Scoop snow bins along swept path
-          const bStart = Math.max(0, Math.floor((xMin - ledge.left) / BIN_SIZE));
-          const bEnd = Math.min(bins.length - 1, Math.floor((xMax - ledge.left) / BIN_SIZE));
-          let scooped = 0;
-          for (let b = bStart; b <= bEnd; b++) {
-            const h = bins[b];
-            if (h > 0.05) {
-              const take = h * 0.94;
-              bins[b] = Math.max(0, h - take);
-              scooped += take;
+      const onTouchEnd = (ev) => {
+        if (!this._drag || this._drag.mode !== 'touch') return;
+        if (ev.changedTouches) {
+          for (let i = 0; i < ev.changedTouches.length; i++) {
+            if (ev.changedTouches[i].identifier === this._drag.touchId) {
+              this._endDrag();
+              return;
             }
           }
-
-          if (scooped > 0) {
-            this._activeBall.mass += scooped * 0.92;
-            const grownR = Math.min(MAX_BALL_R, 3.0 + Math.sqrt(this._activeBall.mass) * 1.15);
-            if (grownR > this._activeBall.r) {
-              this._activeBall.r = grownR;
-            }
-          }
-
-          this._activeBall.x = currX;
-          this._activeBall.y = ledge.top - this._activeBall.r * 0.85;
-          this._activeBall.vx = this._activeBall.vx * 0.55 + stepX * 0.45;
-          this._activeBall.angle += stepX / Math.max(4, this._activeBall.r);
-          this._drag.vx = this._activeBall.vx;
-
-          // 2. Merge with any resting snowballs touched along this ledge!
-          const rest = ledge.state.restingBalls;
-          for (let i = rest.length - 1; i >= 0; i--) {
-            const other = rest[i];
-            const otherX = ledge.left + other.relX;
-            const crossed = (otherX >= xMin - other.r && otherX <= xMax + other.r);
-            const touching = Math.abs(this._activeBall.x - otherX) <= (this._activeBall.r + other.r) * 0.92;
-            if (crossed || touching) {
-              const mergedR = Math.min(
-                MAX_BALL_R,
-                Math.sqrt(this._activeBall.r * this._activeBall.r + other.r * other.r)
-              );
-              this._activeBall.r = mergedR;
-              this._activeBall.mass = ballRadiusToMass(mergedR);
-              this._activeBall.y = ledge.top - mergedR * 0.85;
-              rest.splice(i, 1);
-            }
-          }
-
-          // 3. Drop ONLY when pushed past left or right edge of the ledge!
-          if (currX < ledge.left - 2) {
-            this._releaseActiveBall(this._activeBall.vx, -1);
-            this._drag = null;
-            return;
-          }
-          if (currX > ledge.right + 2) {
-            this._releaseActiveBall(this._activeBall.vx, 1);
-            this._drag = null;
-            return;
-          }
-        }
-
-        this._drag.lastX = ev.clientX;
-        this._drag.lastY = ev.clientY;
-      }, { passive: true });
-
-      const finishPointer = (ev) => {
-        if (!this._drag || ev.pointerId !== this._drag.pointerId) return;
-        const ball = this._activeBall;
-        const vx = this._drag.vx || 0;
-        this._drag = null;
-
-        if (ball) {
-          const ledge = this._visibleLedges.get(ball.ledgeId);
-          if (ledge && ball.x < ledge.left - 2) {
-            this._releaseActiveBall(vx, -1);
-          } else if (ledge && ball.x > ledge.right + 2) {
-            this._releaseActiveBall(vx, 1);
-          } else {
-            // Stay right on the ledge in persistent `restingBalls` (never disappears!)
-            this._activeBall = null;
-            this._parkBallOnLedge(ball);
-          }
+        } else {
+          this._endDrag();
         }
       };
+      document.addEventListener('touchend', onTouchEnd, { passive: true });
+      document.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
-      document.addEventListener('pointerup', finishPointer, { passive: true });
-      document.addEventListener('pointercancel', finishPointer, { passive: true });
+      // Desktop mouse support
+      document.addEventListener('mousedown', (ev) => {
+        if (ev.button !== 0) return;
+        this._beginDrag('mouse', -1, ev.clientX, ev.clientY);
+      }, { passive: true });
+
+      document.addEventListener('mousemove', (ev) => {
+        if (!this._drag || this._drag.mode !== 'mouse') return;
+        this._moveDrag(ev.clientX, ev.clientY, ev);
+      }, { passive: false });
+
+      document.addEventListener('mouseup', () => {
+        if (!this._drag || this._drag.mode !== 'mouse') return;
+        this._endDrag();
+      }, { passive: true });
     },
 
-    _update(dtMs, dtScale) {
+    _update(dtMs, dt) {
       const vw = this._vw || 390;
       const vh = this._vh || 720;
+      const nav = this._nav;
       this._frameCount++;
 
-      // 1. Update falling snowflakes & accumulate on visible ledges
-      for (let i = 0; i < this._flakes.length; i++) {
+      // 1. Update falling snowflakes (mutate in-place, zero allocations)
+      const count = this._activeFlakeCount;
+      for (let i = 0; i < count; i++) {
         const f = this._flakes[i];
         const prevY = f.y;
-        f.phase += f.freq * dtScale;
-        f.x += (f.vx + Math.sin(f.phase) * f.amp) * dtScale;
-        f.y += f.vy * dtScale;
+        f.phase += f.freq * dt;
+        f.x += (f.vx + Math.sin(f.phase) * f.amp) * dt;
+        f.y += f.vy * dt;
 
         if (f.x < -8) f.x = vw + 6;
         else if (f.x > vw + 8) f.x = -6;
 
         let landed = false;
-        if (f.y > 54 && f.y < vh) {
-          for (const ledge of this._visibleLedges.values()) {
-            if (f.x >= ledge.left && f.x <= ledge.right && prevY <= ledge.top + 2 && f.y >= ledge.top - 1) {
-              this._addSnowToLedge(ledge, f.x, f.r);
-              landed = true;
-              break;
-            }
-          }
+        if (nav.visible && f.x >= nav.left && f.x <= nav.right && prevY <= nav.top + 2 && f.y >= nav.top - 1) {
+          this._addSnowToNav(f.x, f.r);
+          landed = true;
         }
 
         if (landed || f.y > vh + 8) {
           f.x = Math.random() * vw;
-          f.y = -6 - Math.random() * 28;
+          f.y = -8 - Math.random() * 28;
         }
       }
 
-      // 2. Gradual natural snow refill on cleared spots (+0.012 px/frame, max 11px)
-      const activeDragLedgeId = this._activeBall ? this._activeBall.ledgeId : null;
-      const activeDragX = this._activeBall ? this._activeBall.x : -9999;
-      const doSmooth = (this._frameCount % 6) === 0;
-
-      for (const ledge of this._visibleLedges.values()) {
-        const bins = ledge.state.bins;
+      // 2. Gradual natural refill on `#bottomNav` cleared patches (+0.012 * dt, max 11px)
+      if (nav.visible && navState.bins.length > 0) {
+        const bins = navState.bins;
         const len = bins.length;
+        const activeX = this._activeBall ? this._activeBall.x : -9999;
         for (let b = 0; b < len; b++) {
-          const edgeCap = (b === 0 || b === len - 1) ? NATURAL_FILL_MAX * 0.45 : NATURAL_FILL_MAX;
-          if (bins[b] < edgeCap) {
-            if (ledge.id === activeDragLedgeId) {
-              const bx = ledge.left + (b + 0.5) * BIN_SIZE;
-              if (Math.abs(bx - activeDragX) < 16) continue;
+          const cap = (b === 0 || b === len - 1) ? NATURAL_FILL_MAX * 0.45 : NATURAL_FILL_MAX;
+          if (bins[b] < cap) {
+            if (activeX > -9000) {
+              const bx = nav.left + (b + 0.5) * BIN_SIZE;
+              if (Math.abs(bx - activeX) < 16) continue;
             }
-            bins[b] = Math.min(edgeCap, bins[b] + NATURAL_FILL_RATE * dtScale);
+            const nextH = bins[b] + NATURAL_FILL_RATE * dt;
+            bins[b] = nextH > cap ? cap : nextH;
           }
         }
-        // Subtle organic slope smoothing every few frames
-        if (doSmooth && len >= 3) {
+        // Subtle organic slope smoothing every 8 frames
+        if ((this._frameCount & 7) === 0 && len >= 3) {
           for (let b = 1; b < len - 1; b++) {
             const avg = (bins[b - 1] + bins[b] * 2 + bins[b + 1]) * 0.25;
             bins[b] = bins[b] * 0.92 + avg * 0.08;
@@ -912,72 +1003,113 @@
         }
       }
 
-      // 3. Soft, graceful gravity-falling snowballs (vy += 0.14, maxVy = 4.2, vx *= 0.985)
-      const dragPow = Math.pow(AIR_DRAG, dtScale);
-      for (let i = this._fallingBalls.length - 1; i >= 0; i--) {
-        const b = this._fallingBalls[i];
-        b.vy = Math.min(MAX_VY, b.vy + GRAVITY * dtScale);
-        b.vx *= dragPow;
-        b.x += b.vx * dtScale;
-        b.y += b.vy * dtScale;
-        b.angle += (b.vx * 0.045 + 0.025) * dtScale;
+      // 3. Inertia rolling & collision merging for restingBalls on `#bottomNav`
+      if (nav.visible && navState.restingBalls.length > 0) {
+        const balls = navState.restingBalls;
+        const friction = Math.pow(ROLL_FRICTION, dt);
+        let anyMoved = false;
 
-        if (b.y + b.r >= vh - 2) {
-          this._spawnBurst(b.x, vh - 2, b.r);
-          this._fallingBalls.splice(i, 1);
-        } else if (b.x < -50 || b.x > vw + 50) {
+        for (let i = balls.length - 1; i >= 0; i--) {
+          const b = balls[i];
+          if (Math.abs(b.vx) > 0.04) {
+            anyMoved = true;
+            const prevViewportX = nav.left + b.x;
+            const step = b.vx * dt;
+            b.x += step;
+            b.angle += step / Math.max(3, b.r);
+            b.vx *= friction;
+            if (Math.abs(b.vx) <= 0.04) b.vx = 0;
+
+            const currViewportX = nav.left + b.x;
+            const scooped = this._scoopBinsRange(
+              prevViewportX < currViewportX ? prevViewportX : currViewportX,
+              prevViewportX > currViewportX ? prevViewportX : currViewportX
+            );
+            if (scooped > 0) {
+              const newMass = ballRadiusToMass(b.r) + scooped * 0.85;
+              const grownR = Math.min(MAX_BALL_R, 3.0 + Math.sqrt(newMass) * 1.15);
+              if (grownR > b.r) b.r = grownR;
+            }
+
+            // If rolling inertia carries ball off `#bottomNav` left or right edge -> soft fall!
+            if (b.x < 0 || currViewportX < 0) {
+              balls.splice(i, 1);
+              this._launchFallingBall(currViewportX, b.r, b.vx, b.angle, -1);
+            } else if (b.x > nav.width || currViewportX > vw) {
+              balls.splice(i, 1);
+              this._launchFallingBall(currViewportX, b.r, b.vx, b.angle, 1);
+            }
+          }
+        }
+
+        if (anyMoved) {
+          this._mergeRestingBalls();
+        }
+      }
+
+      // 4. Soft, graceful gravity fall for snowballs pushed off edge (`vy += 0.14 * dt`, `maxVy = 4.2`)
+      const airDrag = Math.pow(AIR_DRAG, dt);
+      for (let i = this._fallingBalls.length - 1; i >= 0; i--) {
+        const fb = this._fallingBalls[i];
+        fb.vy += GRAVITY * dt;
+        if (fb.vy > MAX_VY) fb.vy = MAX_VY;
+        fb.vx *= airDrag;
+        fb.x += fb.vx * dt;
+        fb.y += fb.vy * dt;
+        fb.angle += (fb.vx * 0.045 + 0.025) * dt;
+
+        // Soft screen-edge cushion so snowballs stay visible and splash cleanly at the bottom
+        const edgePad = Math.min(fb.r, 14);
+        if (fb.x < edgePad) {
+          fb.x = edgePad;
+          fb.vx = Math.abs(fb.vx) * 0.25;
+        } else if (fb.x > vw - edgePad) {
+          fb.x = vw - edgePad;
+          fb.vx = -Math.abs(fb.vx) * 0.25;
+        }
+
+        if (fb.y + fb.r >= vh - 2) {
+          this._spawnBurst(fb.x, vh - 2, fb.r);
           this._fallingBalls.splice(i, 1);
         }
       }
 
-      // 4. Bottom spark bursts (550ms gentle fade)
-      for (let i = this._bursts.length - 1; i >= 0; i--) {
-        const p = this._bursts[i];
+      // 5. Pre-allocated burst pool update (550ms fade, zero splice/GC!)
+      const pool = this._burstPool;
+      for (let i = 0; i < pool.length; i++) {
+        const p = pool[i];
+        if (!p.active) continue;
         p.lifeMs -= dtMs;
         if (p.lifeMs <= 0) {
-          this._bursts.splice(i, 1);
+          p.active = false;
           continue;
         }
-        p.vy += 0.11 * dtScale;
-        p.x += p.vx * dtScale;
-        p.y += p.vy * dtScale;
+        p.vy += 0.11 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
       }
     },
 
-    _drawSnowball(ctx, x, y, r, angle) {
+    _drawBall(ctx, x, y, r, angle) {
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(angle || 0);
-
-      // Soft 3D spherical snow gradient (pure GPU-fast 2D fill)
-      const grad = ctx.createRadialGradient(-r * 0.3, -r * 0.32, r * 0.12, 0, 0, r);
-      grad.addColorStop(0, '#ffffff');
-      grad.addColorStop(0.68, '#eaf5ff');
-      grad.addColorStop(1, 'rgba(186, 224, 255, 0.94)');
-
-      ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      // Subtle highlight + rolling texture specks
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-      ctx.beginPath();
-      ctx.arc(-r * 0.28, -r * 0.28, Math.max(1, r * 0.22), 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(165, 208, 245, 0.55)';
-      ctx.beginPath();
-      ctx.arc(r * 0.25, r * 0.22, Math.max(0.9, r * 0.16), 0, Math.PI * 2);
-      ctx.fill();
-
+      if (this._ballSprite) {
+        ctx.drawImage(this._ballSprite, -r, -r, r * 2, r * 2);
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fillStyle = '#f0f8ff';
+        ctx.fill();
+      }
       ctx.restore();
     },
 
-    _drawLedgeDrift(ctx, ledge) {
-      const bins = ledge.state.bins;
+    _drawNavDrift(ctx) {
+      const nav = this._nav;
+      const bins = navState.bins;
       const len = bins.length;
-      if (len < 2) return;
+      if (!nav.visible || len < 2) return;
 
       let i = 0;
       while (i < len) {
@@ -987,49 +1119,47 @@
         while (i < len && bins[i] >= 0.25) i++;
         const segEnd = i - 1;
 
-        const pts = [];
-        const startX = ledge.left + Math.max(0, segStart - 0.5) * BIN_SIZE;
-        pts.push({ x: startX, y: ledge.top + 1 });
+        const startX = nav.left + Math.max(0, segStart - 0.5) * BIN_SIZE;
+        const endX = Math.min(nav.right, nav.left + (segEnd + 1.5) * BIN_SIZE);
+        const topY = nav.top;
 
-        for (let k = segStart; k <= segEnd; k++) {
-          const px = ledge.left + (k + 0.5) * BIN_SIZE;
-          const py = ledge.top - Math.min(MAX_DRIFT_PX, bins[k]);
-          pts.push({ x: px, y: py });
-        }
-
-        const endX = Math.min(ledge.right, ledge.left + (segEnd + 1.5) * BIN_SIZE);
-        pts.push({ x: endX, y: ledge.top + 1 });
-
-        if (pts.length < 3) continue;
-
+        // Fill smooth curved drift using quadraticCurveTo
         ctx.beginPath();
-        ctx.moveTo(pts[0].x, ledge.top + 1.5);
-        for (let p = 1; p < pts.length - 1; p++) {
-          const xc = (pts[p].x + pts[p + 1].x) * 0.5;
-          const yc = (pts[p].y + pts[p + 1].y) * 0.5;
-          ctx.quadraticCurveTo(pts[p].x, pts[p].y, xc, yc);
+        ctx.moveTo(startX, topY + 1.5);
+        let prevX = startX;
+        let prevY = topY + 1;
+        for (let k = segStart; k <= segEnd; k++) {
+          const px = nav.left + (k + 0.5) * BIN_SIZE;
+          const h = bins[k] > MAX_DRIFT_PX ? MAX_DRIFT_PX : bins[k];
+          const py = topY - h;
+          const midX = (prevX + px) * 0.5;
+          const midY = (prevY + py) * 0.5;
+          ctx.quadraticCurveTo(prevX, prevY, midX, midY);
+          prevX = px;
+          prevY = py;
         }
-        const last = pts[pts.length - 1];
-        ctx.lineTo(last.x, ledge.top + 1.5);
+        ctx.quadraticCurveTo(prevX, prevY, endX, topY + 1.5);
         ctx.closePath();
 
-        const grad = ctx.createLinearGradient(0, ledge.top - MAX_DRIFT_PX, 0, ledge.top + 2);
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(0.55, 'rgba(238, 248, 255, 0.95)');
-        grad.addColorStop(1, 'rgba(220, 238, 255, 0.85)');
-        ctx.fillStyle = grad;
+        ctx.fillStyle = this._driftGrad || '#eef8ff';
         ctx.fill();
 
+        // Crisp pure-white top ridge highlight
         ctx.beginPath();
-        ctx.moveTo(pts[0].x, ledge.top + 0.5);
-        for (let p = 1; p < pts.length - 1; p++) {
-          const xc = (pts[p].x + pts[p + 1].x) * 0.5;
-          const yc = (pts[p].y + pts[p + 1].y) * 0.5;
-          ctx.quadraticCurveTo(pts[p].x, pts[p].y, xc, yc);
+        ctx.moveTo(startX, topY + 0.5);
+        prevX = startX;
+        prevY = topY + 0.5;
+        for (let k = segStart; k <= segEnd; k++) {
+          const px = nav.left + (k + 0.5) * BIN_SIZE;
+          const h = bins[k] > MAX_DRIFT_PX ? MAX_DRIFT_PX : bins[k];
+          const py = topY - h;
+          ctx.quadraticCurveTo(prevX, prevY, (prevX + px) * 0.5, (prevY + py) * 0.5);
+          prevX = px;
+          prevY = py;
         }
-        ctx.lineTo(last.x, ledge.top + 0.5);
+        ctx.quadraticCurveTo(prevX, prevY, endX, topY + 0.5);
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
-        ctx.lineWidth = 1.25;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       }
     },
@@ -1039,46 +1169,67 @@
       if (!ctx) return;
       ctx.clearRect(0, 0, this._vw, this._vh);
 
-      // 1. Falling snowflakes
-      for (let i = 0; i < this._flakes.length; i++) {
-        const f = this._flakes[i];
-        ctx.beginPath();
-        ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(240, 249, 255, ${f.alpha.toFixed(2)})`;
-        ctx.fill();
-      }
-
-      // 2. Scroll-locked snowdrifts + resting snowballs on every visible ledge
-      for (const ledge of this._visibleLedges.values()) {
-        this._drawLedgeDrift(ctx, ledge);
-        const resting = ledge.state.restingBalls;
-        for (let j = 0; j < resting.length; j++) {
-          const rb = resting[j];
-          this._drawSnowball(ctx, ledge.left + rb.relX, ledge.top - rb.r * 0.85, rb.r, rb.angle);
+      // 1. Falling snowflakes via pre-rendered 16x16 sprite (`drawImage` = 5x faster than `arc`!)
+      const count = this._activeFlakeCount;
+      const sprite = this._flakeSprite;
+      if (sprite) {
+        for (let i = 0; i < count; i++) {
+          const f = this._flakes[i];
+          const size = f.r * 2.4;
+          ctx.globalAlpha = f.alpha;
+          ctx.drawImage(sprite, f.x - size * 0.5, f.y - size * 0.5, size, size);
+        }
+        ctx.globalAlpha = 1;
+      } else {
+        for (let i = 0; i < count; i++) {
+          const f = this._flakes[i];
+          ctx.beginPath();
+          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(240, 249, 255, ${f.alpha.toFixed(2)})`;
+          ctx.fill();
         }
       }
 
-      // 3. Active finger-swept snowball
-      if (this._activeBall) {
-        const ab = this._activeBall;
-        this._drawSnowball(ctx, ab.x, ab.y, ab.r, ab.angle);
+      // 2. `#bottomNav` snowdrift + inertia-rolling/resting snowballs
+      if (this._nav.visible) {
+        this._drawNavDrift(ctx);
+        const balls = navState.restingBalls;
+        for (let i = 0; i < balls.length; i++) {
+          const rb = balls[i];
+          this._drawBall(ctx, this._nav.left + rb.x, this._nav.top - rb.r * 0.85, rb.r, rb.angle);
+        }
       }
 
-      // 4. Falling snowballs under soft gravity
+      // 3. Active finger-glued snowball
+      if (this._activeBall && this._nav.visible) {
+        const ab = this._activeBall;
+        this._drawBall(ctx, ab.x, this._nav.top - ab.r * 0.85, ab.r, ab.angle);
+      }
+
+      // 4. Soft gravity falling snowballs
       for (let i = 0; i < this._fallingBalls.length; i++) {
         const fb = this._fallingBalls[i];
-        this._drawSnowball(ctx, fb.x, fb.y, fb.r, fb.angle);
+        this._drawBall(ctx, fb.x, fb.y, fb.r, fb.angle);
       }
 
-      // 5. Snow spark bursts at bottom of screen
-      for (let i = 0; i < this._bursts.length; i++) {
-        const p = this._bursts[i];
-        const ratio = Math.max(0, p.lifeMs / p.maxLifeMs);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.r * (0.45 + 0.55 * ratio), 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(245, 251, 255, ${(p.alpha * ratio).toFixed(2)})`;
-        ctx.fill();
+      // 5. Pre-allocated spark burst pool via flakeSprite
+      const pool = this._burstPool;
+      for (let i = 0; i < pool.length; i++) {
+        const p = pool[i];
+        if (!p.active) continue;
+        const ratio = p.lifeMs / BURST_LIFE_MS;
+        const s = p.r * (0.9 + 1.1 * ratio);
+        if (sprite) {
+          ctx.globalAlpha = p.alpha * ratio;
+          ctx.drawImage(sprite, p.x - s, p.y - s, s * 2, s * 2);
+        } else {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, s * 0.5, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(245, 251, 255, ${(p.alpha * ratio).toFixed(2)})`;
+          ctx.fill();
+        }
       }
+      ctx.globalAlpha = 1;
     }
   };
 

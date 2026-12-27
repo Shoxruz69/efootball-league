@@ -11628,9 +11628,50 @@ body,
 }
 
 /* --------------------------------------------------------------------------
+   Winter Snow — Native GPU-Anchored Card Snow Caps (0% scroll jitter)
+   -------------------------------------------------------------------------- */
+[data-snow-ledge],
+.hoc-entry-banner,
+.vip-profile-card,
+.pg-premiere-card {
+  position: relative;
+}
+
+.card-snow-cap {
+  position: absolute;
+  top: -5px;
+  left: 10px;
+  right: 10px;
+  height: 9px;
+  pointer-events: none;
+  z-index: 6;
+  display: block;
+}
+
+.cup-banner-card > .card-snow-cap,
+.vip-profile-card > .card-snow-cap {
+  top: 0;
+  height: 8px;
+}
+
+.card-snow-cap svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+body.snow-off .card-snow-cap {
+  display: none !important;
+}
+
+/* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
+
+  .card-snow-cap {
+    display: none !important;
+  }
 
   *,
   *::before,
