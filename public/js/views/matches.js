@@ -699,6 +699,9 @@ const MatchesView = {
       try { window.UISound?.success(); } catch (e) {}
       UI.toast(res.message || 'Natija tasdiqlandi!', 'success', 4500);
       await this.loadPlayoffMatches(type, true);
+      if (res.finalCompleted || String(matchId).toUpperCase().includes('FINAL')) {
+        setTimeout(() => window.Celebration?.checkPending?.(true), 250);
+      }
     } catch (err) {
       if (btnEl) btnEl.disabled = false;
       UI.toast(err.message || 'Tasdiqlashda xatolik', 'error');

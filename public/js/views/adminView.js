@@ -634,6 +634,39 @@ const AdminView = {
             ${wrCount > 0 ? `<span class="admin-bento-badge is-info"><span class="admin-pulse-dot is-warn" aria-hidden="true"></span><span data-admin-kpi="${wrCount}">${wrCount}</span></span>` : `<span class="admin-bento-tag">${wrLimit}</span>`}
           </button>
         </div>
+
+        <!-- 3. Compact Championship Celebration Preview Card (Admin-only, Zero Emojis) -->
+        ${isAdminFlag ? `
+          <div class="admin-celebration-test-card" id="adminCelebrationTestCard">
+            <div class="admin-celebration-test-head">
+              <span class="admin-celebration-test-title">
+                ${UI.icon('award', 16)}
+                <span>Taqdirlash animatsiyasi (Test)</span>
+              </span>
+              <span class="admin-bento-tag">60fps</span>
+            </div>
+            <div class="admin-celebration-test-btns">
+              <button
+                type="button"
+                class="admin-celebration-test-btn is-ucl"
+                id="btnAdminTestCelebrationUcl"
+                onclick="if(window.Celebration) Celebration.preview('UCL')"
+              >
+                ${UI.icon('trophy', 15)}
+                <span>ChL Chempioni — Test ko‘rish</span>
+              </button>
+              <button
+                type="button"
+                class="admin-celebration-test-btn is-challenge"
+                id="btnAdminTestCelebrationChallenge"
+                onclick="if(window.Celebration) Celebration.preview('CHALLENGE')"
+              >
+                ${UI.icon('shield', 15)}
+                <span>Chellenj G‘olibi — Test ko‘rish</span>
+              </button>
+            </div>
+          </div>
+        ` : ''}
       </div>
     `;
 

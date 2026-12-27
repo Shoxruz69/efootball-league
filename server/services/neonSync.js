@@ -196,6 +196,11 @@ const TABLES_CONFIG = [
     name: 'season_passes',
     pk: 'id',
     cols: ['id', 'telegram_id', 'username', 'season_key', 'source', 'amount', 'used_league_id', 'used_participant_id', 'granted_at']
+  },
+  {
+    name: 'pending_celebrations',
+    pk: 'id',
+    cols: ['id', 'telegram_id', 'tournament_type', 'season', 'club_name', 'club_code', 'username', 'seen_at', 'created_at']
   }
 ];
 
@@ -611,6 +616,19 @@ const PG_SCHEMA_SQL = `
     used_league_id INTEGER,
     used_participant_id INTEGER,
     granted_at TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS pending_celebrations (
+    id INTEGER PRIMARY KEY,
+    telegram_id TEXT NOT NULL,
+    tournament_type TEXT NOT NULL,
+    season TEXT NOT NULL,
+    club_name TEXT NOT NULL,
+    club_code TEXT DEFAULT '',
+    username TEXT DEFAULT '',
+    seen_at TEXT,
+    created_at TEXT,
+    UNIQUE(telegram_id, tournament_type, season)
   );
 
   ALTER TABLE playoff_sent_messages ADD COLUMN IF NOT EXISTS match_key TEXT DEFAULT '';

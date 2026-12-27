@@ -557,6 +557,19 @@ function initSchema() {
       used_participant_id INTEGER DEFAULT NULL,
       granted_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS pending_celebrations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      telegram_id TEXT NOT NULL,
+      tournament_type TEXT NOT NULL, -- 'UCL' | 'CHALLENGE'
+      season TEXT NOT NULL,
+      club_name TEXT NOT NULL,
+      club_code TEXT DEFAULT '',
+      username TEXT DEFAULT '',
+      seen_at DATETIME DEFAULT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(telegram_id, tournament_type, season)
+    );
   `);
 
   // Safe additive column migrations for existing databases
@@ -1399,6 +1412,134 @@ db.toggleAiSkill = toggleAiSkill;
 db.deleteAiSkill = deleteAiSkill;
 db.getChannelStyleProfile = getChannelStyleProfile;
 db.saveChannelStyleProfile = saveChannelStyleProfile;
+const KNOWN_CLUB_CODES = {
+  'real madrid': 'RM',
+  'borussia dortmund': 'BVB',
+  'paris saint-germain': 'PSG',
+  'psg': 'PSG',
+  'bayern munich': 'BAY',
+  'manchester united': 'MU',
+  'manchester city': 'MC',
+  'ac milan': 'ACM',
+  'inter milan': 'INT',
+  'atletico madrid': 'ATM',
+  'barcelona': 'BAR',
+  'fc barcelona': 'BAR',
+  'juventus': 'JUV',
+  'liverpool': 'LIV',
+  'arsenal': 'ARS',
+  'chelsea': 'CHE',
+  'tottenham hotspur': 'TOT',
+  'tottenham': 'TOT',
+  'real betis': 'BET',
+  'al hilal': 'HIL',
+  'al hilol': 'HIL',
+  'al nassr': 'NAS',
+  'al-nassr': 'NAS',
+  'al ittihad': 'ITT',
+  'al-ittihad': 'ITT',
+  'fc porto': 'POR',
+  'sporting cp': 'SCP',
+  'psv eindhoven': 'PSV',
+  'inter miami': 'MIA',
+  'la galaxy': 'LAG',
+  'club brugge': 'BRU',
+  'okmk': 'OKMK',
+  'neftchi': 'NEF',
+  'paxtakor': 'PAX',
+  'navbahor': 'NAV',
+  'nasaf': 'NAS',
+  'galatasaray': 'GAL',
+  'fenerbahce': 'FEN',
+  'besiktas': 'BES',
+  'santos': 'SAN'
+};
+
+function deriveClubCode(clubName, fallbackId = '') {
+  const raw = String(clubName || '').trim();
+  if (!raw) {
+    return String(fallbackId || 'EFL').replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'EFL';
+  }
+  const lower = raw.toLowerCase();
+  if (KNOWN_CLUB_CODES[lower]) return KNOWN_CLUB_CODES[lower];
+  const words = raw
+    .replace(/['’`-]/g, ' ')
+    .split(/\s+/)
+    .map((w) => w.replace(/[^a-zA-Z0-9]/g, ''))
+    .filter((w) => w.length > 0 && !['fc', 'ac', 'cf', 'sc', 'fk', 'sk', 'cd', 'as', 'ss'].includes(w.toLowerCase()));
+  if (words.length >= 2) {
+    return words.slice(0, 3).map((w) => w[0]).join('').toUpperCase();
+  }
+  if (words.length === 1) {
+    return words[0].slice(0, 3).toUpperCase();
+  }
+  return raw.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase() || 'EFL';
+}
+
+function enqueuePendingCelebration({ telegram_id, tournament_type, season, club_name, club_code, username }, database = db) {
+  const tg = String(telegram_id || '').trim();
+  const type = String(tournament_type || '').trim().toUpperCase();
+  const seasonVal = String(season || '1-Mavsum (2026)').trim();
+  const clubVal = String(club_name || '').trim();
+  if (!tg || !['UCL', 'CHALLENGE'].includes(type) || !clubVal) return null;
+
+  const codeVal = String(club_code || '').trim().toUpperCase() || deriveClubCode(clubVal);
+  const userVal = String(username || '').trim().replace(/^@+/, '');
+
+  try {
+    database.prepare(`
+      INSERT OR IGNORE INTO pending_celebrations
+        (telegram_id, tournament_type, season, club_name, club_code, username)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(tg, type, seasonVal, clubVal, codeVal, userVal);
+
+    return database.prepare(`
+      SELECT id, telegram_id, tournament_type, season, club_name, club_code, username, seen_at, created_at
+      FROM pending_celebrations
+      WHERE telegram_id = ? AND tournament_type = ? AND season = ?
+      LIMIT 1
+    `).get(tg, type, seasonVal) || null;
+  } catch (err) {
+    console.warn('[DB] enqueuePendingCelebration warning:', err.message);
+    return null;
+  }
+}
+
+function getPendingCelebrations(telegramId, database = db) {
+  const tg = String(telegramId || '').trim();
+  if (!tg) return [];
+  try {
+    return database.prepare(`
+      SELECT id, tournament_type, season, club_name, club_code, username, created_at
+      FROM pending_celebrations
+      WHERE telegram_id = ? AND seen_at IS NULL
+      ORDER BY id DESC
+    `).all(tg);
+  } catch (err) {
+    return [];
+  }
+}
+
+function ackPendingCelebration(id, telegramId, database = db) {
+  const numId = parseInt(id, 10);
+  const tg = String(telegramId || '').trim();
+  if (!Number.isFinite(numId) || numId <= 0 || !tg) return { updated: false };
+  try {
+    const info = database.prepare(`
+      UPDATE pending_celebrations
+      SET seen_at = CURRENT_TIMESTAMP
+      WHERE id = ? AND telegram_id = ? AND seen_at IS NULL
+    `).run(numId, tg);
+    return { updated: info.changes > 0 };
+  } catch (err) {
+    return { updated: false };
+  }
+}
+
 db.restoreCompletedLeagueParticipants = restoreCompletedLeagueParticipants;
+db.deriveClubCode = deriveClubCode;
+db.enqueuePendingCelebration = enqueuePendingCelebration;
+db.getPendingCelebrations = getPendingCelebrations;
+db.ackPendingCelebration = ackPendingCelebration;
 
 module.exports = db;

@@ -11655,12 +11655,507 @@ body.snow-off .card-snow-canvas {
 }
 
 /* --------------------------------------------------------------------------
+   Championship Celebration Ceremony (60fps GPU-only, 0 blur, 360px-safe)
+   -------------------------------------------------------------------------- */
+.ceremony-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: max(14px, env(safe-area-inset-top, 14px)) 14px max(16px, env(safe-area-inset-bottom, 16px));
+  overflow-x: hidden;
+  overflow-y: auto;
+  opacity: 0;
+  transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ceremony-overlay.is-open {
+  opacity: 1;
+}
+
+.ceremony-overlay.is-ucl {
+  background:
+    radial-gradient(circle at 50% 24%, rgba(245, 197, 66, 0.28) 0%, rgba(21, 56, 138, 0.36) 38%, rgba(5, 8, 20, 0.97) 78%),
+    #040714;
+}
+
+.ceremony-overlay.is-challenge {
+  background:
+    radial-gradient(circle at 50% 24%, rgba(25, 201, 255, 0.28) 0%, rgba(8, 56, 98, 0.36) 40%, rgba(5, 10, 22, 0.97) 78%),
+    #040a18;
+}
+
+.ceremony-rays {
+  position: fixed;
+  top: 42%;
+  left: 50%;
+  width: 170vmax;
+  height: 170vmax;
+  margin-left: -85vmax;
+  margin-top: -85vmax;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.45;
+  will-change: transform;
+  animation: ceremonySpinRays 26s linear infinite;
+}
+
+.ceremony-overlay.is-ucl .ceremony-rays {
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(248, 210, 98, 0.16) 0deg 8deg,
+    transparent 8deg 24deg
+  );
+}
+
+.ceremony-overlay.is-challenge .ceremony-rays {
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(25, 201, 255, 0.16) 0deg 8deg,
+    transparent 8deg 24deg
+  );
+}
+
+.ceremony-confetti-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.ceremony-stage {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 372px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  transform: translate3d(0, 18px, 0) scale(0.95);
+  transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ceremony-overlay.is-open .ceremony-stage {
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.ceremony-preview-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #e2e8f0;
+}
+
+.ceremony-trophy-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(114px, 32vw, 152px);
+  height: clamp(114px, 32vw, 152px);
+  animation: ceremonyFloatTrophy 3.4s ease-in-out infinite;
+}
+
+.ceremony-trophy-halo {
+  position: absolute;
+  inset: 10px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.ceremony-overlay.is-ucl .ceremony-trophy-halo {
+  background: radial-gradient(circle, rgba(248, 210, 98, 0.32) 0%, rgba(212, 150, 23, 0.08) 54%, transparent 72%);
+}
+
+.ceremony-overlay.is-challenge .ceremony-trophy-halo {
+  background: radial-gradient(circle, rgba(25, 201, 255, 0.32) 0%, rgba(2, 132, 199, 0.08) 54%, transparent 72%);
+}
+
+.ceremony-trophy-svg {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.ceremony-card {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 20px;
+  padding: 18px 14px 16px;
+  text-align: center;
+  background: linear-gradient(160deg, #12182d 0%, #0b0f1d 60%, #080b16 100%);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6);
+}
+
+.ceremony-overlay.is-ucl .ceremony-card {
+  border: 1.5px solid rgba(245, 197, 66, 0.62);
+}
+
+.ceremony-overlay.is-challenge .ceremony-card {
+  border: 1.5px solid rgba(25, 201, 255, 0.62);
+}
+
+.ceremony-card-sheen {
+  position: absolute;
+  top: -20%;
+  left: 0;
+  width: 44%;
+  height: 140%;
+  pointer-events: none;
+  z-index: 1;
+  transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  animation: ceremonyCardShimmer 4.2s ease-in-out infinite;
+}
+
+.ceremony-overlay.is-ucl .ceremony-card-sheen {
+  background: linear-gradient(105deg, transparent 0%, rgba(255, 238, 160, 0.05) 32%, rgba(255, 240, 170, 0.22) 50%, rgba(255, 238, 160, 0.05) 68%, transparent 100%);
+}
+
+.ceremony-overlay.is-challenge .ceremony-card-sheen {
+  background: linear-gradient(105deg, transparent 0%, rgba(125, 211, 252, 0.05) 32%, rgba(186, 230, 253, 0.22) 50%, rgba(125, 211, 252, 0.05) 68%, transparent 100%);
+}
+
+.ceremony-eyebrow {
+  position: relative;
+  z-index: 2;
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.75px;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+
+.ceremony-overlay.is-ucl .ceremony-eyebrow {
+  background: rgba(245, 197, 66, 0.16);
+  border: 1px solid rgba(245, 197, 66, 0.45);
+  color: #fde082;
+}
+
+.ceremony-overlay.is-challenge .ceremony-eyebrow {
+  background: rgba(25, 201, 255, 0.16);
+  border: 1px solid rgba(25, 201, 255, 0.45);
+  color: #7dd3fc;
+}
+
+.ceremony-title {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+  font-size: clamp(18px, 5vw, 22px);
+  font-weight: 800;
+  letter-spacing: 0.35px;
+  line-height: 1.18;
+  color: #ffffff;
+}
+
+.ceremony-season {
+  position: relative;
+  z-index: 2;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #94a3b8;
+}
+
+.ceremony-winner-box {
+  position: relative;
+  z-index: 2;
+  margin: 14px 0 13px;
+  padding: 11px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-align: left;
+}
+
+.ceremony-crest {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+
+.ceremony-overlay.is-ucl .ceremony-crest {
+  background: linear-gradient(145deg, #f8d262 0%, #c88a12 100%);
+  color: #161004;
+  border: 1px solid #fff3b0;
+}
+
+.ceremony-overlay.is-challenge .ceremony-crest {
+  background: linear-gradient(145deg, #67e8f9 0%, #0284c7 100%);
+  color: #031526;
+  border: 1px solid #cffafe;
+}
+
+.ceremony-winner-meta {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ceremony-club-name {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ceremony-username {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ceremony-chips {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ceremony-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 12px;
+  text-align: left;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.ceremony-chip-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ceremony-overlay.is-ucl .ceremony-chip-icon {
+  background: rgba(245, 197, 66, 0.16);
+  color: #f8d262;
+}
+
+.ceremony-overlay.is-challenge .ceremony-chip-icon {
+  background: rgba(25, 201, 255, 0.16);
+  color: #38bdf8;
+}
+
+.ceremony-chip-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ceremony-chip-text strong {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ceremony-chip-text span {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #94a3b8;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ceremony-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ceremony-btn-primary,
+.ceremony-btn-secondary {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 13px;
+  font-family: var(--font-family);
+  font-size: 13.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: transform 120ms ease, opacity 140ms ease;
+}
+
+.ceremony-btn-primary:active,
+.ceremony-btn-secondary:active {
+  transform: scale(0.975);
+}
+
+.ceremony-overlay.is-ucl .ceremony-btn-primary {
+  border: none;
+  background: linear-gradient(135deg, #f8d262 0%, #d49617 100%);
+  color: #140f03;
+}
+
+.ceremony-overlay.is-challenge .ceremony-btn-primary {
+  border: none;
+  background: linear-gradient(135deg, #19c9ff 0%, #1569ff 100%);
+  color: #ffffff;
+}
+
+.ceremony-btn-secondary {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+}
+
+@keyframes ceremonySpinRays {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ceremonyFloatTrophy {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  50% { transform: translate3d(0, -6px, 0); }
+}
+
+@keyframes ceremonyCardShimmer {
+  0%, 62% { transform: translate3d(-140%, 0, 0) skewX(-20deg); }
+  100% { transform: translate3d(260%, 0, 0) skewX(-20deg); }
+}
+
+/* Admin Panel Compact Celebration Test Card (360px-safe, zero emojis) */
+.admin-celebration-test-card {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 15px;
+  background: #10131e;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.admin-celebration-test-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.admin-celebration-test-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.admin-celebration-test-btns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.admin-celebration-test-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  font-family: var(--font-family);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 140ms ease;
+}
+
+.admin-celebration-test-btn:active {
+  transform: scale(0.97);
+}
+
+.admin-celebration-test-btn.is-ucl {
+  background: rgba(245, 197, 66, 0.12);
+  border: 1px solid rgba(245, 197, 66, 0.36);
+  color: #fde082;
+}
+
+.admin-celebration-test-btn.is-challenge {
+  background: rgba(25, 201, 255, 0.12);
+  border: 1px solid rgba(25, 201, 255, 0.36);
+  color: #7dd3fc;
+}
+
+@media (max-width: 390px) {
+  .admin-celebration-test-btns {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* --------------------------------------------------------------------------
    Accessibility: prefers-reduced-motion
    -------------------------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
 
   .card-snow-canvas {
     display: none !important;
+  }
+
+  .ceremony-rays,
+  .ceremony-trophy-wrap,
+  .ceremony-card-sheen {
+    animation: none !important;
   }
 
   *,

@@ -243,6 +243,11 @@ const App = {
 
     // 6. Schedule gentle sequential background prefetch 2000ms after initial load (Save-Data aware)
     this.scheduleCorePrefetch();
+
+    // 7. Check for any unseen ChL / Challenge Champion Celebration Ceremony
+    setTimeout(() => {
+      window.Celebration?.checkPending?.(true);
+    }, 550);
   },
 
   scheduleCorePrefetch() {
@@ -765,6 +770,8 @@ const App = {
         if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
           this.connectWebSocket();
         }
+        // Check unseen celebrations on app resume (15s debounced inside Celebration)
+        window.Celebration?.checkPending?.(false);
       }
     });
   },
@@ -788,6 +795,16 @@ const App = {
 
       socket.onopen = () => {
         this.wsRetryDelay = 3000;
+        // Identify authenticated user on WebSocket for targeted events (e.g., championship celebration)
+        try {
+          const initData = window.TelegramService?.getInitData?.() || '';
+          const devUser = window.TelegramService?.isLocalDev?.() ? window.TelegramService?.getUser?.() : null;
+          if (initData) {
+            socket.send(JSON.stringify({ type: 'auth', initData }));
+          } else if (devUser?.id) {
+            socket.send(JSON.stringify({ type: 'auth', devTelegramId: String(devUser.id) }));
+          }
+        } catch (e) {}
       };
 
       socket.onmessage = (event) => {
@@ -824,6 +841,10 @@ const App = {
     if (!t) return;
     // Invalidate SWR cache immediately on server push events
     window.API?.invalidateCache();
+    if (t === 'celebration' && msg.payload) {
+      window.Celebration?.show?.(msg.payload, { preview: false });
+      return;
+    }
     if (t === 'snow_updated') {
       const enabled = Boolean(msg.enabled);
       window.WinterSnow?.setGlobalEnabled?.(enabled);

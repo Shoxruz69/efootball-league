@@ -744,6 +744,9 @@ const PlayoffBracketView = {
         home_score,
         away_score
       });
+      if (res?.finalCompleted || String(matchId).toUpperCase().includes('FINAL')) {
+        setTimeout(() => window.Celebration?.checkPending?.(true), 300);
+      }
       try { window.TelegramService?.haptic('success'); } catch (err) {}
       UI.closeModal('playoffMatchModal');
       UI.toast(res.message || this.tr('ui.playoff.advanceSuccess', "G'olib keyingi bosqichga o'tkazildi."), 'success', 4200);

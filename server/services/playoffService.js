@@ -3,7 +3,7 @@ const config = require('../config');
 const { resolveClub } = require('../../data/clubs');
 const { calculateStandings } = require('./fixtureGenerator');
 const { scheduleNeonSync } = require('./neonSync');
-const { broadcast } = require('./websocket');
+const { broadcast, sendToUser } = require('./websocket');
 const { awardReigningTitle } = require('./titlesService');
 const { grantSeasonPass, CURRENT_PASS_SEASON } = require('./seasonPassService');
 const { sendTelegramNotification, getBotInstance, createAppButton, escapeHtml } = require('./botNotifier');
@@ -1034,6 +1034,8 @@ function handlePlayoffFinalCompleted(type, champion, seasonLabel = '', options =
   const pRow = database.prepare('SELECT telegram_id, username, club_name, player_name FROM participants WHERE id = ?').get(champion.participant_id);
   const champTg = String(pRow?.telegram_id || '').trim();
   const champUser = pRow?.username || champion.username || null;
+  const champClub = champion.club_name || pRow?.club_name || '';
+  const champClubCode = db.deriveClubCode(champClub, champion.club_id || '');
   try {
     passRes = grantSeasonPass(
       {
@@ -1047,6 +1049,26 @@ function handlePlayoffFinalCompleted(type, champion, seasonLabel = '', options =
     );
   } catch (err) {
     console.warn('[PlayoffFinal] grantSeasonPass warning:', err.message);
+  }
+
+  // 2.5 Queue Champion Celebration Ceremony (deduplicated per telegram_id + tournament_type + season)
+  let celebrationRow = null;
+  if (/^\d+$/.test(champTg) && (type === 'UCL' || type === 'CHALLENGE')) {
+    try {
+      celebrationRow = db.enqueuePendingCelebration(
+        {
+          telegram_id: champTg,
+          tournament_type: type,
+          season: seasonLabel || '1-Mavsum (2026)',
+          club_name: champClub || 'Champion',
+          club_code: champClubCode,
+          username: champUser || ''
+        },
+        database
+      );
+    } catch (err) {
+      console.warn('[PlayoffFinal] enqueuePendingCelebration warning:', err.message);
+    }
   }
 
   // 3. Congratulatory DM to champion (ZERO VIP prices!)
@@ -1075,17 +1097,34 @@ function handlePlayoffFinalCompleted(type, champion, seasonLabel = '', options =
     }
   }
 
-  // 4. Sync Neon
+  // 4. Sync Neon + Push live WebSocket celebration event if winner is online
   if (!skipSideEffects) {
     scheduleNeonSync('playoff_completed');
     try { broadcast({ type: 'standings_updated' }); } catch (e) {}
+    if (celebrationRow && !celebrationRow.seen_at && /^\d+$/.test(champTg)) {
+      try {
+        sendToUser(champTg, {
+          type: 'celebration',
+          payload: {
+            id: celebrationRow.id,
+            tournament_type: celebrationRow.tournament_type,
+            season: celebrationRow.season,
+            club_name: celebrationRow.club_name,
+            club_code: celebrationRow.club_code,
+            username: celebrationRow.username,
+            created_at: celebrationRow.created_at
+          }
+        });
+      } catch (e) {}
+    }
   }
 
   return {
     awarded: true,
     titleKey,
     titleAwarded: titleRes,
-    seasonPass: passRes?.pass || null
+    seasonPass: passRes?.pass || null,
+    pendingCelebration: celebrationRow
   };
 }
 

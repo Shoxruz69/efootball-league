@@ -201,6 +201,49 @@
           peakGain: 0.022
         });
       } catch (e) {}
+    },
+
+    /**
+     * Championship Celebration Web Audio Fanfare (strictly obeys UISound ON/OFF setting)
+     * - UCL:       C5 (523.25) -> E5 (659.25) -> G5 (783.99) -> C6 (1046.50)
+     * - CHALLENGE: A4 (440.00) -> C#5 (554.37) -> E5 (659.25) -> A5 (880.00)
+     */
+    celebrationFanfare(tournamentType = 'UCL') {
+      try {
+        if (!this.isEnabled()) return;
+        const ctx = this._ensureContext();
+        if (!ctx) return;
+
+        const isChallenge = String(tournamentType || '').toUpperCase() === 'CHALLENGE';
+        const notes = isChallenge
+          ? [440.0, 554.37, 659.25, 880.0]    // A4 - C#5 - E5 - A5
+          : [523.25, 659.25, 783.99, 1046.5]; // C5 - E5 - G5 - C6
+
+        notes.forEach((freq, idx) => {
+          const isFinalNote = idx === notes.length - 1;
+          const delaySec = idx * 0.115;
+          const durationMs = isFinalNote ? 520 : 210;
+          this._playTone({
+            type: 'triangle',
+            startFreq: freq,
+            endFreq: freq,
+            durationMs,
+            peakGain: isFinalNote ? 0.068 : 0.052,
+            delaySec
+          });
+          // Soft octave-harmonic warmth on final triumphant note
+          if (isFinalNote) {
+            this._playTone({
+              type: 'sine',
+              startFreq: freq * 0.5,
+              endFreq: freq * 0.5,
+              durationMs: 560,
+              peakGain: 0.04,
+              delaySec
+            });
+          }
+        });
+      } catch (e) {}
     }
   };
 

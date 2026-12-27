@@ -653,6 +653,20 @@ const API = {
     });
   },
 
+  // Championship Celebration Ceremony (Pending Queue & Ack)
+  getPendingCelebrations() {
+    return this.request('/api/celebrations/pending', {
+      forceRefresh: true,
+      silent: true
+    });
+  },
+  ackCelebration(id) {
+    return this.request(`/api/celebrations/${encodeURIComponent(id)}/ack`, {
+      method: 'POST',
+      silent: true
+    });
+  },
+
   // Admin Authentication & Actions
   adminLogin(password) {
     return this.request('/api/admin/login', {

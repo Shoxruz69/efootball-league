@@ -2866,6 +2866,193 @@ async function runTests() {
     console.log('✅ Test 44: 60fps WinterSnow canvas fizikasi, tokchalar, UISound.snowDrop(), O‘yinchi & Admin global ON/OFF va WS snow_updated tasdiqlandi');
   }
 
+  // TEST 45: Championship Celebration Ceremony (`pending_celebrations`, Neon sync, WS `sendToUser`,
+  //          Final auto-queue (online & offline, strictly once), `celebration.js` 60fps/0-emoji/0-blur,
+  //          Web Audio fanfare & Admin Panel preview buttons)
+  {
+    const fsMod = require('fs');
+    const path = require('path');
+    const realDbModule = require('../server/db');
+    const neonSync = require('../server/services/neonSync');
+    const wsSvc = require('../server/services/websocket');
+    const {
+      advancePlayoffMatch,
+      confirmPlayoffMatchResult,
+      submitPlayoffMatchResult
+    } = require('../server/services/playoffService');
+
+    // 45.1 — Real server/db.js schema & NeonSync table inclusion
+    const pcTable = realDbModule.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='pending_celebrations'").get();
+    assert(pcTable, 'pending_celebrations jadvali server/db.js da yaratilgan bo‘lishi shart');
+    assert(neonSync.TABLES_CONFIG.some((t) => t.name === 'pending_celebrations'), 'pending_celebrations NeonSync TABLES_CONFIG da bo‘lishi shart');
+    assert(typeof wsSvc.sendToUser === 'function', 'websocket.js sendToUser(telegramId, data) eksport qilishi shart');
+
+    // Isolated memory DB mirroring production schema for E2E Final + Celebration tests
+    const memDb = new Database(':memory:');
+    memDb.exec(`
+      CREATE TABLE leagues (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT, name TEXT, season TEXT, status TEXT);
+      CREATE TABLE participants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, league_id INTEGER, telegram_id TEXT, username TEXT,
+        first_name TEXT, player_name TEXT, club_name TEXT, vip_type TEXT DEFAULT 'none',
+        vip_expires_at TEXT, ucl_direct_qualified INTEGER DEFAULT 0, status TEXT DEFAULT 'active'
+      );
+      CREATE TABLE playoff_brackets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT UNIQUE, season TEXT, status TEXT,
+        bracket_json TEXT, champion_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE reigning_titles (
+        title_key TEXT PRIMARY KEY, telegram_id TEXT, participant_id INTEGER, club_name TEXT,
+        player_name TEXT, season_label TEXT, awarded_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE season_passes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id TEXT, username TEXT, season_key TEXT,
+        source TEXT, amount INTEGER, used_league_id INTEGER, used_participant_id INTEGER, granted_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE pending_celebrations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        telegram_id TEXT NOT NULL,
+        tournament_type TEXT NOT NULL,
+        season TEXT NOT NULL,
+        club_name TEXT NOT NULL,
+        club_code TEXT DEFAULT '',
+        username TEXT DEFAULT '',
+        seen_at DATETIME DEFAULT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(telegram_id, tournament_type, season)
+      );
+    `);
+    const lg45 = Number(memDb.prepare("INSERT INTO leagues (code, name, season, status) VALUES ('A', 'A Liga', 'Final-Test-45', 'active')").run().lastInsertRowid);
+
+    // 45.2 — Club code derivation
+    assert.strictEqual(realDbModule.deriveClubCode('Real Madrid'), 'RM', 'Real Madrid -> RM');
+    assert.strictEqual(realDbModule.deriveClubCode('Borussia Dortmund'), 'BVB', 'Borussia Dortmund -> BVB');
+
+    // 45.3 — Enqueue + UNIQUE(telegram_id, tournament_type, season) dedup + owner-only ack
+    const c1 = realDbModule.enqueuePendingCelebration({
+      telegram_id: '777001',
+      tournament_type: 'UCL',
+      season: 'Test-Mavsum-45',
+      club_name: 'Real Madrid',
+      username: '@woxruz16'
+    }, memDb);
+    assert(c1 && c1.id > 0 && c1.club_code === 'RM' && c1.username === 'woxruz16' && !c1.seen_at, 'UCL pending_celebration yozilishi shart');
+
+    // Duplicate enqueue for same (telegram_id, tournament_type, season) must NOT create a second row
+    const c1Dup = realDbModule.enqueuePendingCelebration({
+      telegram_id: '777001',
+      tournament_type: 'UCL',
+      season: 'Test-Mavsum-45',
+      club_name: 'Real Madrid',
+      username: 'woxruz16'
+    }, memDb);
+    assert.strictEqual(c1Dup.id, c1.id, 'UNIQUE(telegram_id, tournament_type, season) takror yozuv yaratmasligi shart');
+
+    const pendingBefore = realDbModule.getPendingCelebrations('777001', memDb);
+    assert.strictEqual(pendingBefore.length, 1, '777001 uchun 1 ta pending celebration bo‘lishi shart');
+
+    // Another user cannot ack someone else's celebration
+    const wrongAck = realDbModule.ackPendingCelebration(c1.id, '999999', memDb);
+    assert.strictEqual(wrongAck.updated, false, 'Boshqa foydalanuvchi birovning celebration’ini ack qila olmasligi shart');
+
+    // Owner acks -> disappears permanently from pending
+    const okAck = realDbModule.ackPendingCelebration(c1.id, '777001', memDb);
+    assert.strictEqual(okAck.updated, true, 'Egasi ack qilganda seen_at yangilanishi shart');
+    assert.strictEqual(realDbModule.getPendingCelebrations('777001', memDb).length, 0, 'Ack dan keyin pending bo‘sh bo‘lishi shart');
+
+    // Re-triggering Final after ack MUST still keep seen_at set (never re-inserts / never shows twice!)
+    const c1AfterAck = realDbModule.enqueuePendingCelebration({
+      telegram_id: '777001',
+      tournament_type: 'UCL',
+      season: 'Test-Mavsum-45',
+      club_name: 'Real Madrid',
+      username: 'woxruz16'
+    }, memDb);
+    assert(c1AfterAck && c1AfterAck.seen_at, 'Ack qilingan final qayta chaqirilsa ham seen_at saqlanishi shart');
+    assert.strictEqual(realDbModule.getPendingCelebrations('777001', memDb).length, 0, 'Qayta chaqirilganda ham 2-marta chiqmasligi shart');
+
+    // 45.4 — Playoff Final completion (both Player confirm-result & Admin advance) auto-enqueues pending_celebrations
+    const pHome = memDb.prepare("INSERT INTO participants (league_id, telegram_id, username, first_name, player_name, club_name, status) VALUES (?, '888101', 'champ_ucl', 'ChampUcl', '@champ_ucl', 'Real Madrid', 'active')").run(lg45);
+    const pAway = memDb.prepare("INSERT INTO participants (league_id, telegram_id, username, first_name, player_name, club_name, status) VALUES (?, '888102', 'runner_ucl', 'RunnerUcl', '@runner_ucl', 'Borussia Dortmund', 'active')").run(lg45);
+    const homeTeam = { participant_id: Number(pHome.lastInsertRowid), club_id: 'rm', club_name: 'Real Madrid', username: 'champ_ucl', player_name: '@champ_ucl' };
+    const awayTeam = { participant_id: Number(pAway.lastInsertRowid), club_id: 'bvb', club_name: 'Borussia Dortmund', username: 'runner_ucl', player_name: '@runner_ucl' };
+
+    const miniBracketJson = JSON.stringify({
+      type: 'CHALLENGE',
+      matches: {
+        FINAL_1: { id: 'FINAL_1', stage: 'FINAL', home: homeTeam, away: awayTeam, status: 'scheduled' }
+      }
+    });
+    memDb.prepare("INSERT INTO playoff_brackets (type, season, status, bracket_json) VALUES ('CHALLENGE', 'Final-Test-45', 'active', ?)").run(miniBracketJson);
+
+    // Player home submits Final 1-3, opponent (away = Borussia Dortmund) confirms -> away wins Challenge Final!
+    submitPlayoffMatchResult('CHALLENGE', {
+      match_id: 'FINAL_1',
+      home_score: 1,
+      away_score: 3,
+      callerTelegramId: '888101',
+      isAdmin: false
+    }, { dbRef: memDb, skipSideEffects: true });
+
+    const confRes = confirmPlayoffMatchResult('CHALLENGE', {
+      match_id: 'FINAL_1',
+      callerTelegramId: '888102',
+      isAdmin: false
+    }, { dbRef: memDb, skipSideEffects: true });
+    assert.strictEqual(confRes.finalCompleted, true, 'CHALLENGE Final confirm-result finalCompleted=true qaytarishi shart');
+
+    const chPending = realDbModule.getPendingCelebrations('888102', memDb);
+    assert.strictEqual(chPending.length, 1, 'Chellenj g‘olibi (888102) uchun pending_celebrations yozilishi shart');
+    assert.strictEqual(chPending[0].tournament_type, 'CHALLENGE');
+    assert.strictEqual(chPending[0].club_name, 'Borussia Dortmund');
+    assert.strictEqual(chPending[0].club_code, 'BVB');
+
+    // Admin advances UCL Final directly -> winner (888101) gets UCL celebration queued
+    const uclBracketJson = JSON.stringify({
+      type: 'UCL',
+      matches: {
+        FINAL_1: { id: 'FINAL_1', stage: 'FINAL', home: homeTeam, away: awayTeam, status: 'scheduled' }
+      }
+    });
+    memDb.prepare("INSERT INTO playoff_brackets (type, season, status, bracket_json) VALUES ('UCL', 'Final-Test-45', 'active', ?)").run(uclBracketJson);
+
+    const advRes = advancePlayoffMatch('UCL', {
+      match_id: 'FINAL_1',
+      winner_side: 'home',
+      home_score: 2,
+      away_score: 0
+    }, { dbRef: memDb, skipSideEffects: true });
+    assert.strictEqual(advRes.finalCompleted, true, 'Admin UCL Final advance finalCompleted=true qaytarishi shart');
+    const uclPending = realDbModule.getPendingCelebrations('888101', memDb);
+    assert.strictEqual(uclPending.length, 1, 'ChL g‘olibi (888101) uchun pending_celebrations yozilishi shart');
+    assert.strictEqual(uclPending[0].tournament_type, 'UCL');
+    assert.strictEqual(uclPending[0].club_code, 'RM');
+    memDb.close();
+
+    // 45.5 — Frontend module, CSS, Sound, API, Routes & Admin Panel strict compliance checks
+    const celebJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'celebration.js'), 'utf8');
+    const soundJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'sound.js'), 'utf8');
+    const styleCss = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
+    const appJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const matchesJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'matches.js'), 'utf8');
+    const adminViewJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'adminView.js'), 'utf8');
+    const indexHtml = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const celebRoute = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'celebrations.js'), 'utf8');
+
+    assert(celebRoute.includes("router.get('/pending'") && celebRoute.includes("router.post('/:id/ack'"), 'celebrations route GET /pending va POST /:id/ack ga ega bo‘lishi shart');
+    assert(celebJs.includes('UCL_TROPHY_SVG') && celebJs.includes('CHALLENGE_TROPHY_SVG') && celebJs.includes('CONFETTI_COUNT = 65'), 'celebration.js metall SVG kuboklar va 65 ta konfettiga ega bo‘lishi shart');
+    assert(celebJs.includes('1 mavsum') && celebJs.includes('Chempionlik') && celebJs.includes('Yarim mavsum') && celebJs.includes('ChL yo‘llanma'), 'Faqat 2 tadan to‘g‘ri mukofot chiplari bo‘lishi shart');
+    assert(!/300\s*000|140\s*000|2-mavsum\s+bepul/i.test(celebJs), 'celebration.js da pul mukofoti yoki 2-mavsum bepul chiplari bo‘lmasligi shart');
+    assert(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(celebJs), 'celebration.js da UMUMAN emoji bo‘lmasligi shart');
+    assert(!/HapticFeedback|backdrop-filter|filter:\s*blur/i.test(celebJs), 'celebration.js da blur yoki HapticFeedback bo‘lmasligi shart');
+    assert(soundJs.includes('celebrationFanfare') && soundJs.includes('523.25') && soundJs.includes('1046.5') && soundJs.includes('554.37') && soundJs.includes('880.0'), 'sound.js ChL (C5-E5-G5-C6) va Chellenj (A4-C#5-E5-A5) fanfare akkordlariga ega bo‘lishi shart');
+    assert(styleCss.includes('.ceremony-overlay') && styleCss.includes('.ceremony-rays') && styleCss.includes('.admin-celebration-test-card'), 'style.css ceremony va admin test karta stillariga ega bo‘lishi shart');
+    assert(appJs.includes("t === 'celebration'") && appJs.includes('Celebration?.checkPending') && matchesJs.includes('Celebration?.checkPending'), 'app.js va matches.js WS/init/visibility/confirm-result triggerlariga ega bo‘lishi shart');
+    assert(adminViewJs.includes('Taqdirlash animatsiyasi (Test)') && adminViewJs.includes("Celebration.preview('UCL')") && adminViewJs.includes("Celebration.preview('CHALLENGE')"), 'Admin Panelda ChL va Chellenj Test ko‘rish tugmalari bo‘lishi shart');
+    assert(/js\/celebration\.js\?v=\d+_\d+/.test(indexHtml), 'index.html celebration.js ni ulagan bo‘lishi shart');
+
+    console.log('✅ Test 45: ChL & Chellenj Taqdirlash animatsiyasi (pending_celebrations, Neon sync, WS, 1x ko‘rsatish, 0-emoji/0-blur, fanfare & Admin Test) tasdiqlandi');
+  }
+
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');
   console.log('==========================================\n');
