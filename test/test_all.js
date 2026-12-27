@@ -2847,10 +2847,13 @@ async function runTests() {
     const indexHtml = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
 
     const styleCss = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
-    assert(snowJs.includes('winterSnowCanvas') && snowJs.includes("pointerEvents = 'none'") && snowJs.includes('prefers-reduced-motion: reduce'), 'snow.js yagona canvas, pointer-events:none va prefers-reduced-motion ni qo‘llashi shart');
+    const motionCss = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'css', 'motion.css'), 'utf8');
+    assert(snowJs.includes('winterSnowCanvas') && snowJs.includes("pointerEvents = 'none'") && snowJs.includes('prefers-reduced-motion: reduce'), 'snow.js yagona global canvas, pointer-events:none va prefers-reduced-motion ni qo‘llashi shart');
     assert(snowJs.includes('quadraticCurveTo') && snowJs.includes('GRAVITY = 0.14') && snowJs.includes('MAX_VY = 4.2') && snowJs.includes('MAX_DRIFT_PX = 13') && snowJs.includes('ef_winter_snow'), 'snow.js 1D heightmap (max 13px), quadraticCurveTo, sekin gravitatsiya (0.14, maxVy 4.2) va ef_winter_snow kalitiga ega bo‘lishi shart');
     assert(snowJs.includes('document.hidden') && snowJs.includes('createFlakeSprite') && snowJs.includes('drawImage') && snowJs.includes('isLowEnd') && snowJs.includes('snowDrop'), 'snow.js document.hidden pauza, pre-rendered sprite, isLowEnd va UISound.snowDrop() ga ega bo‘lishi shart');
-    assert(snowJs.includes('card-snow-cap') && snowJs.includes("touchmove") && snowJs.includes("passive: false") && styleCss.includes('.card-snow-cap') && styleCss.includes('body.snow-off .card-snow-cap'), 'Karta qor qalpog‘i (.card-snow-cap) va uzilmas touchmove fizikasi mavjud bo‘lishi shart');
+    assert(snowJs.includes('card-snow-canvas') && snowJs.includes('ledgeStateMap') && snowJs.includes('data-ledge-id') && snowJs.includes("touchmove") && snowJs.includes("passive: false"), 'Har bir karta ichida interaktiv .card-snow-canvas, ledgeStateMap va uzilmas touchmove fizikasi mavjud bo‘lishi shart');
+    assert(!snowJs.includes('card-snow-cap') && !styleCss.includes('.card-snow-cap'), 'Statik .card-snow-cap butunlay olib tashlangan bo‘lishi shart');
+    assert(styleCss.includes('.card-snow-canvas') && styleCss.includes('body.snow-off .card-snow-canvas') && motionCss.includes('.card-sheen-clip'), '.card-snow-canvas va .card-sheen-clip CSS qoidalari to‘g‘ri ulangan bo‘lishi shart');
     assert(!/HapticFeedback|backdrop-filter|filter:\s*blur|shadowBlur/i.test(snowJs), 'snow.js da blur, shadowBlur yoki HapticFeedback bo‘lmasligi shart');
     assert(soundJs.includes('snowDrop()') && soundJs.includes('0.035'), 'sound.js yumshoq UISound.snowDrop() (gain 0.035) ga ega bo‘lishi shart');
     assert(profileJs.includes('btnToggleWinterSnow') && profileJs.includes('toggleWinterSnow()') && profileJs.includes('data-snow-ledge="profile-vip"'), 'ProfileView da Qishki qor ON/OFF tugmasi va VIP karta tokchasi bo‘lishi shart');
@@ -2858,7 +2861,7 @@ async function runTests() {
     assert(paymentGateJs.includes('data-snow-ledge="premiere-countdown"'), 'Premyera sanoq kartasida data-snow-ledge bo‘lishi shart');
     assert(adminViewJs.includes('setWinterSnowGlobal') && adminViewJs.includes('toggleGlobalSnow()'), 'Admin Panel -> Qoidalar va Sozlama ichida Qishki qor (Barchaga) tugmasi bo‘lishi shart');
     assert(appJs.includes("t === 'snow_updated'") && appJs.includes('WinterSnow?.onViewChange') && appJs.includes('WinterSnow?.setGlobalEnabled'), 'app.js WS snow_updated, onViewChange va global holatni boshqarishi shart');
-    assert(indexHtml.includes('js/snow.js?v=20261228_41'), 'index.html snow.js ni cache-buster bilan ulashi shart');
+    assert(/js\/snow\.js\?v=\d+_\d+/.test(indexHtml), 'index.html snow.js ni cache-buster bilan ulashi shart');
 
     console.log('✅ Test 44: 60fps WinterSnow canvas fizikasi, tokchalar, UISound.snowDrop(), O‘yinchi & Admin global ON/OFF va WS snow_updated tasdiqlandi');
   }

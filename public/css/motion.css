@@ -314,6 +314,72 @@ button:active:not(:disabled),
   animation-delay: -0.9s;
 }
 
+/* Snow-ledge cards stay overflow:visible so `.card-snow-canvas` is never clipped;
+   sheen & background vector art clip cleanly inside `.card-sheen-clip` */
+.cup-banner-card[data-snow-ledge],
+.hoc-entry-banner[data-snow-ledge],
+.vip-foil-sheen[data-snow-ledge],
+.pg-premiere-card[data-snow-ledge] {
+  position: relative;
+  overflow: visible;
+}
+
+.cup-banner-card[data-snow-ledge]::after,
+.hoc-entry-banner[data-snow-ledge]::after,
+.vip-foil-sheen[data-snow-ledge]::after {
+  content: none;
+  animation: none;
+}
+
+.card-sheen-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.cup-banner-card > .card-sheen-clip::after,
+.hoc-entry-banner > .card-sheen-clip::after,
+.vip-foil-sheen > .card-sheen-clip::after {
+  content: '';
+  position: absolute;
+  top: -15%;
+  left: 0;
+  width: 44%;
+  height: 130%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.04) 30%,
+    rgba(255, 255, 255, 0.16) 50%,
+    rgba(255, 255, 255, 0.04) 70%,
+    transparent 100%
+  );
+  pointer-events: none;
+  z-index: 1;
+  transform: translate3d(-120%, 0, 0) skewX(-20deg);
+  animation: motionAmbientLightSweep 5.5s ease-in-out infinite;
+}
+
+.cup-banner-challenge > .card-sheen-clip::after {
+  animation-delay: -1.8s;
+}
+
+.hoc-entry-banner > .card-sheen-clip::after,
+.vip-foil-sheen > .card-sheen-clip::after {
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 215, 102, 0.05) 30%,
+    rgba(255, 215, 102, 0.22) 50%,
+    rgba(255, 215, 102, 0.05) 70%,
+    transparent 100%
+  );
+  animation-delay: -0.9s;
+}
+
 @keyframes motionAmbientLightSweep {
   0%, 66% {
     transform: translate3d(-120%, 0, 0) skewX(-20deg);
@@ -645,6 +711,7 @@ button:active:not(:disabled),
   .cup-banner-card::after,
   .hoc-entry-banner::after,
   .vip-foil-sheen::after,
+  .card-sheen-clip::after,
   .bottom-nav-bar .pill.on svg.i,
   .bottom-nav-bar .pill.active svg.i,
   .bottom-nav-bar .bnav-item.active svg.i,
