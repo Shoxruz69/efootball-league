@@ -10,7 +10,25 @@ const PlayoffBracketView = {
     type: 'UCL', // 'UCL' | 'CHALLENGE'
     data: null,
     selectedWinnerSide: null,
-    overlayOpen: false
+    overlayOpen: false,
+    adminShotFile: null,
+    adminShotPreviewUrl: null
+  },
+
+  revokeAdminShotUrl() {
+    if (this.state.adminShotPreviewUrl) {
+      try { URL.revokeObjectURL(this.state.adminShotPreviewUrl); } catch (e) {}
+      this.state.adminShotPreviewUrl = null;
+    }
+  },
+
+  safeUrl(url) {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (trimmed.startsWith('/uploads/') || trimmed.startsWith('/api/media/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+      return trimmed;
+    }
+    return '';
   },
 
   tr(key, fallback = '', vars = {}) {
@@ -86,7 +104,7 @@ const PlayoffBracketView = {
       >
         ${this.escape(this.tr('ui.rules.understood', 'Tushunarli'))}
       </button>
-    `, { maxWidth: '420px', zIndex: 10065 });
+    `, { maxWidth: '420px', zIndex: 1520 });
   },
 
   // =========================================================================
@@ -181,12 +199,12 @@ const PlayoffBracketView = {
     await this.openFullScreenOverlay(type);
   },
 
-  async loadBracket() {
+  async loadBracket(forceRefresh = false) {
     const arenaWrap = document.getElementById('playoffArenaContainer');
     if (!arenaWrap) return;
 
     try {
-      const data = await API.getPlayoffBracket(this.state.type);
+      const data = await API.getPlayoffBracket(this.state.type, forceRefresh ? { forceRefresh: true } : {});
       this.state.data = data;
       this.renderArena(arenaWrap, data);
     } catch (err) {
@@ -609,7 +627,10 @@ const PlayoffBracketView = {
     };
 
     const bothReal = Boolean(home && away && !home.is_tbd && !away.is_tbd);
+    const safeShot = this.safeUrl(m.screenshot_url);
     if (isAdmin && bothReal) {
+      this.revokeAdminShotUrl();
+      this.state.adminShotFile = null;
       this.state.selectedWinnerSide = m.winner_side || null;
       const hVal = m.home_score !== null && m.home_score !== undefined ? m.home_score : '';
       const aVal = m.away_score !== null && m.away_score !== undefined ? m.away_score : '';
@@ -617,7 +638,7 @@ const PlayoffBracketView = {
       UI.modal('playoffMatchModal', `
         <div class="pp-modal-head">
           <span class="admin-badge badge-cyan">${UI.icon('shield-check', 13)} <span>ADMIN • ${this.escape(m.label)}</span></span>
-          <button type="button" class="pp-close-btn" onclick="UI.closeModal('playoffMatchModal')" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">${UI.icon('x', 15)}</button>
+          <button type="button" class="pp-close-btn" onclick="PlayoffBracketView.closeAdminMatchModal()" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">${UI.icon('x', 15)}</button>
         </div>
 
         <h3 style="margin-bottom:4px;">${this.escape(this.tr('ui.playoff.adminAdvanceTitle', "G'olibni keyingi bosqichga o'tkazish"))}</h3>
@@ -640,7 +661,7 @@ const PlayoffBracketView = {
             </button>
           </div>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 14px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 12px;">
             <div class="form-group" style="margin:0;">
               <label class="form-label" style="font-size:11.5px;">${this.escape(this.tr('ui.playoff.goalsOf', `${home.club_name} goli`, { club: home.club_name }))}</label>
               <input type="number" id="pfHomeScore" class="form-control" min="0" max="99" value="${hVal}" placeholder="0" style="text-align:center;font-size:18px;font-weight:700;" oninput="PlayoffBracketView.onScoreAutoPick()" />
@@ -648,6 +669,32 @@ const PlayoffBracketView = {
             <div class="form-group" style="margin:0;">
               <label class="form-label" style="font-size:11.5px;">${this.escape(this.tr('ui.playoff.goalsOf', `${away.club_name} goli`, { club: away.club_name }))}</label>
               <input type="number" id="pfAwayScore" class="form-control" min="0" max="99" value="${aVal}" placeholder="0" style="text-align:center;font-size:18px;font-weight:700;" oninput="PlayoffBracketView.onScoreAutoPick()" />
+            </div>
+          </div>
+
+          <div class="form-group" style="margin:0 0 14px;text-align:left;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+              <label class="form-label" style="margin:0;font-size:11.5px;">Skrinshot yuklash (ixtiyoriy)</label>
+              ${safeShot ? `
+                <button
+                  type="button"
+                  class="pill"
+                  style="padding:3px 9px;font-size:11px;min-height:26px;"
+                  onclick="ProfileView.openScreenshotModal('${this.escape(safeShot)}', '${this.escape(home.club_name + ' vs ' + away.club_name)}')"
+                >
+                  ${UI.icon('image', 12)}
+                  <span>Ko‘rish</span>
+                </button>
+              ` : ''}
+            </div>
+            <div class="pg-upload-zone ${safeShot ? 'has-file' : ''}" id="pfAdminShotDropzone" style="padding:10px;min-height:72px;" onclick="document.getElementById('pfAdminShotFileInput').click()">
+              <input type="file" id="pfAdminShotFileInput" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="PlayoffBracketView.onAdminShotSelect(event)" />
+              <div id="pfAdminShotPlaceholder" style="${safeShot ? 'display:none;' : ''}">
+                ${UI.icon('camera', 18)}
+                <div class="pg-upload-title" style="margin-top:4px;font-size:12px;">Skrinshot tanlang</div>
+              </div>
+              <img id="pfAdminShotPreview" class="pg-receipt-preview" src="${safeShot ? this.escape(safeShot) : ''}" style="${safeShot ? 'display:block;max-height:110px;' : 'display:none;max-height:110px;'}" alt="Screenshot" />
+              ${safeShot ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">Almashtirish uchun bosing</div>' : ''}
             </div>
           </div>
 
@@ -661,12 +708,14 @@ const PlayoffBracketView = {
           ${renderPlayerDmBtn(home)}
           ${renderPlayerDmBtn(away)}
         </div>
-      `, { maxWidth: '440px' });
+      `, { maxWidth: '440px', zIndex: 1500 });
       return;
     }
 
-    const scoreLine = (m.status === 'finished' && m.home_score !== null && m.away_score !== null)
-      ? `${m.home_score} : ${m.away_score}`
+    const hasNumericScores = m.home_score !== null && m.home_score !== undefined && m.home_score !== '' &&
+      m.away_score !== null && m.away_score !== undefined && m.away_score !== '';
+    const scoreLine = hasNumericScores
+      ? `${Number(m.home_score)} : ${Number(m.away_score)}`
       : (m.status === 'bye' ? this.tr('ui.playoff.byeAuto', 'BYE (Avto)') : 'vs');
 
     UI.modal('playoffMatchModal', `
@@ -691,13 +740,45 @@ const PlayoffBracketView = {
         </div>
       </div>
 
+      ${safeShot ? `
+        <button
+          type="button"
+          class="pill"
+          style="width:100%;margin-bottom:10px;border-color:rgba(25,201,255,0.36);color:var(--cyan);"
+          onclick="ProfileView.openScreenshotModal('${this.escape(safeShot)}', '${this.escape((home?.club_name || '') + ' vs ' + (away?.club_name || ''))}')"
+        >
+          ${UI.icon('image', 14)}
+          <span>${this.escape(this.tr('ui.matches.viewScreenshot', 'Skrinshot'))}</span>
+        </button>
+      ` : ''}
+
       <div class="playoff-dm-stack">
         ${renderPlayerDmBtn(home)}
         ${renderPlayerDmBtn(away)}
       </div>
 
       <button type="button" class="pill" style="width:100%;margin-top:10px;" onclick="UI.closeModal('playoffMatchModal')">${this.escape(this.tr('ui.common.close', 'Yopish'))}</button>
-    `, { maxWidth: '430px' });
+    `, { maxWidth: '430px', zIndex: 1500 });
+  },
+
+  onAdminShotSelect(e) {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    this.revokeAdminShotUrl();
+    this.state.adminShotFile = file;
+    this.state.adminShotPreviewUrl = URL.createObjectURL(file);
+    const img = document.getElementById('pfAdminShotPreview');
+    const ph = document.getElementById('pfAdminShotPlaceholder');
+    const z = document.getElementById('pfAdminShotDropzone');
+    if (img) { img.src = this.state.adminShotPreviewUrl; img.style.display = 'block'; }
+    if (ph) ph.style.display = 'none';
+    if (z) z.classList.add('has-file');
+  },
+
+  closeAdminMatchModal() {
+    this.revokeAdminShotUrl();
+    this.state.adminShotFile = null;
+    UI.closeModal('playoffMatchModal');
   },
 
   pickWinnerSide(side) {
@@ -721,10 +802,13 @@ const PlayoffBracketView = {
 
   async submitAdminAdvance(e, matchId) {
     e.preventDefault();
-    const hRaw = document.getElementById('pfHomeScore')?.value;
-    const aRaw = document.getElementById('pfAwayScore')?.value;
-    const home_score = hRaw !== '' ? parseInt(hRaw, 10) : null;
-    const away_score = aRaw !== '' ? parseInt(aRaw, 10) : null;
+    const hRaw = String(document.getElementById('pfHomeScore')?.value ?? '').trim();
+    const aRaw = String(document.getElementById('pfAwayScore')?.value ?? '').trim();
+    let home_score = hRaw !== '' ? parseInt(hRaw, 10) : null;
+    let away_score = aRaw !== '' ? parseInt(aRaw, 10) : null;
+    // If one side was entered and the other was left at placeholder "0", treat empty side as 0
+    if (Number.isFinite(home_score) && !Number.isFinite(away_score)) away_score = 0;
+    if (!Number.isFinite(home_score) && Number.isFinite(away_score)) home_score = 0;
 
     if (!this.state.selectedWinnerSide && Number.isFinite(home_score) && Number.isFinite(away_score) && home_score !== away_score) {
       this.state.selectedWinnerSide = home_score > away_score ? 'home' : 'away';
@@ -738,19 +822,42 @@ const PlayoffBracketView = {
     if (btn) { btn.disabled = true; btn.textContent = this.tr('ui.common.saving', 'Saqlanmoqda...'); }
 
     try {
-      const res = await API.adminAdvancePlayoff(this.state.type, {
-        match_id: matchId,
-        winner_side: this.state.selectedWinnerSide,
-        home_score,
-        away_score
-      });
+      let payload;
+      if (this.state.adminShotFile) {
+        const fd = new FormData();
+        fd.append('match_id', matchId);
+        fd.append('winner_side', this.state.selectedWinnerSide);
+        if (Number.isFinite(home_score)) fd.append('home_score', String(home_score));
+        if (Number.isFinite(away_score)) fd.append('away_score', String(away_score));
+        const compressed = window.UI?.compressImage
+          ? await UI.compressImage(this.state.adminShotFile, { maxWidth: 1280, maxHeight: 1280, quality: 0.78 })
+          : this.state.adminShotFile;
+        fd.append('screenshot', compressed);
+        payload = fd;
+      } else {
+        payload = {
+          match_id: matchId,
+          winner_side: this.state.selectedWinnerSide,
+          home_score,
+          away_score
+        };
+      }
+
+      const res = await API.adminAdvancePlayoff(this.state.type, payload);
+      // Immediately clear SWR cache for both Playoff Setka and O'yinlar!
+      window.API?.invalidateCache('/api/playoffs');
+      window.API?.invalidateCache('/api/brackets');
+
       if (res?.finalCompleted || String(matchId).toUpperCase().includes('FINAL')) {
         setTimeout(() => window.Celebration?.checkPending?.(true), 300);
       }
-      try { window.TelegramService?.haptic('success'); } catch (err) {}
-      UI.closeModal('playoffMatchModal');
+      try { window.UISound?.success(); } catch (err) {}
+      this.closeAdminMatchModal();
       UI.toast(res.message || this.tr('ui.playoff.advanceSuccess', "G'olib keyingi bosqichga o'tkazildi."), 'success', 4200);
-      await this.loadBracket();
+      await this.loadBracket(true);
+      if (window.App?.currentView === 'matches' && window.MatchesView?.activeTab === this.state.type) {
+        MatchesView.loadPlayoffMatches(this.state.type, true);
+      }
     } catch (err) {
       if (btn) { btn.disabled = false; btn.textContent = this.tr('ui.playoff.adminAdvanceBtn', "G'olibni keyingi bosqichga o'tkazish"); }
       UI.toast(err.message || this.tr('ui.common.errorOccurred', 'Saqlashda xatolik'), 'error');

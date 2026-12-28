@@ -988,7 +988,7 @@ const ProfileView = {
     const shotLabel = this.tr('ui.profile.screenshotTitle', "O'yin skrinshoti");
 
     const modalHtml = `
-      <div class="modal-overlay" id="screenshotPreviewModal" onclick="if(event.target===this) ProfileView.closeModal('screenshotPreviewModal')">
+      <div class="modal-overlay" id="screenshotPreviewModal" style="z-index: 1650;" onclick="if(event.target===this) ProfileView.closeModal('screenshotPreviewModal')">
         <div class="modal-dialog" style="max-width: 440px; width: 92%; padding: 18px 16px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; text-align: left;">
             <div>

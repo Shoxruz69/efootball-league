@@ -578,8 +578,8 @@ const MatchesView = {
       const isParticipant = isMyHome || isMyAway;
       const mySide = isMyHome ? 'home' : (isMyAway ? 'away' : null);
 
-      const subStatus = m.submission_status || (m.status === 'finished' ? 'confirmed' : 'none');
-      const isFinished = m.status === 'finished';
+      const subStatus = m.submission_status || (m.status === 'finished' || m.status === 'confirmed' ? 'confirmed' : 'none');
+      const isFinished = m.status === 'finished' || m.status === 'confirmed' || subStatus === 'confirmed';
       const isAwaiting = !isFinished && subStatus === 'awaiting_confirmation';
       const isDisputed = !isFinished && subStatus === 'disputed';
       const submittedByMe = Boolean(m.submitted_by && mySide && m.submitted_by.side === mySide);
@@ -590,9 +590,21 @@ const MatchesView = {
         (isParticipant && (subStatus === 'none' || isDisputed)) ||
         isAdmin
       );
+      const canAdminEdit = isAdmin && bothReal && isFinished;
 
-      const displayMatchForPill = isFinished
-        ? { status: 'finished', home_score: m.home_score, away_score: m.away_score }
+      const hasMainScores = m.home_score !== null && m.home_score !== undefined && m.home_score !== '' &&
+        m.away_score !== null && m.away_score !== undefined && m.away_score !== '';
+      const hasSubScores = m.submitted_home_score !== null && m.submitted_home_score !== undefined && m.submitted_home_score !== '' &&
+        m.submitted_away_score !== null && m.submitted_away_score !== undefined && m.submitted_away_score !== '';
+
+      const displayMatchForPill = (isFinished || hasMainScores)
+        ? {
+            status: 'finished',
+            submission_status: subStatus,
+            winner_side: m.winner_side,
+            home_score: hasMainScores ? Number(m.home_score) : (hasSubScores ? Number(m.submitted_home_score) : null),
+            away_score: hasMainScores ? Number(m.away_score) : (hasSubScores ? Number(m.submitted_away_score) : null)
+          }
         : (isAwaiting || isDisputed)
           ? { status: 'submitted', home_score: m.submitted_home_score, away_score: m.submitted_away_score }
           : { status: 'scheduled' };
@@ -676,6 +688,12 @@ const MatchesView = {
                 <span>${this.escape(this.tr('ui.matches.uploadResultBtn', 'Natija yuklash'))}</span>
               </button>
             ` : ''}
+            ${canAdminEdit ? `
+              <button type="button" class="pill pf-action-btn" style="border-color:rgba(25,201,255,0.36);color:var(--cyan);" onclick="MatchesView.openPlayoffSubmitModal('${type}', '${this.escape(m.id)}')">
+                ${UI.icon('camera', 13)}
+                <span>Tahrirlash / Skrinshot</span>
+              </button>
+            ` : ''}
             ${lockedForPlayer && !isFinished ? `
               <span class="pf-locked-note">${UI.icon('lock', 12)} <span>Admin hali boshlamagan</span></span>
             ` : ''}
@@ -691,13 +709,19 @@ const MatchesView = {
     this.revokeObjectUrls('playoff');
     this.playoffSelectedFile = null;
     const isAdmin = Boolean(window.App?.isEffectiveAdmin ? App.isEffectiveAdmin() : window.App?.isAdmin);
+    const isEdit = m.status === 'finished' || m.status === 'confirmed';
+    const preH = m.home_score !== null && m.home_score !== undefined ? m.home_score : (m.submitted_home_score !== null && m.submitted_home_score !== undefined ? m.submitted_home_score : '');
+    const preA = m.away_score !== null && m.away_score !== undefined ? m.away_score : (m.submitted_away_score !== null && m.submitted_away_score !== undefined ? m.submitted_away_score : '');
+    const prePen = m.penalty_winner || m.submitted_penalty_winner || '';
+    const isPreDraw = preH !== '' && preA !== '' && Number(preH) === Number(preA);
+    const existingShot = this.safeUrl(m.screenshot_url);
 
     UI.modal('playoffResultModal', `
       <div class="pp-modal-head">
         <span class="admin-badge ${type === 'CHALLENGE' ? 'badge-win' : 'badge-cyan'}">${UI.icon(type === 'CHALLENGE' ? 'shield' : 'trophy', 13)} <span>${this.escape(m.label || m.stage)}</span></span>
         <button type="button" class="pp-close-btn" onclick="MatchesView.closePlayoffResultModal()" aria-label="${this.escape(this.tr('ui.common.close', 'Yopish'))}">${UI.icon('x', 15)}</button>
       </div>
-      <h3 style="text-align:left;margin:6px 0 4px;">${this.escape(this.tr('ui.matches.uploadResultBtn', 'Natija yuklash'))}</h3>
+      <h3 style="text-align:left;margin:6px 0 4px;">${this.escape(isEdit ? 'Tahrirlash / Skrinshot' : this.tr('ui.matches.uploadResultBtn', 'Natija yuklash'))}</h3>
       <p style="text-align:left;margin:0 0 12px;font-size:12px;color:var(--text-secondary);">
         ${this.escape(m.home.club_name)} vs ${this.escape(m.away.club_name)} • ${this.escape(this.tr('ui.matches.playoffRulesMini', '15 minut • Extra/Pen: Yoqilgan'))}
       </p>
@@ -706,46 +730,55 @@ const MatchesView = {
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;">
           <div class="form-group" style="margin:0;">
             <label class="form-label" style="font-size:11.5px;">${this.escape(m.home.club_name)}</label>
-            <input type="number" id="pfSubHomeScore" class="form-control" min="0" max="99" required placeholder="0" style="text-align:center;font-size:20px;font-weight:700;" oninput="MatchesView.togglePlayoffPenBox()" />
+            <input type="number" id="pfSubHomeScore" class="form-control" min="0" max="99" required value="${preH}" placeholder="0" style="text-align:center;font-size:20px;font-weight:700;" oninput="MatchesView.togglePlayoffPenBox()" />
           </div>
           <div class="form-group" style="margin:0;">
             <label class="form-label" style="font-size:11.5px;">${this.escape(m.away.club_name)}</label>
-            <input type="number" id="pfSubAwayScore" class="form-control" min="0" max="99" required placeholder="0" style="text-align:center;font-size:20px;font-weight:700;" oninput="MatchesView.togglePlayoffPenBox()" />
+            <input type="number" id="pfSubAwayScore" class="form-control" min="0" max="99" required value="${preA}" placeholder="0" style="text-align:center;font-size:20px;font-weight:700;" oninput="MatchesView.togglePlayoffPenBox()" />
           </div>
         </div>
 
-        <div id="pfPenWinnerBox" class="playoff-pen-picker" style="display:none;">
+        <div id="pfPenWinnerBox" class="playoff-pen-picker" style="display:${isPreDraw ? 'block' : 'none'};">
           <span class="form-label" style="margin-bottom:6px;display:block;color:var(--warning);">${this.escape(this.tr('ui.playoff.pickPenWinner', "Durang! Penaltilar seriyasi g'olibini tanlang:"))}</span>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <label class="pf-pen-opt">
-              <input type="radio" name="pfPenWinner" value="home" />
+              <input type="radio" name="pfPenWinner" value="home" ${prePen === 'home' ? 'checked' : ''} />
               <span>${this.escape(m.home.club_name)}</span>
             </label>
             <label class="pf-pen-opt">
-              <input type="radio" name="pfPenWinner" value="away" />
+              <input type="radio" name="pfPenWinner" value="away" ${prePen === 'away' ? 'checked' : ''} />
               <span>${this.escape(m.away.club_name)}</span>
             </label>
           </div>
         </div>
 
         <div class="form-group" style="margin-top:10px;">
-          <label class="form-label">${this.escape(isAdmin ? this.tr('ui.matches.screenshotOptional', 'Skrinshot (ixtiyoriy)') : this.tr('ui.matches.screenshotRequired', "O'yin skrinshoti (Majburiy)"))}</label>
-          <div class="pg-upload-zone" id="pfShotDropzone" onclick="document.getElementById('pfShotFileInput').click()">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+            <label class="form-label" style="margin:0;">${this.escape(isAdmin ? this.tr('ui.matches.screenshotOptional', 'Skrinshot (ixtiyoriy)') : this.tr('ui.matches.screenshotRequired', "O'yin skrinshoti (Majburiy)"))}</label>
+            ${existingShot ? `
+              <button type="button" class="pill" style="padding:3px 9px;font-size:11px;min-height:26px;" onclick="ProfileView.openScreenshotModal('${this.escape(existingShot)}', '${this.escape(m.home.club_name + ' vs ' + m.away.club_name)}')">
+                ${UI.icon('image', 12)}
+                <span>Ko‘rish</span>
+              </button>
+            ` : ''}
+          </div>
+          <div class="pg-upload-zone ${existingShot ? 'has-file' : ''}" id="pfShotDropzone" onclick="document.getElementById('pfShotFileInput').click()">
             <input type="file" id="pfShotFileInput" accept="image/jpeg,image/png,image/webp" style="display:none;" onchange="MatchesView.onPlayoffShotSelect(event)" />
-            <div id="pfShotPlaceholder">
+            <div id="pfShotPlaceholder" style="${existingShot ? 'display:none;' : ''}">
               ${UI.icon('camera', 22)}
               <div class="pg-upload-title" style="margin-top:6px;">${this.escape(this.tr('ui.matches.pickScreenshot', 'Skrinshot tanlang'))}</div>
             </div>
-            <img id="pfShotPreview" class="pg-receipt-preview" style="display:none;" alt="Screenshot" />
+            <img id="pfShotPreview" class="pg-receipt-preview" src="${existingShot ? this.escape(existingShot) : ''}" style="${existingShot ? 'display:block;' : 'display:none;'}" alt="Screenshot" />
+            ${existingShot ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">Almashtirish uchun bosing</div>' : ''}
           </div>
         </div>
 
         <div class="ui-dialog-actions" style="margin-top:14px;">
           <button type="button" class="pill ui-dialog-btn" onclick="MatchesView.closePlayoffResultModal()">${this.escape(this.tr('ui.common.cancel', 'Bekor qilish'))}</button>
-          <button type="submit" id="btnPfSubmitResult" class="pill on ui-dialog-btn">${this.escape(this.tr('ui.common.submit', 'Yuborish'))}</button>
+          <button type="submit" id="btnPfSubmitResult" class="pill on ui-dialog-btn">${this.escape(isEdit ? this.tr('ui.common.save', 'Saqlash') : this.tr('ui.common.submit', 'Yuborish'))}</button>
         </div>
       </form>
-    `, { maxWidth: '430px' });
+    `, { maxWidth: '430px', zIndex: 1500 });
   },
 
   togglePlayoffPenBox() {
@@ -812,10 +845,18 @@ const MatchesView = {
       }
 
       const res = await API.submitPlayoffResult(type, fd);
+      window.API?.invalidateCache('/api/playoffs');
+      window.API?.invalidateCache('/api/brackets');
       try { window.UISound?.success(); } catch (err) {}
       this.closePlayoffResultModal();
       UI.toast(res.message || 'Natija yuborildi!', 'success', 4200);
       await this.loadPlayoffMatches(type, true);
+      if (window.PlayoffBracketView?.state?.overlayOpen && PlayoffBracketView.state.type === type) {
+        PlayoffBracketView.loadBracket(true);
+      }
+      if (res?.finalCompleted || String(matchId).toUpperCase().includes('FINAL')) {
+        setTimeout(() => window.Celebration?.checkPending?.(true), 250);
+      }
     } catch (err) {
       if (btn) { btn.disabled = false; btn.textContent = this.tr('ui.common.submit', 'Yuborish'); }
       UI.toast(err.message || 'Xatolik yuz berdi', 'error', 4200);

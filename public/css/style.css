@@ -1158,8 +1158,12 @@ svg.i {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  z-index: 999;
+  z-index: 1500;
   animation: overlayFadeIn 160ms ease-out both;
+}
+
+#screenshotPreviewModal {
+  z-index: 1650;
 }
 
 .modal-overlay.closing {
@@ -1479,7 +1483,7 @@ select.form-control option {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 10050;
+  z-index: 2000;
   pointer-events: none;
 }
 
@@ -1579,7 +1583,7 @@ select.form-control option {
 }
 
 .ui-dialog-overlay {
-  z-index: 10020;
+  z-index: 1800;
 }
 
 .ui-dialog-card {
@@ -6265,7 +6269,7 @@ select.form-control option {
 .ucl-fullscreen-overlay {
   position: fixed;
   inset: 0;
-  z-index: 10050;
+  z-index: 1200;
   display: flex;
   flex-direction: column;
   background: #020522;

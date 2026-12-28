@@ -359,23 +359,31 @@ const UI = {
       return `<div class="score-board-pill is-cancelled"><span class="sb-tag">— : —</span></div>`;
     }
 
-    const hasScore = (status === 'finished' || status === 'submitted') &&
-      m.home_score !== null && m.home_score !== undefined &&
-      m.away_score !== null && m.away_score !== undefined;
+    const hRaw = m.home_score;
+    const aRaw = m.away_score;
+    const hNum = (hRaw !== null && hRaw !== undefined && hRaw !== '') ? Number(hRaw) : NaN;
+    const aNum = (aRaw !== null && aRaw !== undefined && aRaw !== '') ? Number(aRaw) : NaN;
+    const hasFiniteScores = Number.isFinite(hNum) && Number.isFinite(aNum);
+    const isScoredStatus = (
+      status === 'finished' ||
+      status === 'confirmed' ||
+      status === 'completed' ||
+      status === 'submitted' ||
+      m.submission_status === 'confirmed' ||
+      Boolean(m.winner_side)
+    );
 
-    if (hasScore) {
-      const h = Number(m.home_score);
-      const a = Number(m.away_score);
+    if (hasFiniteScores && isScoredStatus) {
       let homeCls = 'is-draw';
       let awayCls = 'is-draw';
-      if (h > a) {
+      if (hNum > aNum) {
         homeCls = 'is-win';
         awayCls = 'is-lose';
-      } else if (a > h) {
+      } else if (aNum > hNum) {
         homeCls = 'is-lose';
         awayCls = 'is-win';
       }
-      return `<div class="score-board-pill"><span class="sb-num ${homeCls}">${this.escape(h)}</span><span class="sb-sep">:</span><span class="sb-num ${awayCls}">${this.escape(a)}</span></div>`;
+      return `<div class="score-board-pill"><span class="sb-num ${homeCls}">${this.escape(hNum)}</span><span class="sb-sep">:</span><span class="sb-num ${awayCls}">${this.escape(aNum)}</span></div>`;
     }
 
     return `<div class="score-board-pill is-vs"><span class="sb-vs">VS</span></div>`;

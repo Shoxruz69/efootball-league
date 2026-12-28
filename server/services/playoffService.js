@@ -1164,8 +1164,11 @@ function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participan
     else if (match.away && String(match.away.participant_id) === String(winner_participant_id)) resolvedSide = 'away';
   }
 
-  const hScore = (home_score !== undefined && home_score !== null && home_score !== '') ? parseInt(home_score, 10) : null;
-  const aScore = (away_score !== undefined && away_score !== null && away_score !== '') ? parseInt(away_score, 10) : null;
+  let hScore = (home_score !== undefined && home_score !== null && home_score !== '') ? parseInt(home_score, 10) : null;
+  let aScore = (away_score !== undefined && away_score !== null && away_score !== '') ? parseInt(away_score, 10) : null;
+  // If admin entered one side's score and left the other blank (e.g. placeholder "0"), default blank side to 0
+  if (Number.isFinite(hScore) && !Number.isFinite(aScore)) aScore = 0;
+  if (!Number.isFinite(hScore) && Number.isFinite(aScore)) hScore = 0;
 
   if (!resolvedSide && Number.isFinite(hScore) && Number.isFinite(aScore) && hScore !== aScore) {
     resolvedSide = hScore > aScore ? 'home' : 'away';
@@ -1180,11 +1183,22 @@ function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participan
     throw Object.assign(new Error("Tanlangan tomonda jamoa hali aniqlanmagan."), { statusCode: 400 });
   }
 
+  const prevChampion = row.champion_json ? JSON.parse(row.champion_json) : null;
+  const wasAlreadyFinalChampion = Boolean(
+    match_id === 'FINAL_1' &&
+    row.status === 'completed' &&
+    prevChampion &&
+    prevChampion.participant_id === winnerTeam.participant_id
+  );
+
   match.home_score = Number.isFinite(hScore) && hScore >= 0 ? hScore : null;
   match.away_score = Number.isFinite(aScore) && aScore >= 0 ? aScore : null;
   match.penalty_winner = (Number.isFinite(hScore) && Number.isFinite(aScore) && hScore === aScore)
     ? (penalty_winner || resolvedSide)
     : null;
+  match.submitted_home_score = match.home_score;
+  match.submitted_away_score = match.away_score;
+  match.submitted_penalty_winner = match.penalty_winner;
   if (screenshot_url) {
     match.screenshot_url = screenshot_url;
   }
@@ -1194,7 +1208,7 @@ function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participan
   match.winner = winnerTeam;
   match.status = 'finished';
 
-  let champion = row.champion_json ? JSON.parse(row.champion_json) : null;
+  let champion = prevChampion;
   let status = 'active';
   let finalCompleted = false;
 
@@ -1233,12 +1247,14 @@ function advancePlayoffMatch(rawType, { match_id, winner_side, winner_participan
   } catch (e) {}
 
   let finalAwardResult = null;
-  if (finalCompleted && champion) {
+  if (finalCompleted && champion && !wasAlreadyFinalChampion) {
     finalAwardResult = handlePlayoffFinalCompleted(type, champion, row.season || '1-Mavsum (2026)', options);
   } else if (!skipSideEffects) {
     scheduleNeonSync('playoff_brackets_advance');
-    // Auto-notify newly formed QF / SF / FINAL pairings (deduplicated)
-    notifyResolvedPlayoffMatches(type).catch(() => {});
+    if (!finalCompleted) {
+      // Auto-notify newly formed QF / SF / FINAL pairings (deduplicated)
+      notifyResolvedPlayoffMatches(type).catch(() => {});
+    }
   }
 
   const updatedRow = database.prepare('SELECT * FROM playoff_brackets WHERE type = ?').get(type);
@@ -1308,8 +1324,8 @@ function submitPlayoffMatchResult(
     throw Object.assign(new Error('Bu bosqich hali admin tomonidan ochilmagan'), { statusCode: 403, code: 'ROUND_LOCKED' });
   }
 
-  // Admin submission confirms immediately & advances bracket
-  if (isAdmin && !side) {
+  // Admin submission (or admin editing an already-finished match) confirms immediately & updates bracket
+  if (isAdmin && (!side || match.status === 'finished')) {
     const winnerSide = h > a ? 'home' : (a > h ? 'away' : penWinner);
     const adv = advancePlayoffMatch(type, {
       match_id,

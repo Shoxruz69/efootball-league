@@ -3256,6 +3256,117 @@ async function runTests() {
     console.log('✅ Test 46: O‘yinlar qat’iy maxfiyligi, playoff_rounds (open migration, 403 qulf, ketma-ket ogohlantirish, Start+Deadline+SMS) va Admin boshqaruvi tasdiqlandi');
   }
 
+  // TEST 47: Play-off Final fixes (Modal z-index above Setka, 0:3 score never "VS",
+  //          screenshot upload/preview & Admin edit on confirmed Final)
+  {
+    const fsMod = require('fs');
+    const path = require('path');
+    const vmMod = require('vm');
+    const { advancePlayoffMatch, submitPlayoffMatchResult } = require('../server/services/playoffService');
+
+    const styleCss = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
+    const uiJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'ui.js'), 'utf8');
+    const pbJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'playoffBracket.js'), 'utf8');
+    const matchesJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'matches.js'), 'utf8');
+    const profileJs = fsMod.readFileSync(path.join(__dirname, '..', 'public', 'js', 'views', 'profile.js'), 'utf8');
+    const bracketsRoute = fsMod.readFileSync(path.join(__dirname, '..', 'server', 'routes', 'brackets.js'), 'utf8');
+
+    // 47.1 — Strict z-index hierarchy: Playoff overlay (1200) < Modal (1500) < Screenshot (1650) < Dialog (1800) < Toast (2000)
+    const getZ = (regex) => {
+      const m = styleCss.match(regex);
+      return m ? parseInt(m[1], 10) : -1;
+    };
+    const zOverlay = getZ(/\.ucl-fullscreen-overlay\s*\{[\s\S]*?z-index:\s*(\d+)/);
+    const zModal = getZ(/\.modal-overlay\s*\{[\s\S]*?z-index:\s*(\d+)/);
+    const zShot = getZ(/#screenshotPreviewModal\s*\{[\s\S]*?z-index:\s*(\d+)/);
+    const zDialog = getZ(/\.ui-dialog-overlay\s*\{[\s\S]*?z-index:\s*(\d+)/);
+    const zToast = getZ(/\.ui-toast-container\s*\{[\s\S]*?z-index:\s*(\d+)/);
+    assert(zOverlay === 1200 && zModal === 1500 && zShot === 1650 && zDialog === 1800 && zToast === 2000,
+      `z-index iyerarxiyasi noto‘g‘ri: overlay=${zOverlay}, modal=${zModal}, shot=${zShot}, dialog=${zDialog}, toast=${zToast}`);
+    assert(profileJs.includes('z-index: 1650'), 'openScreenshotModal yuqori z-index (1650) bilan ochilishi shart');
+
+    // 47.2 — UI.scoreBoardPillHtml MUST render 0 : 3 (never "VS") for finished, confirmed, and numeric 0!
+    const sb = { window: {} };
+    vmMod.createContext(sb);
+    vmMod.runInContext(`${uiJs}; globalThis._UI = UI;`, sb);
+    const pill03Fin = sb._UI.scoreBoardPillHtml({ status: 'finished', home_score: 0, away_score: 3 });
+    const pill03Conf = sb._UI.scoreBoardPillHtml({ status: 'confirmed', home_score: 0, away_score: 3 });
+    const pill00Draw = sb._UI.scoreBoardPillHtml({ status: 'finished', home_score: 0, away_score: 0 });
+    const pillPending = sb._UI.scoreBoardPillHtml({ status: 'scheduled', home_score: null, away_score: null });
+    assert(!pill03Fin.includes('VS') && pill03Fin.includes('>0<') && pill03Fin.includes('>3<'), 'finished 0:3 VS emas, 0 : 3 ko‘rinishi shart');
+    assert(!pill03Conf.includes('VS') && pill03Conf.includes('>0<') && pill03Conf.includes('>3<'), 'confirmed 0:3 VS emas, 0 : 3 ko‘rinishi shart');
+    assert(!pill00Draw.includes('VS') && pill00Draw.includes('>0<'), '0:0 durang VS bo‘lmasligi shart');
+    assert(pillPending.includes('VS'), 'Hali o‘ynalmagan o‘yin VS ko‘rinishi shart');
+
+    // 47.3 — Backend advancePlayoffMatch: blank home + 3 away -> saves 0 : 3; preserves/updates screenshot_url; admin edits finished Final!
+    const memDb = new Database(':memory:');
+    memDb.exec(`
+      CREATE TABLE participants (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, league_id INTEGER, telegram_id TEXT, username TEXT,
+        first_name TEXT, player_name TEXT, club_name TEXT, vip_type TEXT DEFAULT 'none',
+        vip_expires_at TEXT, ucl_direct_qualified INTEGER DEFAULT 0, status TEXT DEFAULT 'active'
+      );
+      CREATE TABLE playoff_brackets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT UNIQUE, season TEXT, status TEXT,
+        bracket_json TEXT, champion_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE reigning_titles (
+        title_key TEXT PRIMARY KEY, telegram_id TEXT, participant_id INTEGER, club_name TEXT,
+        player_name TEXT, season_label TEXT, awarded_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE season_passes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id TEXT, username TEXT, season_key TEXT,
+        source TEXT, amount INTEGER, used_league_id INTEGER, used_participant_id INTEGER, granted_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE TABLE pending_celebrations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, telegram_id TEXT NOT NULL, tournament_type TEXT NOT NULL,
+        season TEXT NOT NULL, club_name TEXT NOT NULL, club_code TEXT DEFAULT '', username TEXT DEFAULT '',
+        seen_at DATETIME DEFAULT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(telegram_id, tournament_type, season)
+      );
+    `);
+    const pBvb = Number(memDb.prepare("INSERT INTO participants (league_id, telegram_id, username, first_name, player_name, club_name) VALUES (1, '611001', 'bdu_laziz', 'Laziz', '@bdu_laziz', 'Borussia Dortmund')").run().lastInsertRowid);
+    const pInt = Number(memDb.prepare("INSERT INTO participants (league_id, telegram_id, username, first_name, player_name, club_name) VALUES (1, '611002', 'SHUHRAT_UZB5', 'Shuhrat', '@SHUHRAT_UZB5', 'Inter Milan')").run().lastInsertRowid);
+    const homeT = { participant_id: pBvb, club_id: 'dortmund', club_name: 'Borussia Dortmund', username: 'bdu_laziz', player_name: '@bdu_laziz' };
+    const awayT = { participant_id: pInt, club_id: 'inter', club_name: 'Inter Milan', username: 'SHUHRAT_UZB5', player_name: '@SHUHRAT_UZB5' };
+    memDb.prepare("INSERT INTO playoff_brackets (type, season, status, bracket_json) VALUES ('CHALLENGE', 'Mavsum-47', 'active', ?)")
+      .run(JSON.stringify({ type: 'CHALLENGE', matches: { FINAL_1: { id: 'FINAL_1', stage: 'FINAL', home: homeT, away: awayT, status: 'ready' } } }));
+
+    // Blank home_score ('') + away_score 3 -> MUST save 0 : 3 and screenshot_url
+    const adv1 = advancePlayoffMatch('CHALLENGE', {
+      match_id: 'FINAL_1',
+      winner_side: 'away',
+      home_score: '',
+      away_score: 3,
+      screenshot_url: '/uploads/final_shot_1.jpg'
+    }, { dbRef: memDb, skipSideEffects: true });
+    assert.strictEqual(adv1.bracket.FINAL.home_score, 0, 'Bo‘sh home_score + 3 away_score -> home_score 0 bo‘lib saqlanishi shart');
+    assert.strictEqual(adv1.bracket.FINAL.away_score, 3);
+    assert.strictEqual(adv1.bracket.FINAL.screenshot_url, '/uploads/final_shot_1.jpg');
+
+    // Admin edits already-finished Final via submitPlayoffMatchResult to update screenshot & keep score
+    const editRes = submitPlayoffMatchResult('CHALLENGE', {
+      match_id: 'FINAL_1',
+      home_score: 0,
+      away_score: 3,
+      screenshot_url: '/uploads/final_shot_2.jpg',
+      callerTelegramId: '611002',
+      isAdmin: true
+    }, { dbRef: memDb, skipSideEffects: true });
+    assert.strictEqual(editRes.immediate, true, 'Admin tasdiqlangan Finalni tahrirlaganda darhol yangilanishi shart');
+    assert.strictEqual(editRes.bracket.FINAL.home_score, 0);
+    assert.strictEqual(editRes.bracket.FINAL.away_score, 3);
+    assert.strictEqual(editRes.bracket.FINAL.screenshot_url, '/uploads/final_shot_2.jpg');
+    memDb.close();
+
+    // 47.4 — Frontend & Route integration checks
+    assert(bracketsRoute.includes('handleOptionalScreenshot') && bracketsRoute.includes('archiveMediaToTelegram'), 'PATCH /api/brackets/:type multipart skrinshot yuklashni qo‘llab-quvvatlashi shart');
+    assert(pbJs.includes('Skrinshot yuklash (ixtiyoriy)') && pbJs.includes('UI.compressImage') && pbJs.includes("invalidateCache('/api/playoffs')"), 'PlayoffBracketView admin modalida skrinshot yuklash, compressImage va cache invalidation bo‘lishi shart');
+    assert(matchesJs.includes('Tahrirlash / Skrinshot') && matchesJs.includes('canAdminEdit'), 'MatchesView da admin uchun tasdiqlangan o‘yinda Tahrirlash / Skrinshot tugmasi bo‘lishi shart');
+
+    console.log('✅ Test 47: Play-off z-index (1200<1500<1650<1800<2000), 0:3 hisob (VS emas), skrinshot yuklash va admin tahrirlash tasdiqlandi');
+  }
+
   console.log('\n==========================================');
   console.log('🎉 BARCHA TESTLAR MUVAFFAQIYATLI O‘TDI!');
   console.log('==========================================\n');

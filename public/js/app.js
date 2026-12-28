@@ -912,9 +912,15 @@ const App = {
       t === 'waitlist_updated'
     ) {
       if (t === 'playoffs_updated' && window.PlayoffBracketView?.state?.overlayOpen) {
-        PlayoffBracketView.loadBracket();
+        PlayoffBracketView.loadBracket(true);
       }
-      if (this.currentView === 'matches') MatchesView.loadMatches();
+      if (this.currentView === 'matches') {
+        if (window.MatchesView && (MatchesView.activeTab === 'UCL' || MatchesView.activeTab === 'CHALLENGE')) {
+          MatchesView.loadPlayoffMatches(MatchesView.activeTab, true);
+        } else {
+          MatchesView.loadMatches();
+        }
+      }
       if (this.currentView === 'standings') StandingsView.loadData();
       if (this.currentView === 'admin' && window.AdminView?.loadAdminData) AdminView.loadAdminData(true);
     }

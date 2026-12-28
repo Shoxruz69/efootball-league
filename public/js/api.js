@@ -448,13 +448,19 @@ const API = {
   getCups() {
     return this.request('/api/cups');
   },
-  getPlayoffBracket(type = 'UCL') {
-    return this.request(`/api/brackets/${encodeURIComponent(type)}`);
+  getPlayoffBracket(type = 'UCL', opts = {}) {
+    return this.request(`/api/brackets/${encodeURIComponent(type)}`, opts);
   },
-  getPlayoffs(type = 'UCL') {
-    return this.request(`/api/playoffs/${encodeURIComponent(type)}`);
+  getPlayoffs(type = 'UCL', opts = {}) {
+    return this.request(`/api/playoffs/${encodeURIComponent(type)}`, opts);
   },
   patchBracket(type = 'UCL', data = {}) {
+    if (typeof FormData !== 'undefined' && data instanceof FormData) {
+      return this.request(`/api/brackets/${encodeURIComponent(type)}`, {
+        method: 'PATCH',
+        body: data
+      }, 0);
+    }
     return this.request(`/api/brackets/${encodeURIComponent(type)}`, {
       method: 'PATCH',
       body: JSON.stringify(data)
